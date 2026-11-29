@@ -33,15 +33,38 @@ STABLE_FT = 1000
 # Vapp wind correction: a third of the headwind, within these limits, kt
 APPR_COR_MIN = 5
 APPR_COR_MAX = 15
-# Autobrake target decelerations, m/s²; MAX is for takeoff only
-AUTOBRAKE = {"LO": 1.7, "MED": 3.0}
-# Threshold to touchdown, and the brakes building up to full decel, m
-AIR_DISTANCE_M = 400
-BRAKE_DELAY_M = 200
-# Margin on the landing distance, and extra on a wet runway
+# A320neo QRH in-flight landing distances, from FlyByWire's landing
+# calculator (flybywiresim/aircraft fbw-a32nx/.../performance/a32nx_landing.ts,
+# GPL-3.0): runway (dry, wet) -> autobrake -> conf -> distance at 68t, m, then
+# corrections: per t above and below 68t, per 5kt above VLS, per 1000ft, per
+# 5kt tailwind, per 10°C above ISA, per reverser. MAX is for takeoff only.
+QRH_LANDING = {
+    False: {
+        "LO": {
+            "FULL": (1860, 40, -10, 130, 70, 200, 70, 0),
+            "3": (2160, 50, -10, 140, 80, 220, 70, -10),
+        },
+        "MED": {
+            "FULL": (1330, 30, -10, 90, 50, 140, 40, 0),
+            "3": (1510, 40, -10, 100, 50, 140, 50, 0),
+        },
+    },
+    True: {
+        "LO": {
+            "FULL": (1860, 40, -10, 130, 70, 200, 70, 0),
+            "3": (2160, 50, -20, 140, 80, 220, 70, -10),
+        },
+        "MED": {
+            "FULL": (1380, 50, -10, 110, 70, 200, 60, 0),
+            "3": (1630, 50, -20, 120, 80, 230, 70, -20),
+        },
+    },
+}
+# Both reversers are used on every landing
+REVERSERS = 2
+QRH_WEIGHT_T = 68
+# Safety margin on the QRH distance, from its in-flight performance section
 LANDING_MARGIN = 1.15
-WET_FACTOR = 1.15
-KT_TO_MS = 0.514444
 # Airports listed as nearby, and how far to look, nm
 NEARBY_COUNT = 30
 NEARBY_RADIUS = 400
@@ -173,19 +196,53 @@ class Brake:
     needed_ft: float
 
 
-def autobrake(vapp, headwind_kt, elevation_ft, length_ft, wet=False) -> Brake:
-    """Lowest autobrake whose landing distance, with a margin, fits the
-    runway: touchdown at Vapp as true airspeed less the headwind, then the
-    autobrake's target decel with no reversers"""
-    ground_speed = vapp * (1 + 0.02 * max(elevation_ft, 0) / 1000) - headwind_kt
-    v = max(ground_speed, 0) * KT_TO_MS
-    factor = LANDING_MARGIN * (WET_FACTOR if wet else 1)
-    for mode, decel in AUTOBRAKE.items():
-        metres = AIR_DISTANCE_M + BRAKE_DELAY_M + v * v / (2 * decel)
-        needed = metres * factor * M_TO_FT
+def landing_distance_m(mode, s: Speeds, elevation_ft, wet=False, oat_c=None) -> float:
+    """QRH landing distance for an autobrake mode, m, without the margin; the
+    field elevation stands in for pressure altitude"""
+    ref, above, below, speed, altitude, tailwind, temp, reverser = QRH_LANDING[wet][mode][
+        "3" if s.conf == "3" else "FULL"
+    ]
+    tonnes = s.weight_kg / 1000 - QRH_WEIGHT_T
+    distance = ref + (above if tonnes > 0 else -below) * tonnes + reverser * REVERSERS
+    distance += max(s.vapp - s.vls, 0) / 5 * speed
+    distance += max(elevation_ft, 0) / 1000 * altitude
+    distance += max(-s.headwind, 0) / 5 * tailwind
+    if oat_c is not None:
+        isa = 15 - 0.0019812 * max(elevation_ft, 0)
+        distance += max(oat_c - isa, 0) / 10 * temp
+    return distance
+
+
+def landing_distances_ft(s: Speeds, elevation_ft, wet=False, oat_c=None) -> dict:
+    """Autobrake mode -> QRH landing distance with the margin, ft"""
+    return {
+        mode: landing_distance_m(mode, s, elevation_ft, wet, oat_c) * LANDING_MARGIN * M_TO_FT
+        for mode in ("LO", "MED")
+    }
+
+
+def autobrake(s: Speeds, elevation_ft, length_ft, wet=False, oat_c=None) -> Brake:
+    """Lowest autobrake whose QRH landing distance, with the margin, fits the
+    runway"""
+    for mode, needed in landing_distances_ft(s, elevation_ft, wet, oat_c).items():
         if needed <= length_ft:
             return Brake(mode, needed)
     return Brake("", needed)
+
+
+def landing(
+    airframe,
+    weight_kg,
+    wind,
+    runway: RunwayEnd,
+    wet=False,
+    conf="FULL",
+    aircraft_vls=None,
+    oat_c=None,
+) -> tuple[Speeds, Brake]:
+    """Approach speeds and the lowest autobrake that fits the runway"""
+    s = speeds(airframe, weight_kg, wind, runway, conf, aircraft_vls)
+    return s, autobrake(s, runway.elevation_ft, runway.length_ft, wet, oat_c)
 
 
 def expedite_ft_per_nm(ground_speed_kt) -> float:
@@ -631,23 +688,29 @@ class Divert:
 
     def runways(self, icao) -> list[RunwayEnd]:
         """Every runway end at the airport from the sim's apt.dat"""
-        ends = self._generator.runway_ends(icao)
-        ils = self.ils(icao)
-        result = []
-        for end in ends.values():
-            for other in ends.values():
-                if other.rwy_idx == end.rwy_idx and other.rwy_dir != end.rwy_dir:
-                    hl = heading_and_length(end, other)
-                    result.append(
-                        RunwayEnd(
-                            name=f"RW{end.name}",
-                            lat=end.lat,
-                            lon=end.lon,
-                            length_ft=round(hl.length * M_TO_FT),
-                            heading_true=hl.heading,
-                            elevation_ft=end.elevation,
-                            ils=ils.get(end.name),
-                        )
+        return runway_ends(self._generator, icao, self.ils(icao))
+
+
+def runway_ends(generator: Generator, icao, ils=None) -> list[RunwayEnd]:
+    """Every runway end at the airport from the sim's apt.dat, with its ILS
+    from ils (runway name -> Ils) when given"""
+    ends = generator.runway_ends(icao)
+    ils = ils or {}
+    result = []
+    for end in ends.values():
+        for other in ends.values():
+            if other.rwy_idx == end.rwy_idx and other.rwy_dir != end.rwy_dir:
+                hl = heading_and_length(end, other)
+                result.append(
+                    RunwayEnd(
+                        name=f"RW{end.name}",
+                        lat=end.lat,
+                        lon=end.lon,
+                        length_ft=round(hl.length * M_TO_FT),
+                        heading_true=hl.heading,
+                        elevation_ft=end.elevation,
+                        ils=ils.get(end.name),
                     )
-                    break
-        return sorted(result, key=lambda r: r.name)
+                )
+                break
+    return sorted(result, key=lambda r: r.name)

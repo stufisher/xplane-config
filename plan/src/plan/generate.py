@@ -708,6 +708,32 @@ class Generator:
             return None
         apps = apt.approaches(best)
         approach = apps[0][1] if apps else None
+        new_star, new_trans = self.star_for(icao, runway, best, star, star_trans, route)
+        return RunwayChange(
+            runway=best,
+            approach=approach,
+            approach_class=self.approach_class(icao, approach),
+            star=new_star,
+            star_trans=new_trans,
+            tailwind=tail,
+        )
+
+    def star_choices(self, icao, runway):
+        """(STAR, transition) pairs serving runway, transition None for the
+        STAR on its own"""
+        apt = self._procedures(icao)
+        if apt is None or not runway:
+            return []
+        return list(dict.fromkeys((o[0], o[3]) for o in apt.star_options(runway)))
+
+    def star_for(self, icao, runway, new_runway, star, star_trans, route=()):
+        """(STAR, transition) to new_runway joining the route planned with
+        star.star_trans to runway: the same STAR, else one from the same entry
+        fix, else one entered at a fix on route, the last such fix preferred;
+        (None, None) when none joins"""
+        apt = self._procedures(icao)
+        if apt is None:
+            return None, None
 
         def entry(option):
             legs = option[1] + option[2]
@@ -716,12 +742,12 @@ class Generator:
         planned_entry = next(
             (
                 entry(o)
-                for o in apt.star_options(runway)
+                for o in (apt.star_options(runway) if runway else [])
                 if o[0] == star and o[3] == star_trans
             ),
             None,
         )
-        options = apt.star_options(best)
+        options = apt.star_options(new_runway)
         on_route = {name: i for i, name in enumerate(route)}
         chosen = (
             next((o for o in options if o[0] == star and o[3] == star_trans), None)
@@ -732,14 +758,7 @@ class Generator:
                 default=None,
             )
         )
-        return RunwayChange(
-            runway=best,
-            approach=approach,
-            approach_class=self.approach_class(icao, approach),
-            star=chosen[0] if chosen else None,
-            star_trans=chosen[3] if chosen else None,
-            tailwind=tail,
-        )
+        return (chosen[0], chosen[3]) if chosen else (None, None)
 
     def approaches(self, icao, runway):
         """Approach names to runway, most preferred (ILS, then RNAV) first."""

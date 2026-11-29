@@ -1,14 +1,17 @@
 from contextlib import contextmanager
+from dataclasses import dataclass
 import logging
 import math
 from types import SimpleNamespace
 
 from nicegui import run, ui
 
+from .divert import Brake, RunwayEnd, Speeds, landing, landing_distances_ft, runway_ends
 from .enroute import enroute_hazard, enroute_text, enroute_wind, route_points
 from .generate import Generator, block_minutes, runway_heading, runway_score
 from .route_map import RouteMap
-from .weather import challenge, metar_wind
+from .to.airframe import a20n
+from .weather import challenge, is_wet, metar_temp, metar_wind
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +82,62 @@ def approach_tip(runway_approaches, wind=None) -> str:
             f"{label}: " + ", ".join(approach_text(name, cls) for name, cls in approaches)
         )
     return "\n".join(lines)
+
+
+# Autobrake that fits the runway: LO, MED, or neither
+BRAKE_COLOURS = {"LO": "#4caf50", "MED": "#ff9800", "": "#f44336"}
+
+
+@dataclass
+class PlannedLanding:
+    """Landing on the planned arrival runway in the destination's weather"""
+
+    icao: str
+    runway: RunwayEnd
+    speeds: Speeds
+    brake: Brake
+    # Autobrake mode -> landing distance with the margin, ft
+    distances_ft: dict
+    # (direction or None when variable, kt), None when calm or unknown
+    wind: tuple | None
+    wet: bool
+    oat_c: float | None
+
+
+def landing_text(planned: PlannedLanding) -> tuple[str, str]:
+    """Autobrake, e.g. "[LO]", and the landing distance and detail for a tooltip"""
+    s, brake = planned.speeds, planned.brake
+    text = f"[{brake.mode or 'SHORT'}]"
+    head = round(s.headwind)
+    wind = f"headwind {head}kt" if head >= 0 else f"tailwind {-head}kt"
+    tip = (
+        f"Landing distance {brake.needed_ft:,.0f}ft, with a margin\n"
+        f"VAPP {s.vapp:.0f} CONF {s.conf} at {s.weight_kg / 1000:.1f}t, "
+        f"{wind}{', wet' if planned.wet else ''}"
+    )
+    return text, tip
+
+
+def planned_landing(
+    generator, icao, runway, metar, weight_kg, conf="FULL", vls=None
+) -> PlannedLanding | None:
+    """Landing on the planned runway (RW27L) in the METAR's weather, None when
+    the sim's apt.dat lacks it"""
+    end = next((r for r in runway_ends(generator, icao) if r.name == runway), None)
+    if end is None:
+        return None
+    wind, wet, oat = metar_wind(metar), is_wet(metar), metar_temp(metar)
+    s, brake = landing(a20n, weight_kg, wind, end, wet, conf, vls, oat)
+    return PlannedLanding(
+        icao=icao,
+        runway=end,
+        speeds=s,
+        brake=brake,
+        distances_ft=landing_distances_ft(s, end.elevation_ft, wet, oat),
+        wind=wind,
+        wet=wet,
+        oat_c=oat,
+    )
 
 
 # Planned arrival runway the wind no longer favours
@@ -296,13 +355,15 @@ class PlannerDialog:
                  "sortable": True},
                 {"name": "arr_rwy", "label": "Arr rwy ft", "field": "arr_rwy",
                  "sortable": True},
+                {"name": "brake", "label": "Autobrake", "field": "brake",
+                 "align": "left"},
             ],
             rows=[],
             row_key="path",
             selection="single",
             on_select=self._select_plan,
         ).props("dense virtual-scroll").classes("flex-1 min-w-0").style("height: 320px")
-        colour_weather_cells(self._plans_table, "dep_wx", "arr_wx", "app")
+        colour_weather_cells(self._plans_table, "dep_wx", "arr_wx", "app", "brake")
         airport_runway_cells(self._plans_table, "dep", "arr")
         colour_weather_cells(self._plans_table, "enroute", wrap=False)
         # Clicking a row shows its route on the map; the checkbox loads it
@@ -335,6 +396,18 @@ class PlannerDialog:
         )
         if change:
             arr_tip = f"{runway_change_text(plan, change, arr_wind)}\n\n{arr_tip}"
+        # Landing at the maximum landing weight, the most it can be
+        planned = (
+            planned_landing(
+                self._generator, plan.ADES, plan.DESRWY, self._metar(plan.ADES), a20n.mlw
+            )
+            if plan.DESRWY
+            else None
+        )
+        brake_text, brake_colour, brake_tip = "", "", ""
+        if planned:
+            brake_text, brake_tip = landing_text(planned)
+            brake_colour = BRAKE_COLOURS[planned.brake.mode]
         minutes = block_minutes(distance) if distance else 0
         return {
             "path": plan.file_path,
@@ -377,6 +450,9 @@ class PlannerDialog:
             ),
             "dep_rwy": lengths[0] or "",
             "arr_rwy": lengths[1] or "",
+            "brake": brake_text,
+            "brake_colour": brake_colour,
+            "brake_tip": brake_tip,
             "score": with_approach(
                 self._route_score(combined_score(weather, lengths), enroute_score),
                 approach.score,

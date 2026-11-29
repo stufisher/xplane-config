@@ -188,6 +188,13 @@ def metar_wind(metar):
     return direction, metar.wind_speed.value("KT")
 
 
+def metar_temp(metar):
+    """Temperature, °C, None without one"""
+    if not metar or not metar.temp:
+        return None
+    return metar.temp.value("C")
+
+
 @dataclass
 class Challenge:
     # Higher is harder; 0 is benign

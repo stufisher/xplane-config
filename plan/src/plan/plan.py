@@ -131,6 +131,11 @@ class Plan:
     async def load_plan(self, file_path: str):
         self._plan = await self._fms.get_plan(file_path)
 
+    async def with_arrival(self, **arrival):
+        """The current plan with other arrival fields and their procedures,
+        leaving the current plan and its file as they are"""
+        return await self._fms.with_arrival(self._plan, **arrival)
+
     async def get_plan(self, file_path: str):
         """A plan with its procedures, without making it the current one"""
         return await self._fms.get_plan(file_path)

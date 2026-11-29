@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 import io
 import logging
 import mmap
@@ -646,6 +646,21 @@ class FMS:
         plan = self._parse_lines(io.StringIO(text), "")
         await plan.load_procedures(self._cifp, self._apt)
         return plan
+
+    async def with_arrival(self, plan: FMSPlan, **arrival):
+        """A copy of plan with other arrival fields (DESRWY, STAR, APP...) and
+        their procedures loaded; the plan file is untouched"""
+        variant = replace(
+            plan,
+            **arrival,
+            star_proc=None,
+            app_proc=None,
+            visual_threshold=None,
+            DESRWY_LENGTH=None,
+            failed_procedures=[],
+        )
+        await variant.load_procedures(self._cifp, self._apt)
+        return variant
 
     async def get_plan(self, file_path: str):
         for plan in self.plans:

@@ -5,6 +5,7 @@ from nicegui import run, ui
 
 from .divert import Divert, RunwayEnd, autobrake
 from .generate_view import (
+    BRAKE_COLOURS,
     approach_colour,
     approach_text,
     busy,
@@ -14,10 +15,9 @@ from .generate_view import (
     severity_colour,
 )
 from .route_map import RouteMap
-from .weather import challenge, is_wet, metar_wind
+from .weather import challenge, is_wet, metar_temp, metar_wind
 
 M_TO_FT = 3.28084
-BRAKE_COLOURS = {"LO": "#4caf50", "MED": "#ff9800", "": "#f44336"}
 MS_TO_KT = 1.943844
 # Minutes added to the direct flight time for joining final and flying it
 APPROACH_MINUTES = 3
@@ -265,9 +265,7 @@ class DivertDialog:
             apps = approaches.get(runway.name, [])
             best = min((cls.tier for _, cls in apps), default=5)
             s = self._speeds(wind, runway)
-            brake = autobrake(
-                s.vapp, s.headwind, runway.elevation_ft, runway.length_ft, wet
-            )
+            brake = autobrake(s, runway.elevation_ft, runway.length_ft, wet, metar_temp(metar))
             rows.append(
                 {
                     "rwy": runway.name,
@@ -278,7 +276,7 @@ class DivertDialog:
                     + (" wet" if wet else ""),
                     "brake_colour": BRAKE_COLOURS[brake.mode],
                     "brake_tip": f"VAPP {s.vapp:.0f} CONF {s.conf}, "
-                    f"headwind {s.headwind:.0f}kt, with a margin and no reversers",
+                    f"headwind {s.headwind:.0f}kt, with a margin",
                     "ils": ils_text(runway),
                     "app": ", ".join(approach_text(n, c) for n, c in apps) or "Visual",
                     "app_colour": approach_colour(best),
