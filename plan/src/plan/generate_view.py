@@ -235,6 +235,10 @@ class PlannerDialog:
                 .props("dense clearable")
                 .style("width: 160px")
             )
+            # Departure ICAO the list is limited to, None for every plan
+            self._plans_from = None
+            self._plans_here = ui.button(icon="my_location", on_click=self._plans_from_here)
+            self._plans_here.tooltip("Plans departing from the airport nearest the aircraft")
         # Filled as the plans are read and judged
         self._plans_progress = ui.linear_progress(value=0, show_value=False).classes(
             "w-full"
@@ -306,6 +310,7 @@ class PlannerDialog:
                 self._generator.runway_approaches(plan.ADEP),
                 metar_wind(self._metar(plan.ADEP)),
             ),
+            "adep": plan.ADEP,
             "arr": f"{plan.destination_board} ({plan.ADES})",
             "search": " ".join(
                 f"{board} {icao} {self._generator.airports.get(icao, {}).get('airport', '')}"
@@ -385,10 +390,40 @@ class PlannerDialog:
 
     def _show_plans(self):
         needle = (self._plans_search.value or "").strip().lower()
-        rows = [r for r in self._plan_rows if needle in r["search"]]
+        rows = [
+            r
+            for r in self._plan_rows
+            if needle in r["search"]
+            and (self._plans_from is None or r["adep"] == self._plans_from)
+        ]
         self._plans_table.rows = sort_rows(rows, self._plans_hardest_first.value)
         self._plans_table.selected = []
         self._plans_table.update()
+
+    def _nearest_airport(self):
+        """Airport nearest the aircraft, following the Scheduled services box;
+        None, with a warning, without a position from the sim"""
+        location = self._location()
+        if location is None:
+            ui.notify("No aircraft position from the sim", type="warning")
+            return None
+        return self._generator.nearest_airport(
+            *location, scheduled_only=self._scheduled_only.value
+        )
+
+    def _plans_from_here(self):
+        """Toggle limiting the list to plans from the nearest airport"""
+        if self._plans_from:
+            self._plans_from = None
+        else:
+            self._plans_from = self._nearest_airport()
+            if self._plans_from:
+                ui.notify(f"Plans from {self._plans_from}")
+        if self._plans_from:
+            self._plans_here.props("color=positive")
+        else:
+            self._plans_here.props(remove="color")
+        self._show_plans()
 
     async def _preview_plan(self, e):
         path = e.args[1]["path"]
@@ -587,11 +622,7 @@ class PlannerDialog:
         self._table.update()
 
     def _use_location(self):
-        location = self._location()
-        if location is None:
-            ui.notify("No aircraft position from the sim", type="warning")
-            return
-        icao = self._generator.nearest_airport(*location)
+        icao = self._nearest_airport()
         if icao:
             self._departure.value = icao
 

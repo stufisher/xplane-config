@@ -512,12 +512,13 @@ class Generator:
             choices[icao] = f"{label} ({icao}) {name}".strip()
         return dict(sorted(choices.items(), key=lambda item: item[1]))
 
-    def nearest_airport(self, lat, lon):
-        """Closest airport with scheduled service and procedures in the sim."""
-        if not self._candidates:
+    def nearest_airport(self, lat, lon, scheduled_only=True):
+        """Closest plannable airport, optionally only those with scheduled service"""
+        pool = self._pool(scheduled_only)
+        if not pool:
             return None
         return min(
-            self._candidates,
+            pool,
             key=lambda icao: nm(
                 (lat, lon),
                 (self._airports[icao]["latitude"], self._airports[icao]["longitude"]),
