@@ -29,7 +29,7 @@ OPEN_LEG_NM = 2.5
 # The plan view frames the final, missed approach and the last legs of each
 # transition, at least this wide, nm; transitions from further out enter at
 # its edge, labelled
-FOCUS_MIN_NM = 12
+FOCUS_MIN_NM = 6
 FOCUS_TRANSITION_LEGS = 2
 
 
@@ -365,10 +365,20 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
     def draw(points, start, width, dash=""):
         out = []
         previous = start
+        last_leg = None
         for position, leg, _ in points:
             x, y = project(position)
             if previous:
                 px, py = previous
+                curve = _curve(px, py, x, y, leg, last_leg, project, variation)
+                if curve:
+                    dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+                    out.append(
+                        f'<path d="M {px:.1f} {py:.1f} {curve}" fill="none" stroke="{INK}" '
+                        f'stroke-width="{width}"{dash_attr}/>'
+                    )
+                    previous, last_leg = (x, y), leg
+                    continue
                 out.append(_line(px, py, x, y, width, dash))
                 # Course and length mid leg, along it, where the drawn segment
                 # follows the course; intercepts drawn straight are left bare
@@ -389,7 +399,7 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
                         _text(mx, my - 3, label, 9, "middle",
                               extra=f'transform="rotate({angle:.1f} {mx:.1f} {my:.1f})"')
                     )
-            previous = (x, y)
+            previous, last_leg = (x, y), leg
         return out
 
     # Approach transitions thin, final heavy, missed dashed
@@ -493,6 +503,38 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
     return "".join(parts)
 
 
+def _curve(px, py, x, y, leg: ChartLeg, last_leg, project, variation) -> str:
+    """SVG path continuation for a leg flown as a curve: a DME arc round its
+    navaid, or the turn back inbound after an outbound leg, as in a teardrop
+    entry; "" for a straight leg"""
+    if leg.path == "AF" and leg.navaid_lat is not None:
+        cx, cy = project((leg.navaid_lat, leg.navaid_lon))
+        r = math.hypot(x - cx, y - cy)
+        start = math.atan2(py - cy, px - cx)
+        end = math.atan2(y - cy, x - cx)
+        # Screen angles grow clockwise, as y points down
+        swept = (end - start) % (2 * math.pi)
+        clockwise = leg.turn != "L"
+        if not clockwise:
+            swept = 2 * math.pi - swept
+        large = 1 if swept > math.pi else 0
+        return f"A {r:.1f} {r:.1f} 0 {large} {1 if clockwise else 0} {x:.1f} {y:.1f}"
+    if (
+        last_leg is not None
+        and last_leg.path in ("FC", "FD", "CD")
+        and leg.course is not None
+        and last_leg.course is not None
+        and abs((leg.course - last_leg.course + 180) % 360 - 180) > 90
+    ):
+        out_true = math.radians(last_leg.course + variation)
+        in_true = math.radians(leg.course + variation)
+        reach = max(math.hypot(x - px, y - py) * 0.6, 20)
+        c1 = (px + math.sin(out_true) * reach, py - math.cos(out_true) * reach)
+        c2 = (x - math.sin(in_true) * reach, y + math.cos(in_true) * reach)
+        return f"C {c1[0]:.1f} {c1[1]:.1f} {c2[0]:.1f} {c2[1]:.1f} {x:.1f} {y:.1f}"
+    return ""
+
+
 def _hold_corners(leg: ChartLeg, variation):
     """Fix, start and end of the outbound leg, and the point abeam the fix,
     for a hold inbound on the leg's course, turning its way; 4nm legs when
@@ -536,11 +578,11 @@ def _entry_label(x, y, name, first: ChartLeg, box, taken) -> str:
     role = f" ({first.role})" if first.role else ""
     # A transition named after its first fix needs the fix only once
     if name == first.fix:
-        lines = [name, role.strip() or "start"]
+        lines = [name] + ([role.strip()] if role else [])
     else:
         lines = [name, f"from {first.fix}{role}"]
     width = max(len(t) for t in lines) * 6 + 8
-    height = 30 + (14 if first.alt1 is not None else 0)
+    height = 18 + 12 * (len(lines) - 1) + (14 if first.alt1 is not None else 0)
     on_side = min(x - box[0], box[2] - x) < min(y - box[1], box[3] - y)
 
     def place(shift):
@@ -570,10 +612,11 @@ def _entry_label(x, y, name, first: ChartLeg, box, taken) -> str:
         f'<rect x="{bx:.1f}" y="{by:.1f}" width="{width:.1f}" height="{height:.1f}" '
         f'fill="{PAPER}" fill-opacity="0.85" stroke="{INK}" stroke-width="0.8"/>',
         _text(bx + 4, by + 12, lines[0], 10, weight="bold"),
-        _text(bx + 4, by + 24, lines[1], 8, fill=MUTED),
     ]
+    if len(lines) > 1:
+        out.append(_text(bx + 4, by + 24, lines[1], 8, fill=MUTED))
     if first.alt1 is not None:
-        out.append(_altitude(bx + 4, by + 38, first, 9, "start"))
+        out.append(_altitude(bx + 4, by + 14 + 12 * len(lines), first, 9, "start"))
     return "".join(out)
 
 

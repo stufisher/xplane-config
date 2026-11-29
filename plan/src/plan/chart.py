@@ -68,6 +68,7 @@ class ChartLeg:
     # "L", "R" or ""
     turn: str
     navaid: str
+    navaid_region: str
     # Magnetic course, degrees
     course: float | None
     # nm, or minutes for a hold given as a time
@@ -85,6 +86,9 @@ class ChartLeg:
     missed: bool
     lat: float | None = None
     lon: float | None = None
+    # The recommended navaid's position, read for DME arcs, which centre on it
+    navaid_lat: float | None = None
+    navaid_lon: float | None = None
 
 
 @dataclass
@@ -186,6 +190,7 @@ def _leg(p: list[str]) -> ChartLeg:
         path=p[11].strip(),
         turn=p[9].strip(),
         navaid=p[13].strip(),
+        navaid_region=p[14].strip(),
         course=int(course[:4]) / 10 if course[:4].isdigit() else None,
         distance=int(distance.lstrip("T")) / 10 if distance.lstrip("T").isdigit() else None,
         distance_is_time=is_time,
@@ -310,6 +315,14 @@ def read_approach(
     for leg in legs:
         if leg.fix in positions:
             leg.lat, leg.lon = positions[leg.fix]
+    for leg in legs:
+        if leg.path != "AF" or not leg.navaid:
+            continue
+        found = get_waypoint(
+            [leg.navaid, "1", "1", leg.navaid_region], icao, paths.earth_fix, paths.earth_nav
+        )
+        if found:
+            leg.navaid_lat, leg.navaid_lon = found.latitude, found.longitude
 
     transitions: dict[str, list[ChartLeg]] = {}
     final, missed = [], []
