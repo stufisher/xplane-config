@@ -61,11 +61,11 @@ class Plan:
         apt: APT,
         update_time: callable = None,
         update_location: callable = None,
-        on_touchdown: callable = None,
         paths: XPlanePaths = XPlanePaths(),
         host: str = "localhost",
         rest_drefs: bool = False,
         is_offline: bool = False,
+        on_touchdown: callable = None,
     ):
         self._is_offline = is_offline
         self._fms = FMS(apt, paths)

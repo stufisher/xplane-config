@@ -61,7 +61,7 @@ from .route_map import (
 )
 from .to.airframe import a20n
 from .to.view import takeoff_svg
-from .landing_view import landing_svg
+from .landing_view import LANDING_COLOURS, landing_svg
 from .touchdown import Touchdown, locate
 from .xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
@@ -149,8 +149,6 @@ def disable(button: ui.button):
 
 # Arrival changed in the landing popup, apart from the plan file
 OVERRIDE_COLOUR = "#29b6f6"
-# Landing grade colours: smooth, firm and hard
-LANDING_COLOURS = {"smooth": "#4caf50", "firm": "#ffc107", "hard": "#f44336"}
 
 
 class LogElementHandler(logging.Handler):
@@ -238,6 +236,8 @@ class UI:
         # Plan path -> the plan with the arrival chosen in the landing popup
         # and its procedures; shown in the UI only, the plan file keeps its own
         self._arrival_overrides: dict[str, FMSPlan] = {}
+        # The last landing, shown in the landing popup
+        self._last_touchdown: Touchdown | None = None
         self._divert_layers = []
         # Route length when the diversion started, for its progress bar
         self._divert_total = None
@@ -1162,8 +1162,10 @@ class UI:
                         ui.label(f"{runway} is not in the sim's apt.dat")
                         return
                     ldg_flap_3 = self._plan.landing_conf == "3"
+                    touchdown = self._last_touchdown
                     # An image so the SVG is not passed through HTML sanitising
-                    svg = base64.b64encode(landing_svg(planned, ldg_flap_3).encode()).decode()
+                    svg = landing_svg(planned, ldg_flap_3, touchdown)
+                    svg = base64.b64encode(svg.encode()).decode()
                     ui.image(f"data:image/svg+xml;base64,{svg}").style("width: 400px")
 
             def runway_picked():
@@ -1271,11 +1273,11 @@ class UI:
             for icao in dict.fromkeys(i for i in icaos if i):
                 if locate(touchdown, icao, self._generator.runway_ends(icao), track_true):
                     break
+        self._last_touchdown = touchdown
         text = touchdown.text()
-        colour = LANDING_COLOURS[touchdown.grade]
         logger.info(f"Landing: {text}")
         self._landing.set_text(f"Landing: {text}")
-        self._landing.style(f"color: {colour}")
+        self._landing.style(f"color: {LANDING_COLOURS[touchdown.grade]}")
         # Called from the dataref callback, outside any UI context
         with self._landing:
             ui.notify(f"Landing: {text}", type="info", multi_line=True)
