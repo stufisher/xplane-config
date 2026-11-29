@@ -16,6 +16,15 @@ MAX_TRACK_DIFF = 30
 MAX_OFF_CENTRE_M = 100
 # Touchdown zone length from the threshold (ICAO Annex 14 TDZ markings), ft
 TDZ_FT = 3000
+# Aiming point, ft past the threshold; a touchdown nearer it counts as better
+AIM_FT = 1000
+# Rough grades for each part of a landing, my own choices: g up to the first
+# is smooth and up to the second firm; touchdown within the first band of
+# the aiming point good and inside the TDZ acceptable; centreline offset up
+# to the first good and the second acceptable, ft
+FIRM_G, ROUGH_G = 1.4, 1.8
+GOOD_POINT_FT = 700
+GOOD_CENTRE_FT, FAIR_CENTRE_FT = 10, 25
 # Rough landing grades, fpm
 FIRM_FPM = 360
 HARD_FPM = 600
@@ -48,6 +57,38 @@ class Touchdown:
         return "smooth"
 
     @property
+    def vs_grade(self) -> str:
+        """"good", "fair" or "bad" for the rate alone"""
+        if self.vs_fpm >= HARD_FPM:
+            return "bad"
+        return "fair" if self.vs_fpm >= FIRM_FPM else "good"
+
+    @property
+    def g_grade(self) -> str:
+        if self.g >= ROUGH_G:
+            return "bad"
+        return "fair" if self.g >= FIRM_G else "good"
+
+    @property
+    def point_grade(self) -> str | None:
+        """Good near the aiming point, fair elsewhere in the TDZ, bad short
+        or long; None off a known runway"""
+        if self.past_threshold_ft is None:
+            return None
+        if self.zone != "TDZ":
+            return "bad"
+        return "good" if abs(self.past_threshold_ft - AIM_FT) <= GOOD_POINT_FT else "fair"
+
+    @property
+    def centre_grade(self) -> str | None:
+        if self.off_centre_ft is None:
+            return None
+        off = abs(self.off_centre_ft)
+        if off <= GOOD_CENTRE_FT:
+            return "good"
+        return "fair" if off <= FAIR_CENTRE_FT else "bad"
+
+    @property
     def zone(self) -> str | None:
         """"short", "TDZ" or "long", None off a known runway"""
         if self.past_threshold_ft is None:
@@ -70,6 +111,38 @@ class Touchdown:
                 f"{abs(self.off_centre_ft):.0f} ft {side}"
             )
         return " · ".join(parts)
+
+
+def compare(previous: "Touchdown", current: "Touchdown") -> dict[str, tuple[int, int]]:
+    """For each measure, (direction the value moved: 1 up, -1 down, 0 same,
+    and whether that's better: 1, worse: -1, or no change: 0) against the
+    previous landing. Lower rate, g and centreline offset are better, and a
+    touchdown nearer the aiming point; the point only counts on a runway."""
+
+    def move(before, after, better_when_lower=True, closeness=None):
+        if before is None or after is None:
+            return None
+        direction = (after > before) - (after < before)
+        if closeness is None:
+            quality = -direction if better_when_lower else direction
+        else:
+            quality = (closeness(before) > closeness(after)) - (closeness(before) < closeness(after))
+        return direction, quality
+
+    result = {
+        "vs": move(round(previous.vs_fpm), round(current.vs_fpm)),
+        "g": move(round(previous.g, 2), round(current.g, 2)),
+    }
+    if previous.runway and current.runway:
+        result["point"] = move(
+            round(previous.past_threshold_ft),
+            round(current.past_threshold_ft),
+            closeness=lambda ft: abs(ft - AIM_FT),
+        )
+        result["centre"] = move(
+            round(abs(previous.off_centre_ft)), round(abs(current.off_centre_ft))
+        )
+    return {k: v for k, v in result.items() if v is not None}
 
 
 class TouchdownMonitor:

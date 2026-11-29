@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import base64
+from html import escape
 from dataclasses import replace
 from contextlib import contextmanager
 import logging
@@ -75,8 +76,8 @@ from .route_map import (
 )
 from .to.airframe import a20n
 from .to.view import takeoff_svg
-from .landing_view import LANDING_COLOURS, landing_svg
-from .touchdown import Touchdown, locate
+from .landing_view import landing_svg
+from .touchdown import Touchdown, compare, locate
 from .xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
 APPROACH_HELP = """
@@ -221,6 +222,51 @@ PAN_ZOOM_JS = """
 DIVERT_COLOUR = "orange"
 # Arrival changed in the landing popup, apart from the plan file
 OVERRIDE_COLOUR = "#29b6f6"
+
+
+# Arrow colours against the previous landing: better and worse
+BETTER_COLOUR = "#4caf50"
+WORSE_COLOUR = "#f44336"
+
+
+# Colours of a landing part's own grade
+PART_COLOURS = {"good": "#4caf50", "fair": "#ffc107", "bad": "#f44336"}
+
+
+def landing_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
+    """The landing line, each part coloured by its own grade, green good to
+    red bad, with an arrow for which way it moved since the previous landing,
+    green when better and red when worse"""
+
+    def coloured(text, grade):
+        return f'<span style="color: {PART_COLOURS[grade]}">{text}</span>' if grade else text
+    changes = compare(previous, touchdown) if previous else {}
+
+    def arrow(key):
+        change = changes.get(key)
+        if not change or not change[0]:
+            return ""
+        direction, quality = change
+        colour = BETTER_COLOUR if quality > 0 else WORSE_COLOUR if quality < 0 else "inherit"
+        return f' <span style="color: {colour}">{"▲" if direction > 0 else "▼"}</span>'
+
+    parts = [
+        coloured(f"{touchdown.vs_fpm:.0f} fpm {touchdown.grade}", touchdown.vs_grade) + arrow("vs"),
+        coloured(f"{touchdown.g:.2f} g", touchdown.g_grade) + arrow("g"),
+    ]
+    if touchdown.bounces:
+        parts.append(f"{touchdown.bounces} bounce{'s' if touchdown.bounces > 1 else ''}")
+    if touchdown.runway:
+        past = touchdown.past_threshold_ft
+        where = f"{abs(past):,.0f} ft {'past' if past >= 0 else 'before'} threshold"
+        side = "R" if touchdown.off_centre_ft >= 0 else "L"
+        point = coloured(f"{where} ({touchdown.zone})", touchdown.point_grade)
+        centre = coloured(f"{abs(touchdown.off_centre_ft):.0f} ft {side}", touchdown.centre_grade)
+        parts.append(
+            f"{escape(touchdown.icao)} RW{escape(touchdown.runway)} {point}{arrow('point')}, "
+            f"{centre}{arrow('centre')}"
+        )
+    return "Landing: " + " · ".join(parts)
 
 
 class LogElementHandler(logging.Handler):
@@ -593,8 +639,14 @@ class UI:
                         self._progress_arr = ui.label("").classes("text-xs")
                         self._progress_text = ui.label("").classes("text-xs")
                     self._progress_key = None
-                    # Rate, g and touchdown point of the last landing
-                    self._landing = ui.label("").classes("text-xs")
+                    # Rate, g and touchdown point of the last landing, with
+                    # arrows against the one before; the X hides it
+                    with ui.row().classes("w-full items-center no-wrap gap-1") as self._landing_row:
+                        self._landing = ui.html("").classes("text-xs")
+                        ui.button(icon="close", on_click=self.hide_landing).props(
+                            "flat round dense size=xs"
+                        ).tooltip("Hide; the landing stays in the runway popup")
+                    self._landing_row.set_visibility(False)
                     # Vectors to a diversion runway, shown while diverting
                     with ui.row().classes("w-full items-start no-wrap") as self._divert_box:
                         with ui.column().classes("flex-1 min-w-0 gap-0").style(
@@ -1570,14 +1622,19 @@ class UI:
             for icao in dict.fromkeys(i for i in icaos if i):
                 if locate(touchdown, icao, self._generator.runway_ends(icao), track_true):
                     break
-        self._last_touchdown = touchdown
+        previous, self._last_touchdown = self._last_touchdown, touchdown
         text = touchdown.text()
         logger.info(f"Landing: {text}")
-        self._landing.set_text(f"Landing: {text}")
-        self._landing.style(f"color: {LANDING_COLOURS[touchdown.grade]}")
+        self._landing.set_content(landing_html(touchdown, previous))
+        self._landing_row.set_visibility(True)
         # Called from the dataref callback, outside any UI context
         with self._landing:
             ui.notify(f"Landing: {text}", type="info", multi_line=True)
+
+    def hide_landing(self):
+        """Hide the landing line; the landing is kept for the runway popup
+        and the next landing's comparison"""
+        self._landing_row.set_visibility(False)
 
     def update_divert_path(self, log=False):
         """Height against the glide path under the legs once on final,
