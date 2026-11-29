@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import base64
+from dataclasses import replace
 from contextlib import contextmanager
 import logging
 import math
@@ -216,6 +217,8 @@ PAN_ZOOM_JS = """
 })();
 """
 
+# Diversion text, as the diversion box shows it
+DIVERT_COLOUR = "orange"
 # Arrival changed in the landing popup, apart from the plan file
 OVERRIDE_COLOUR = "#29b6f6"
 
@@ -302,6 +305,8 @@ class UI:
         self._divert = Divert(self._generator)
         # Airport label and runway being diverted to, None when not diverting
         self._divert_target = None
+        # Approach to the diversion runway, None for a visual
+        self._divert_approach = None
         # Plan path -> the plan with the arrival chosen in the landing popup
         # and its procedures; shown in the UI only, the plan file keeps its own
         self._arrival_overrides: dict[str, FMSPlan] = {}
@@ -593,7 +598,7 @@ class UI:
                     # Vectors to a diversion runway, shown while diverting
                     with ui.row().classes("w-full items-start no-wrap") as self._divert_box:
                         with ui.column().classes("flex-1 min-w-0 gap-0").style(
-                            "font-size: 0.85rem; color: orange"
+                            f"font-size: 0.85rem; color: {DIVERT_COLOUR}"
                         ):
                             self._divert_title = ui.label("")
                             # Legs in their own colour, apart from the orange
@@ -785,22 +790,31 @@ class UI:
     async def open_divert(self):
         await self._divert_dialog.open()
 
-    def start_divert(self, icao, label, runway):
+    def start_divert(self, icao, label, runway, approach=...):
+        """Divert to runway at icao; approach defaults to the runway's
+        preferred one"""
         self._divert_target = (icao, label, runway)
+        if approach is ...:
+            apps = self._generator.runway_approaches(icao).get(runway.name, [])
+            approach = next((name for name, _ in apps if name), None)
+        self._divert_approach = approach
         self._divert_total = None
         self._divert_route = None
         self._divert_phase = "direct"
         self._divert_box.set_visibility(True)
         self.update_divert()
         self.update_weather()
+        self.update_arrival()
 
     def clear_divert(self):
         self._divert_target = None
+        self._divert_approach = None
         self._divert_total = None
         self._divert_box.set_visibility(False)
         self._draw_divert(None)
         self.update_weather()
         self.update_enroute()
+        self.update_arrival()
 
     def update_divert(self):
         """Vectors from the aircraft to the diversion runway, kept up to date"""
@@ -1161,9 +1175,10 @@ class UI:
 
     async def show_chart(self, choose=True):
         """Approach, VFR or airport chart drawn from the sim's navdata,
-        starting on the arrival in use; with choose any airport and approach
-        can be picked at the top, else they stay the arrival's"""
-        plan = self.arrival()
+        starting on the arrival in use, the diversion's while diverting; with
+        choose any airport and approach can be picked at the top, else they
+        stay the arrival's"""
+        plan = self.shown_arrival()
         if not choose and (not plan or not plan.APP):
             ui.notify("No approach in the plan", type="warning")
             return
@@ -1332,9 +1347,10 @@ class UI:
         """Landing at the current weight, in the landing config the LDG FLAP 3
         switch selects, on the runway chosen at the top; it starts on the
         arrival in use and Use makes the choice that arrival"""
-        plan = self.arrival()
+        plan = self.shown_arrival()
         if not plan or not plan.DESRWY:
             return
+        diverting = self._divert_target is not None
         change = self._runway_change(plan)
         runways = self._generator.runway_approaches(plan.ADES)
 
@@ -1399,6 +1415,8 @@ class UI:
                 .props("dense")
                 .style("min-width: 180px")
             )
+            # A diversion is flown on vectors, without a STAR
+            star_select.set_visibility(not diverting)
             plot = ui.column().classes("gap-0 shrink-0")
 
             def draw():
@@ -1449,20 +1467,39 @@ class UI:
             with ui.row().classes("gap-1"):
                 if change:
                     ui.button("Proposed", on_click=take_proposal).props("outline dense")
-                ui.button(
-                    "Use",
-                    on_click=lambda: self._use_arrival(
-                        runway_select.value, approach_select.value, star_select.value
-                    ),
-                ).props("dense")
-                reset = ui.button(
-                    "Reset to plan", on_click=lambda: self._use_arrival(None, None, None)
-                )
-                reset.props("flat dense")
-                reset.set_enabled(plan is not self._plan.current)
+                if diverting:
+                    ui.button(
+                        "Use",
+                        on_click=lambda: self._use_divert_runway(
+                            runway_select.value, approach_select.value
+                        ),
+                    ).props("dense")
+                else:
+                    ui.button(
+                        "Use",
+                        on_click=lambda: self._use_arrival(
+                            runway_select.value, approach_select.value, star_select.value
+                        ),
+                    ).props("dense")
+                    reset = ui.button(
+                        "Reset to plan", on_click=lambda: self._use_arrival(None, None, None)
+                    )
+                    reset.props("flat dense")
+                    reset.set_enabled(plan is not self._plan.current)
                 ui.button("Close", on_click=self._landing_dialog.close).props("flat dense")
             draw()
         self._landing_dialog.open()
+
+    def _use_divert_runway(self, runway, approach):
+        """Divert to another runway at the same airport, its vectors planned
+        afresh"""
+        icao, label, _ = self._divert_target
+        end = next((r for r in self._divert.runways(icao) if r.name == runway), None)
+        if end is None:
+            ui.notify(f"{icao} {runway} is not in the sim's apt.dat", type="warning")
+            return
+        self.start_divert(icao, label, end, approach)
+        self.show_landing()
 
     async def _use_arrival(self, runway, approach, star):
         """Show the arrival with runway, approach and star (NAME or
@@ -1646,6 +1683,29 @@ class UI:
         plan = self._plan.current
         return self._arrival_overrides.get(plan.file_path, plan) if plan else None
 
+    def shown_arrival(self):
+        """The arrival the arrival line, landing popup and charts show: the
+        diversion's while diverting, which has no STAR, else arrival()"""
+        plan = self.arrival()
+        if not plan or not self._divert_target:
+            return plan
+        icao, label, runway = self._divert_target
+        return replace(
+            plan,
+            ADES=icao,
+            destination_board=label,
+            DESRWY=runway.name,
+            DESRWY_LENGTH=runway.length_ft,
+            STAR=None,
+            STARTRANS=None,
+            APP=self._divert_approach,
+            APPTRANS=None,
+            star_proc=None,
+            app_proc=None,
+            visual_threshold=None,
+            waypoints=[],
+        )
+
     def _runway_change(self, plan):
         """RunwayChange the destination wind now favours, None when the
         arrival runway suits it"""
@@ -1664,8 +1724,14 @@ class UI:
         mark when the arrival was changed in the landing popup"""
         if not self._plan.current:
             return
-        plan = self.arrival()
+        plan = self.shown_arrival()
         _, (arr_start, app, des_rwy, arr_end) = plan_detail(plan)
+        # Diverting, the line names the diversion airport in the divert colour
+        if self._divert_target:
+            arr_start = f"DIVERT {plan.ADES} ·"
+            self._plan_arr.style(f"color: {DIVERT_COLOUR}")
+        else:
+            self._plan_arr.style("color: inherit")
         wind = metar_wind(self.metar(plan.ADES))
         approach = self._generator.approach_class(plan.ADES, plan.APP)
         self._plan_arr.set_text(arr_start)
@@ -1681,7 +1747,7 @@ class UI:
         else:
             self._plan_des_rwy.style("color: inherit").classes(remove="font-bold")
         planned = self._plan.current
-        changed = plan is not planned
+        changed = plan is not planned and not self._divert_target
         self._plan_arr_changed.set_visibility(changed)
         if changed:
             _, (start, app, rwy, _) = plan_detail(planned)
