@@ -69,6 +69,8 @@ class ChartLeg:
     turn: str
     navaid: str
     navaid_region: str
+    # DME distance of the fix from the recommended navaid, nm, None when not given
+    dme: float | None
     # Magnetic course, degrees
     course: float | None
     # nm, or minutes for a hold given as a time
@@ -89,6 +91,11 @@ class ChartLeg:
     # The recommended navaid's position, read for DME arcs, which centre on it
     navaid_lat: float | None = None
     navaid_lon: float | None = None
+
+
+def dme_text(leg: "ChartLeg") -> str:
+    """e.g. "D6.4 IDD", the fix's DME reading as charts give it; "" without one"""
+    return f"D{leg.dme:.1f} {leg.navaid}" if leg.dme else ""
 
 
 @dataclass
@@ -117,6 +124,8 @@ class ApproachChart:
     localizer: Localizer | None
     # (service, MHz, name) from apt.dat
     frequencies: list[tuple[str, float, str]] = field(default_factory=list)
+    # Ident -> Navaid for every navaid the approach uses
+    navaids: dict[str, "Navaid"] = field(default_factory=dict)
     # Transition altitude and level, ft, from apt.dat; None when not given
     transition_alt: int | None = None
     transition_level: int | None = None
@@ -191,6 +200,7 @@ def _leg(p: list[str]) -> ChartLeg:
         turn=p[9].strip(),
         navaid=p[13].strip(),
         navaid_region=p[14].strip(),
+        dme=int(p[19]) / 10 if p[19].strip().isdigit() and int(p[19]) and p[13].strip() else None,
         course=int(course[:4]) / 10 if course[:4].isdigit() else None,
         distance=int(distance.lstrip("T")) / 10 if distance.lstrip("T").isdigit() else None,
         distance_is_time=is_time,
@@ -316,7 +326,9 @@ def read_approach(
         if leg.fix in positions:
             leg.lat, leg.lon = positions[leg.fix]
     for leg in legs:
-        if leg.path != "AF" or not leg.navaid:
+        # DME arcs centre on their navaid, and FD and CD legs end at a
+        # distance from it, so those need its position
+        if leg.path not in ("AF", "FD", "CD") or not leg.navaid:
             continue
         found = get_waypoint(
             [leg.navaid, "1", "1", leg.navaid_region], icao, paths.earth_fix, paths.earth_nav
@@ -346,6 +358,13 @@ def read_approach(
         else None
     )
     frequencies, transition_alt, transition_level = airport_details(paths.apt, icao)
+    used = {leg.fix for leg in legs if leg.fix_kind in ("VOR", "NDB")}
+    used |= {leg.navaid for leg in legs if leg.navaid}
+    navaids = {}
+    for ident in sorted(used):
+        found = navaid(paths, ident, threshold)
+        if found:
+            navaids[ident] = found
     return ApproachChart(
         icao=icao,
         name=approach,
@@ -362,7 +381,83 @@ def read_approach(
         frequencies=frequencies,
         transition_alt=transition_alt,
         transition_level=transition_level,
+        navaids=navaids,
     )
+
+
+@dataclass
+class Navaid:
+    ident: str
+    # "VOR/DME", "VOR", "NDB", "NDB/DME", "ILS/DME", "ILS", "LOC", "DME"
+    kind: str
+    # MHz, or kHz for an NDB
+    frequency: float
+    name: str
+    lat: float
+    lon: float
+
+    @property
+    def frequency_text(self) -> str:
+        return f"{self.frequency:.0f}" if self.kind.startswith("NDB") else f"{self.frequency:.2f}"
+
+    @property
+    def morse(self) -> str:
+        return " ".join(MORSE.get(c, "") for c in self.ident.upper())
+
+
+MORSE = {
+    "A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.", "G": "--.",
+    "H": "....", "I": "..", "J": ".---", "K": "-.-", "L": ".-..", "M": "--", "N": "-.",
+    "O": "---", "P": ".--.", "Q": "--.-", "R": ".-.", "S": "...", "T": "-", "U": "..-",
+    "V": "...-", "W": ".--", "X": "-..-", "Y": "-.--", "Z": "--..", "0": "-----",
+    "1": ".----", "2": "..---", "3": "...--", "4": "....-", "5": ".....", "6": "-....",
+    "7": "--...", "8": "---..", "9": "----.",
+}
+# earth_nav.dat row types: NDB, VOR, localizer with and without glide slope,
+# and DMEs, paired or alone
+NAV_TYPES = {"2": "NDB", "3": "VOR", "4": "ILS", "5": "LOC", "12": "DME", "13": "DME"}
+# A navaid further than this from the airport is another one with the same ident, nm
+NAVAID_RANGE_NM = 80
+# The last word of a navaid's name in earth_nav.dat, its type rather than its name
+NAME_SUFFIXES = ("VOR/DME", "VORTAC", "VOR", "NDB", "DME", "DME-ILS", "TACAN", "NDB/DME")
+_nav_index: dict[str, dict[str, list[list[str]]]] = {}
+
+
+def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid | None:
+    """The navaid with ident nearest near, with a DME at it noted in its kind;
+    earth_nav.dat is indexed by ident once"""
+    if paths.earth_nav not in _nav_index:
+        index: dict[str, list[list[str]]] = {}
+        try:
+            with open(paths.earth_nav, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    p = line.split()
+                    if len(p) > 9 and p[0] in NAV_TYPES:
+                        index.setdefault(p[7], []).append(p)
+        except OSError:
+            pass
+        _nav_index[paths.earth_nav] = index
+    rows = [
+        r for r in _nav_index[paths.earth_nav].get(ident, [])
+        if _nm(near, (float(r[1]), float(r[2]))) <= NAVAID_RANGE_NM
+    ]
+    main = [r for r in rows if r[0] in ("2", "3", "4", "5")]
+    if not main and not rows:
+        return None
+    row = min(main or rows, key=lambda r: _nm(near, (float(r[1]), float(r[2]))))
+    kind = NAV_TYPES[row[0]]
+    if kind != "DME" and any(r[0] in ("12", "13") for r in rows):
+        kind = f"{kind}/DME"
+    value = int(row[4])
+    frequency = value if kind.startswith("NDB") else value / 100
+    if kind.startswith(("ILS", "LOC")):
+        name = f"{row[8]} {row[10]}"
+    else:
+        words = row[10:]
+        while words and words[-1] in NAME_SUFFIXES:
+            words = words[:-1]
+        name = " ".join(words).title()
+    return Navaid(ident, kind, frequency, name, float(row[1]), float(row[2]))
 
 
 def approach_names(paths: XPlanePaths, icao: str) -> list[str]:
@@ -412,6 +507,8 @@ def missed_text(chart: ApproachChart) -> str:
         elif leg.path in ("HM", "HA", "HF"):
             parts.append(f"hold at {leg.fix}{' at ' + alt if alt else ''}")
         elif leg.path in ("VM", "VI", "CI"):
+            if leg.course is not None:
+                parts.append(f"{turn}heading {course}".strip())
             parts.append("then as directed (vectors)")
         elif leg.path in ("CD", "VD", "FD"):
             parts.append(f"{turn}on course {course} to {leg.distance or ''} DME {leg.navaid}")

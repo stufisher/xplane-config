@@ -25,6 +25,8 @@ M_TO_FT = 3.28084
 LIGHTEST, DARKEST = 1.0, 0.72
 # The spot height is looked for this far inside the view, px
 EDGE_PX = 50
+# Sea tint, pale blue as on charts; land stays paper, shaded
+SEA = (214, 232, 245)
 # Sun from the north-west, 45° up, as on most shaded relief
 SUN_AZIMUTH, SUN_ALTITUDE = 315, 45
 
@@ -100,7 +102,10 @@ def relief(lat_lon, width, height, metres_per_px):
     my = ((1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n - ty0) * TILE_SIZE
     mx = np.clip(mx.astype(int), 0, mosaic.shape[1] - 1)
     my = np.clip(my.astype(int), 0, mosaic.shape[0] - 1)
-    heights = np.maximum(mosaic[my, mx], 0)
+    raw = mosaic[my, mx]
+    # The tiles give the sea's depth below zero
+    sea = raw <= 0
+    heights = np.maximum(raw, 0)
 
     # Hill shading from the slope, the sea and flat ground left as paper
     dy, dx = np.gradient(heights, metres_per_px)
@@ -115,7 +120,9 @@ def relief(lat_lon, width, height, metres_per_px):
     # Shadowed slopes darken; higher ground a touch darker too
     tone = 1 - np.clip(-shade, 0, 1) * 0.6 - np.clip(heights / 3000, 0, 1) * 0.25
     grey = LIGHTEST - (1 - np.clip(tone, 0, 1)) * (LIGHTEST - DARKEST)
-    image = Image.fromarray((grey * 255).astype(np.uint8), mode="L")
+    rgb = np.repeat((grey * 255)[..., None], 3, axis=2)
+    rgb[sea] = SEA
+    image = Image.fromarray(rgb.astype(np.uint8), mode="RGB")
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
 

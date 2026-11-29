@@ -4,7 +4,7 @@ profile, black on white, drawn from the sim's navdata."""
 from html import escape
 import math
 
-from .chart import TCH_FT, ApproachChart, ChartLeg, along_final, missed_text
+from .chart import TCH_FT, ApproachChart, ChartLeg, along_final, dme_text, missed_text
 from .terrain import relief
 
 INK = "#000000"
@@ -13,7 +13,12 @@ MUTED = "#555555"
 FONT = "Arial, Helvetica, sans-serif"
 
 WIDTH = 760
-HEIGHT = 760
+# Key strip under the profile, two rows of symbols and their meaning
+KEY_HEIGHT = 40
+# Groundspeed table under the profile: descent rate and FAF to MAPt time
+SPEED_HEIGHT = 48
+SPEEDS_KT = (70, 90, 100, 120, 140, 160)
+HEIGHT = 760 + SPEED_HEIGHT + 6 + KEY_HEIGHT + 6
 MARGIN = 10
 # Briefing strip
 STRIP_TOP = MARGIN
@@ -23,7 +28,7 @@ PLAN_TOP = 150
 PLAN_BOTTOM = 500
 # Profile view
 PROFILE_TOP = 510
-PROFILE_BOTTOM = HEIGHT - MARGIN
+PROFILE_BOTTOM = HEIGHT - MARGIN - KEY_HEIGHT - 6 - SPEED_HEIGHT - 6
 # Legs without a fix, such as CA or VM, are drawn this long along their course, nm
 OPEN_LEG_NM = 2.5
 # The plan view frames the final, missed approach and the last legs of each
@@ -152,6 +157,29 @@ def _variation(chart: ApproachChart) -> float:
     return 0.0
 
 
+def _leg_end(base, leg: ChartLeg, variation):
+    """Where a leg flown on its course from base ends: an FD or CD leg where
+    it reaches its DME distance from the navaid, an FC leg after its
+    distance; without the navaid the distance counts from base"""
+    bearing = leg.course + variation
+    distance = leg.distance or OPEN_LEG_NM
+    if leg.path in ("FD", "CD") and leg.navaid_lat is not None and leg.distance:
+        # Flat earth round base: solve |base + t * course - navaid| = distance
+        k = math.cos(math.radians(base[0]))
+        nx = (leg.navaid_lon - base[1]) * k * 60
+        ny = (leg.navaid_lat - base[0]) * 60
+        ux, uy = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
+        along = nx * ux + ny * uy
+        off = nx * nx + ny * ny - distance * distance
+        disc = along * along - off
+        if disc >= 0:
+            roots = [t for t in (along + math.sqrt(disc), along - math.sqrt(disc)) if t >= 0]
+            if roots:
+                # The nearest crossing ahead of base
+                return _destination(base, bearing, min(roots))
+    return _destination(base, bearing, distance)
+
+
 def _route(legs: list[ChartLeg], start, variation):
     """Points along legs from start, (lat, lon, leg), a leg without a fix of
     its own drawn OPEN_LEG_NM along its course"""
@@ -165,7 +193,7 @@ def _route(legs: list[ChartLeg], start, variation):
             # A transition starting with the leg out of its fix starts at the fix
             if position is None:
                 points.append((base, leg, True))
-            position = _destination(base, leg.course + variation, leg.distance or OPEN_LEG_NM)
+            position = _leg_end(base, leg, variation)
             points.append((position, leg, False))
         elif leg.lat is not None and leg.path not in ("FA", "CA", "VA", "VM", "VI", "CI", "CR"):
             position = (leg.lat, leg.lon)
@@ -329,6 +357,10 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
     ]
     if chart.far_end:
         every.append(chart.far_end)
+    # Navaids the approach refers to, near enough to be on the chart
+    for nav in chart.navaids.values():
+        if nav.kind.startswith(("VOR", "NDB")) and _nm(chart.threshold, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
+            every.append((nav.lat, nav.lon))
     # A small approach still gets a readable area round the runway
     for bearing in (0, 90, 180, 270):
         every.append(_destination(chart.threshold, bearing, FOCUS_MIN_NM / 2))
@@ -392,14 +424,20 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
                     leg.course is not None
                     and abs((drawn - leg.course - variation + 180) % 360 - 180) < 12
                 )
-                if follows and math.hypot(x - px, y - py) > 60:
+                # Placed on the part of the leg inside the frame, when enough
+                # of it is to hold the label
+                visible = _clip_segment((px, py), (x, y), box, 30)
+                if follows and visible and math.hypot(
+                    visible[1][0] - visible[0][0], visible[1][1] - visible[0][1]
+                ) > 60:
                     label = f"{leg.course:03.0f}°"
                     if leg.distance and not leg.distance_is_time and leg.path not in ("HF", "HM", "HA"):
                         label += f" {leg.distance:.1f}"
                     angle = math.degrees(math.atan2(y - py, x - px))
                     if angle > 90 or angle < -90:
                         angle += 180
-                    mx, my = (px + x) / 2, (py + y) / 2
+                    mx = (visible[0][0] + visible[1][0]) / 2
+                    my = (visible[0][1] + visible[1][1]) / 2
                     out.append(
                         _text(mx, my - 3, label, 9, "middle",
                               extra=f'transform="rotate({angle:.1f} {mx:.1f} {my:.1f})"')
@@ -435,6 +473,16 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
                 and leg.fix not in {f.fix for _, f in fixes}
             ):
                 fixes.append((xy, leg))
+    # Navaids the approach only refers to, such as the DME its legs are
+    # measured from, drawn as if fixes
+    for nav in chart.navaids.values():
+        xy = project((nav.lat, nav.lon))
+        if (
+            nav.kind.startswith(("VOR", "NDB"))
+            and nav.ident not in {f.fix for _, f in fixes}
+            and _inside(xy, box)
+        ):
+            fixes.append((xy, _navaid_fix(nav)))
     # The north arrow's corner and every fix symbol are kept clear
     taken = [(right - 40, PLAN_TOP, right, PLAN_TOP + 64)]
     taken += [(x - 8, y - 8, x + 8, y + 8) for (x, y), _ in fixes]
@@ -456,21 +504,25 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
         i = inside.index(True)
         ex, ey = _edge_point(projected[i - 1], projected[i], box)
         first = points[0][1]
-        parts.append(_entry_label(ex, ey, name, first, box, taken))
+        parts.append(_entry_label(ex, ey, name, first, box, taken, chart.navaids.get(first.fix)))
 
     for (x, y), leg in fixes:
         parts.append(_symbol(x, y, leg))
-        lines = [(leg.fix, 10, "bold", INK)]
+        nav = chart.navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
+        # A navaid by its name, boxed ident and frequency, and Morse code
+        lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
         role = " ".join(
             ([f"({leg.role})"] if leg.role else []) + iaf_names.get(leg.fix, [])
         )
         if role:
             lines.append((role, 8, "normal", MUTED))
+        if dme_text(leg):
+            lines.append((dme_text(leg), 8, "normal", MUTED))
         if leg.alt1 is not None:
             lines.append((None, 9, "normal", INK))
         if leg.speed:
             lines.append((f"MAX {leg.speed} KT", 8, "normal", INK))
-        width = max(len(t or str(leg.alt1)) * size * 0.6 for t, size, _, _ in lines)
+        width = max(len(t or str(leg.alt1)) * size * 0.62 for t, size, _, _ in lines)
         height = sum(size + 3 for _, size, _, _ in lines) + (leg.alt_kind == "B") * 12
         for dx, dy, anchor in ((10, -16, "start"), (-10, -16, "end"), (10, 8, "start"), (-10, 8, "end"),
                                (10, -height - 8, "start"), (-10, -height - 8, "end")):
@@ -485,8 +537,25 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
                 parts.append(_altitude(x + dx, line_y, leg, size, anchor))
                 line_y += 13 + (leg.alt_kind == "B") * 12
             else:
-                parts.append(_text(x + dx, line_y, text, size, anchor, weight, colour))
+                parts.append(_line_text(x + dx, line_y, text, size, anchor, weight, colour))
                 line_y += size + 3
+
+    # The localizer's box beside the outer end of its feather
+    loc = chart.navaids.get(chart.localizer.ident) if chart.localizer else None
+    if loc and final_points:
+        fx, fy = project(final_points[0][0])
+        lines = [(loc.kind, 8, "normal", MUTED)] + _navaid_lines(loc)[1:]
+        width = max(len(t.removeprefix(BOXED)) * size * 0.62 + 6 for t, size, _, _ in lines)
+        height = sum(size + 3 for _, size, _, _ in lines)
+        for dx, dy in ((14, 10), (-14 - width, 10), (14, -height - 10), (-14 - width, -height - 10)):
+            box = (fx + dx, fy + dy, fx + dx + width, fy + dy + height)
+            if not any(_overlaps(box, other) for other in taken):
+                break
+        taken.append(box)
+        line_y = box[1] + 10
+        for text, size, weight, colour in lines:
+            parts.append(_line_text(box[0] + 3, line_y, text, size, "start", weight, colour))
+            line_y += size + 3
 
     parts.append("</g>")
     # North arrow and scale bar
@@ -502,8 +571,8 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
     parts.append(_line(sx + bar, sy - 4, sx + bar, sy + 4))
     parts.append(_text(sx + bar / 2, sy - 6, f"{nm} NM", 9, "middle"))
     parts.append(
-        _text(right - 6, PLAN_BOTTOM - 6, f"VAR {abs(variation):.0f}°{'E' if variation >= 0 else 'W'}",
-              8, "end", fill=MUTED)
+        _text(left + 12, PLAN_BOTTOM - 30, f"VAR {abs(variation):.0f}°{'E' if variation >= 0 else 'W'}",
+              8, fill=MUTED)
     )
     return "".join(parts)
 
@@ -560,6 +629,210 @@ def _hold_corners(leg: ChartLeg, variation):
     )
 
 
+# Referenced navaids further than this from the threshold are left off, nm
+REFERENCED_NAVAID_NM = 15
+
+
+def _navaid_fix(nav) -> ChartLeg:
+    """A navaid the approach only refers to, as a fix to draw and label"""
+    leg = ChartLeg.__new__(ChartLeg)
+    leg.fix, leg.fix_kind = nav.ident, "NDB" if nav.kind.startswith("NDB") else "VOR"
+    leg.role, leg.alt1, leg.alt2, leg.alt_kind = "", None, None, ""
+    leg.speed, leg.dme, leg.navaid = None, None, ""
+    return leg
+
+
+def _nm(a, b) -> float:
+    k = math.cos(math.radians(a[0]))
+    return math.hypot(b[0] - a[0], (b[1] - a[1]) * k) * 60
+
+
+# Marks a label line drawn in a box, as a navaid's ident and frequency are
+BOXED = "\x00"
+
+
+def _navaid_lines(nav) -> list[tuple[str, int, str, str]]:
+    """Label lines for a navaid: its name, boxed ident and frequency, and the
+    ident in Morse"""
+    return [
+        (nav.name, 8, "normal", MUTED),
+        (f"{BOXED}{nav.ident} {nav.frequency_text}", 10, "bold", INK),
+        (nav.morse, 8, "bold", INK),
+    ]
+
+
+def _line_text(x, y, text, size, anchor, weight, colour) -> str:
+    """A label line, boxed when it starts with BOXED"""
+    if not text.startswith(BOXED):
+        return _text(x, y, text, size, anchor, weight, colour)
+    text = text[len(BOXED):]
+    width = len(text) * size * 0.62 + 6
+    left = {"start": x - 3, "end": x - width + 3, "middle": x - width / 2}[anchor]
+    return (
+        f'<rect x="{left:.1f}" y="{y - size - 1:.1f}" width="{width:.1f}" height="{size + 5}" '
+        f'fill="{PAPER}" stroke="{INK}" stroke-width="0.8"/>'
+        + _text(x, y, text, size, anchor, weight, colour)
+    )
+
+
+def _profile_entries(chart: ApproachChart, fixes, furthest):
+    """[(IAF leg, distance from threshold along the final, outbound courses)]
+    for transitions that start at an IAF on the extended final, descend, and
+    end at the final's first fix, as a base turn or teardrop does; one flown
+    level would only lie over the final's own line"""
+    first = fixes[0][0]
+    if first.lat is None:
+        return []
+    k = math.cos(math.radians(chart.threshold[0]))
+    ux = (first.lon - chart.threshold[1]) * k
+    uy = first.lat - chart.threshold[0]
+    length = math.hypot(ux, uy) or 1
+    ux, uy = ux / length, uy / length
+    found: dict[tuple, list] = {}
+    for legs in chart.transitions.values():
+        if not legs or legs[-1].fix != first.fix or legs[0].lat is None:
+            continue
+        iaf = legs[0]
+        if iaf.alt1 is None or first.alt1 is None or iaf.alt1 <= first.alt1:
+            continue
+        px = (iaf.lon - chart.threshold[1]) * k
+        py = iaf.lat - chart.threshold[0]
+        along = (px * ux + py * uy) * 60
+        across = abs(px * uy - py * ux) * 60
+        # Off to the side of the final, it's not on the profile's line
+        if across > 2 or not -0.5 <= along <= furthest * 1.05:
+            continue
+        courses = [
+            leg.course for leg in legs[1:-1] if leg.course is not None and leg.path != "IF"
+        ]
+        entry = found.setdefault((iaf.fix, round(along, 1)), [iaf, max(along, 0.0), []])
+        entry[2] += [c for c in courses if c not in entry[2]]
+    return [tuple(v) for v in found.values() if v[2]]
+
+
+def _speed_table(chart: ApproachChart) -> str:
+    """Groundspeed table under the profile: the descent rate on the glide
+    path and the time from the FAF to the MAPt at each speed"""
+    left, right = MARGIN, WIDTH - MARGIN
+    top = PROFILE_BOTTOM + 6
+    rows = 3
+    row = SPEED_HEIGHT / rows
+    label_w = 150
+    cell = (right - left - label_w) / len(SPEEDS_KT)
+    angle = chart.angle
+    fixes = along_final(chart)
+    faf = next((d for leg, d in fixes if leg.role == "FAF"), None)
+    mapt = next((d for leg, d in fixes if leg.role == "MAPt"), 0.0)
+    distance = faf - mapt if faf is not None else None
+    lines = [
+        ("Gnd speed kt", [str(kt) for kt in SPEEDS_KT]),
+        (
+            f"GP {angle:.1f}° fpm",
+            [f"{round(kt * 101.27 * math.tan(math.radians(angle)), -1):.0f}" for kt in SPEEDS_KT],
+        ),
+        (
+            f"FAF-MAPt {distance:.1f} NM" if distance else "FAF-MAPt",
+            [
+                f"{int(distance / kt * 60)}:{round(distance / kt * 3600) % 60:02d}"
+                if distance
+                else "-"
+                for kt in SPEEDS_KT
+            ],
+        ),
+    ]
+    out = [_box(left, top, right - left, SPEED_HEIGHT)]
+    for i in range(1, rows):
+        out.append(_line(left, top + i * row, right, top + i * row, 0.5, colour=MUTED))
+    for i in range(len(SPEEDS_KT) + 1):
+        x = left + label_w + i * cell
+        out.append(_line(x, top, x, top + SPEED_HEIGHT, 0.5, colour=MUTED))
+    for r, (label, values) in enumerate(lines):
+        y = top + r * row + row / 2 + 4
+        out.append(_text(left + 6, y, label, 9, weight="bold"))
+        for i, value in enumerate(values):
+            out.append(_text(left + label_w + i * cell + cell / 2, y, value, 9, "middle"))
+    return "".join(out)
+
+
+def _key() -> str:
+    """The key, a strip under the profile: two rows of symbol and meaning"""
+    left, right = MARGIN, WIDTH - MARGIN
+    top = HEIGHT - MARGIN - KEY_HEIGHT
+    columns, row = 7, KEY_HEIGHT / 2
+    col = (right - left) / columns
+    out = [_box(left, top, right - left, KEY_HEIGHT)]
+
+    def entry(i, symbol, meaning):
+        sx = left + (i % columns) * col + 4
+        sy = top + (i // columns) * row + row / 2
+        out.append(symbol(sx + 12, sy))
+        out.append(_text(sx + 28, sy + 3, meaning, 8))
+
+    def kind(fix_kind, role=""):
+        leg = ChartLeg.__new__(ChartLeg)
+        leg.role, leg.fix_kind = role, fix_kind
+        return lambda x, y: _symbol(x, y, leg)
+
+    def stroke(width, dash=""):
+        return lambda x, y: _line(x - 11, y, x + 11, y, width, dash)
+
+    def altitude(kind_):
+        leg = ChartLeg.__new__(ChartLeg)
+        leg.alt1, leg.alt2, leg.alt_kind = 3000, 2000, kind_
+        return lambda x, y: _altitude(x, y + 4, leg, 8)
+
+    entries = [
+        (kind("FIX"), "Fix"),
+        (kind("VOR"), "VOR/DME"),
+        (kind("NDB"), "NDB"),
+        (kind("FIX", "FAF"), "FAF"),
+        (stroke(2.5), "Final approach"),
+        (stroke(1.2), "Transition"),
+        (stroke(1.2, "6 4"), "Missed approach"),
+        (altitude("+"), "At or above"),
+        (altitude("-"), "At or below"),
+        (altitude("@"), "At"),
+        (lambda x, y: _text(x, y + 3, "D6.4", 8, "middle", fill=MUTED), "DME reading"),
+        (lambda x, y: _text(x, y + 3, "263°", 8, "middle"), "Course, NM"),
+        (
+            lambda x, y: f'<circle cx="{x - 10:.1f}" cy="{y:.1f}" r="1.8" fill="{INK}"/>'
+            + _text(x - 6, y + 3, "1430", 7, weight="bold"),
+            "Terrain high, ft",
+        ),
+        (
+            lambda x, y: f'<polygon points="{x - 11:.1f},{y:.1f} {x + 11:.1f},{y - 4:.1f} '
+            f'{x + 11:.1f},{y + 4:.1f}" fill="{INK}" fill-opacity="0.25" stroke="{INK}" '
+            f'stroke-width="0.6"/>',
+            "Localizer",
+        ),
+    ]
+    for i, (symbol, meaning) in enumerate(entries):
+        entry(i, symbol, meaning)
+    return "".join(out)
+
+
+def _clip_segment(a, b, box, margin=0):
+    """The part of segment a-b inside box shrunk by margin, as two points;
+    None when none of it is"""
+    x0, y0, x1, y1 = box[0] + margin, box[1] + margin, box[2] - margin, box[3] - margin
+    (ax, ay), (bx, by) = a, b
+    dx, dy = bx - ax, by - ay
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, ax - x0), (dx, x1 - ax), (-dy, ay - y0), (dy, y1 - ay)):
+        if p == 0:
+            if q < 0:
+                return None
+            continue
+        t = q / p
+        if p < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return None
+    return (ax + dx * t0, ay + dy * t0), (ax + dx * t1, ay + dy * t1)
+
+
 def _inside(xy, box, margin=4) -> bool:
     x, y = xy
     return box[0] + margin <= x <= box[2] - margin and box[1] + margin <= y <= box[3] - margin
@@ -578,11 +851,14 @@ def _edge_point(outside, inside, box):
     return x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
 
 
-def _entry_label(x, y, name, first: ChartLeg, box, taken) -> str:
+def _entry_label(x, y, name, first: ChartLeg, box, taken, nav=None) -> str:
     """Transition name, its first fix and altitude in a box just inside the
     frame where the transition enters, slid along the edge clear of other
-    labels and fixes, with a leader back to the entry when moved"""
+    labels and fixes, with a leader back to the entry when moved; a navaid
+    first fix gets its type and frequency"""
     role = f" ({first.role})" if first.role else ""
+    if nav and first.fix_kind in ("VOR", "NDB"):
+        role = f" {nav.kind} {nav.frequency_text}{role}"
     # A transition named after its first fix needs the fix only once
     if name == first.fix:
         lines = [name] + ([role.strip()] if role else [])
@@ -663,7 +939,12 @@ def _profile(chart: ApproachChart) -> str:
         return "".join(parts)
     elevation = chart.threshold_elevation or 0
     furthest = max(d for _, d in fixes) or 1
-    top_alt = max([leg.alt1 or 0 for leg, _ in fixes] + [elevation + 1000])
+    entries = _profile_entries(chart, fixes, furthest)
+    top_alt = max(
+        [leg.alt1 or 0 for leg, _ in fixes]
+        + [iaf.alt1 or 0 for iaf, _, _ in entries]
+        + [elevation + 1000]
+    )
     table_h = 36
     gx0, gx1 = left + 30, right - 70
     gy0, gy1 = PROFILE_TOP + 30, PROFILE_BOTTOM - table_h - 22
@@ -698,25 +979,72 @@ def _profile(chart: ApproachChart) -> str:
     )
     parts.append(_text(x_at(0) - 4, y_at(elevation + TCH_FT) - 8, f"TCH {TCH_FT}", 8, "end"))
     mid = min(level_from, furthest) / 2
+    # Below the path, as each segment's course sits above it
     parts.append(
-        _text(x_at(mid), y_at(glide(mid)) - 8, f"GP {angle:.1f}°", 9, "middle", "bold")
+        _text(x_at(mid), y_at(glide(mid)) + 16, f"GP {angle:.1f}°", 9, "middle", "bold")
     )
+
+    def path_y(d):
+        return y_at(level_alt if d > level_from else glide(d))
+
+    # Each segment's course and length written along it, as the leg ending
+    # there flies
+    for (_, d_from), (leg, d_to) in zip(fixes, fixes[1:]):
+        if leg.course is None:
+            continue
+        d_mid = (d_from + d_to) / 2
+        ax, ay = x_at(d_mid + 0.2), path_y(d_mid + 0.2)
+        bx, by = x_at(d_mid - 0.2), path_y(d_mid - 0.2)
+        slope_angle = math.degrees(math.atan2(by - ay, bx - ax))
+        mx, my = x_at(d_mid), path_y(d_mid)
+        parts.append(
+            _text(mx, my - 6, f"{leg.course:03.0f}° {d_from - d_to:.1f} NM", 9, "middle", "bold",
+                  extra=f'transform="rotate({slope_angle:.1f} {mx:.1f} {my:.1f})"')
+        )
 
     for leg, d in fixes:
         x = x_at(d)
         if leg.fix_kind == "RWY":
             parts.append(_text(x, PROFILE_TOP + 14, f"{leg.fix}", 9, "middle", "bold"))
-            parts.append(_text(x, PROFILE_TOP + 24, "MAPt", 8, "middle", fill=MUTED))
+            mapt = " · ".join(filter(None, ["MAPt", dme_text(leg)]))
+            parts.append(_text(x, PROFILE_TOP + 24, mapt, 8, "middle", fill=MUTED))
             continue
         parts.append(_line(x, PROFILE_TOP + 28, x, gy1, 0.6, "2 3", MUTED))
         parts.append(_text(x, PROFILE_TOP + 14, leg.fix, 9, "middle", "bold"))
-        if leg.role:
-            parts.append(_text(x, PROFILE_TOP + 24, leg.role, 8, "middle", fill=MUTED))
+        under = " · ".join(filter(None, [leg.role, dme_text(leg)]))
+        if under:
+            parts.append(_text(x, PROFILE_TOP + 24, under, 8, "middle", fill=MUTED))
         alt = leg.alt1 or level_alt
         if leg.role == "FAF":
             parts.append(_maltese(x, y_at(min(alt, level_alt)), 7))
         parts.append(_altitude(x, y_at(min(alt, level_alt)) - 10, leg, 10))
         parts.append(_text(x, gy1 + 13, f"{d:.1f}", 9, "middle"))
+
+    # Transitions flown out from an IAF on the extended final and back to the
+    # IF, as a base turn: a line from the IAF's altitude down to the IF's,
+    # named by its outbound courses and arrowed the way it's flown
+    first, first_d = fixes[0]
+    first_alt = first.alt1 or level_alt
+    for iaf, d, courses in entries:
+        ix, iy = x_at(d), y_at(iaf.alt1 or first_alt)
+        fx, fy = x_at(first_d), y_at(first_alt)
+        parts.append(_line(ix, iy, fx, fy, 1.6))
+        mx, my = (ix + fx) / 2, (iy + fy) / 2
+        parts.append(_arrow(ix + (fx - ix) * 0.4, iy + (fy - iy) * 0.4, mx, my, 7))
+        angle = math.degrees(math.atan2(fy - iy, fx - ix))
+        if angle > 90 or angle < -90:
+            angle += 180
+        label = " / ".join(f"{c:03.0f}°" for c in courses)
+        parts.append(
+            _text(mx, my - 6, label, 9, "middle", "bold",
+                  extra=f'transform="rotate({angle:.1f} {mx:.1f} {my:.1f})"')
+        )
+        if d > 0.3:
+            parts.append(_line(ix, PROFILE_TOP + 28, ix, gy1, 0.6, "2 3", MUTED))
+        parts.append(_text(ix, PROFILE_TOP + 14, iaf.fix, 9, "middle", "bold"))
+        parts.append(_text(ix, PROFILE_TOP + 24, "IAF", 8, "middle", fill=MUTED))
+        if iaf.alt1 is not None:
+            parts.append(_altitude(ix, iy - 10, iaf, 10))
 
     # Missed approach climb arrow from the threshold
     mx, my = x_at(0), y_at(elevation + TCH_FT)
@@ -754,6 +1082,6 @@ def chart_svg(chart: ApproachChart, header: bool = True, terrain: bool = False) 
         f'width="{WIDTH}" height="{height}" role="img">'
         f"<title>{escape(chart.icao + ' ' + chart.title)}</title>"
         f'<rect y="{top}" width="{WIDTH}" height="{height}" fill="{PAPER}"/>'
-        f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}"
+        f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}{_speed_table(chart)}{_key()}"
         "</svg>"
     )
