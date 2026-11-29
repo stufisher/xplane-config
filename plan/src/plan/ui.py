@@ -187,6 +187,9 @@ PAN_ZOOM_JS = """
     };
     svg.style.cursor = "grab";
     svg.style.touchAction = "none";
+    // Dragging pans the chart rather than selecting its text
+    svg.style.userSelect = "none";
+    svg.style.webkitUserSelect = "none";
     svg.addEventListener("wheel", (e) => {
       e.preventDefault();
       const p = toChart(e);
@@ -197,6 +200,7 @@ PAN_ZOOM_JS = """
     }, { passive: false });
     let drag = null;
     svg.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
       const matrix = svg.getScreenCTM();
       drag = { matrix, start: toChart(e, matrix), view: view.slice() };
       svg.setPointerCapture(e.pointerId);
