@@ -30,11 +30,17 @@ class UDP:
     aircraft (PREL)"""
 
     def __init__(
-        self, apt: APT, host: str = "localhost", on_drefs_changed: callable = None
+        self,
+        apt: APT,
+        host: str = "localhost",
+        on_drefs_changed: callable = None,
+        on_offline: callable = None,
     ):
         self._apt = apt
         self._address = (host, XPLANE_UDP_PORT)
         self._on_drefs_changed = on_drefs_changed
+        # Called when X-Plane stops sending, as when it quits or restarts
+        self._on_offline = on_offline
         self._transport = None
         self._running = True
         self._last_packet = 0
@@ -104,6 +110,8 @@ class UDP:
             if not self.online:
                 if was_online:
                     logger.warning("X-Plane UDP is offline")
+                    if self._on_offline:
+                        self._on_offline()
                 self._send_subscriptions(RREF_FREQUENCY)
             elif not was_online:
                 logger.info("X-Plane UDP connected")

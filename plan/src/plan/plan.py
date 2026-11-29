@@ -63,7 +63,14 @@ class Plan:
         self._fms = FMS(apt, paths)
         # MCDU input and display always go through REST
         self._rest = REST(host, on_drefs_changed=self.on_drefs_changed)
-        self.udp = UDP(apt, host, on_drefs_changed=self.on_drefs_changed)
+        # X-Plane going silent on UDP means its REST IDs will change, so they
+        # are fetched again before the next MCDU request
+        self.udp = UDP(
+            apt,
+            host,
+            on_drefs_changed=self.on_drefs_changed,
+            on_offline=self._rest.invalidate,
+        )
         # Subscribed datarefs come over UDP, or the REST websocket
         self._drefs = self._rest if rest_drefs else self.udp
         self._weather = Weather(paths.real_weather)

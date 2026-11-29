@@ -96,23 +96,24 @@ class REST:
         await self.resolve_rest()
 
     async def resolve_rest(self):
+        """Fetch the dataref and command IDs, replacing any from an earlier
+        X-Plane session"""
+        was_running = self._xplane_running
         self._xplane_running = False
         try:
             success = True
             resp = await self._client.get(self._base_url + self._commands)
             if resp.status_code == 200:
-                for row in resp.json()["data"]:
-                    self.__commands[row["name"]] = row["id"]
+                self.__commands = {row["name"]: row["id"] for row in resp.json()["data"]}
             else:
                 success = False
 
             resp = await self._client.get(self._base_url + self._datarefs)
             if resp.status_code == 200:
-                for row in resp.json()["data"]:
-                    self.__datarefs[row["name"]] = {
-                        "id": row["id"],
-                        "type": row["value_type"],
-                    }
+                self.__datarefs = {
+                    row["name"]: {"id": row["id"], "type": row["value_type"]}
+                    for row in resp.json()["data"]
+                }
             else:
                 success = False
             if success:
@@ -121,11 +122,17 @@ class REST:
             else:
                 logger.info("Error initialising REST mapping")
         except Exception:
-            if self._xplane_running:
+            if was_running:
                 logger.warning("X-Plane is offline")
-                self.__commands = {}
-                self.__datarefs = {}
-            self._xplane_running = False
+            self.__commands = {}
+            self.__datarefs = {}
+
+    def invalidate(self):
+        """Forget the dataref and command IDs, which X-Plane hands out afresh
+        each session, so the next request fetches them again"""
+        self.__commands = {}
+        self.__datarefs = {}
+        self._xplane_running = False
 
     @property
     def online(self):
@@ -180,24 +187,41 @@ class REST:
                 )
                 return
 
+    async def _call(self, identifier, item_type, method, path, **kwargs):
+        """(resolved dataref or command ID, response) for a request on its ID,
+        path holding {id}; a refused ID is taken as one from before an X-Plane
+        restart, so the IDs are fetched again and the request tried once more.
+        (None, None) when X-Plane is unreachable or the name unknown"""
+        for attempt in range(2):
+            resolved = await self._resolve(identifier, item_type)
+            if not resolved:
+                return None, None
+            item_id = resolved["id"] if item_type == "dataref" else resolved
+            try:
+                resp = await self._request(
+                    method, self._base_url + path.format(id=item_id), **kwargs
+                )
+            except Exception:
+                self._xplane_running = False
+                return None, None
+            if resp.status_code == 200 or attempt:
+                return resolved, resp
+            logger.info(
+                f"X-Plane refused {item_type} {identifier} ({resp.status_code}), "
+                "fetching IDs again"
+            )
+            self.invalidate()
+
     async def get_dataref(self, dataref: str):
         dref, index = get_dref_and_index(dataref)
-        dref = await self._resolve(dref)
-        if not dref:
-            return
-
         extra_params = {}
         if index is not None:
             extra_params["index"] = index
 
-        try:
-            resp = await self._request(
-                "get",
-                f"{self._base_url}{self._datarefs}/{dref['id']}/value",
-                params=extra_params,
-            )
-        except Exception:
-            self._xplane_running = False
+        dref, resp = await self._call(
+            dref, "dataref", "get", self._datarefs + "/{id}/value", params=extra_params
+        )
+        if resp is None:
             return
         if resp.status_code == 200:
             result = resp.json()["data"]
@@ -207,25 +231,21 @@ class REST:
 
     async def set_dataref(self, dataref: str, value: any):
         dref, index = get_dref_and_index(dataref)
-        dref = await self._resolve(dref)
-        if not dref:
-            return
-
         extra_params = {}
         if index is not None:
             extra_params["index"] = index
 
         if isinstance(value, str):
-            value = base64.b64encode(value)
-        try:
-            resp = await self._request(
-                "patch",
-                f"{self._base_url}{self._datarefs}/{dref['id']}/value",
-                json={"data": value},
-                params=extra_params,
-            )
-        except Exception:
-            self._xplane_running = False
+            value = base64.b64encode(value.encode()).decode()
+        _, resp = await self._call(
+            dref,
+            "dataref",
+            "patch",
+            self._datarefs + "/{id}/value",
+            json={"data": value},
+            params=extra_params,
+        )
+        if resp is None:
             return
         if resp.status_code == 200:
             return True
@@ -233,18 +253,10 @@ class REST:
             raise RuntimeError(f"{resp.status_code}: {resp.json()}")
 
     async def execute_command(self, command: str, duration: int = 0):
-        command_id = await self._resolve(command, item_type="command")
-        if not command_id:
-            return
-
-        try:
-            resp = await self._request(
-                "post",
-                f"{self._base_url}/command/{command_id}/activate",
-                json={"duration": duration},
-            )
-        except Exception:
-            self._xplane_running = False
+        _, resp = await self._call(
+            command, "command", "post", "/command/{id}/activate", json={"duration": duration}
+        )
+        if resp is None:
             return
         if resp.status_code == 200:
             return True
@@ -362,6 +374,9 @@ class REST:
 
     async def clear_scratchpad(self):
         current = await self.get_dataref("AirbusFBW/MCDU1spw")
+        if current is None:
+            logger.warning("Could not read the MCDU scratchpad")
+            return
         for _ in range(len(current)):
             await self.execute_command(BUTTON_MAP["CLR"])
 
