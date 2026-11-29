@@ -1017,10 +1017,11 @@ class Generator:
     def plan_exists(self, adep, ades):
         return os.path.exists(self.plan_path(adep, ades))
 
-    def write(self, plan: GeneratedPlan):
-        """Save as ADEP-ADES.fms in the sim's plan folder; never overwrites."""
+    def write(self, plan: GeneratedPlan, overwrite=False):
+        """Save as ADEP-ADES.fms in the sim's plan folder; an existing file
+        raises FileExistsError unless overwrite."""
         path = self.plan_path(plan.adep, plan.ades)
-        with open(path, "x") as f:
+        with open(path, "w" if overwrite else "x") as f:
             f.write(plan.text)
         return path
 

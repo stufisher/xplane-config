@@ -706,9 +706,6 @@ class PlannerDialog:
         ades = self._destination
         if not adep or not ades:
             return
-        if self._generator.plan_exists(adep, ades):
-            ui.notify(f"{adep}-{ades} already exists", type="negative")
-            return
         cruise = (self._cruise.value or "").strip()
         if cruise == self._auto_cruise:
             cruise = ""
@@ -749,15 +746,32 @@ class PlannerDialog:
         self._generated = plan
         self._save_button.enable()
 
+    @staticmethod
+    async def _confirm_overwrite(name):
+        """True when the user chooses to replace the existing plan"""
+        with ui.dialog() as dialog, ui.card():
+            ui.label(f"{name}.fms already exists")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=lambda: dialog.submit(False)).props("flat")
+                ui.button(
+                    "Overwrite", color="negative", on_click=lambda: dialog.submit(True)
+                )
+        try:
+            return await dialog
+        finally:
+            dialog.delete()
+
     async def _save(self):
         plan = self._generated
         if plan is None:
             return
+        name = f"{plan.adep}-{plan.ades}"
         try:
             path = self._generator.write(plan)
         except FileExistsError:
-            ui.notify(f"{plan.adep}-{plan.ades} already exists", type="negative")
-            return
+            if not await self._confirm_overwrite(name):
+                return
+            path = self._generator.write(plan, overwrite=True)
         self._generated = None
         self._save_button.disable()
         ui.notify(f"Saved {plan.adep}-{plan.ades}", type="positive")
