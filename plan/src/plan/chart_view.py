@@ -158,8 +158,13 @@ def _route(legs: list[ChartLeg], start, variation):
     points = []
     position = start
     for leg in legs:
-        if leg.path in ("FC", "FD", "CD") and leg.course is not None and position:
+        if leg.path in ("FC", "FD", "CD") and leg.course is not None and (
+            position or leg.lat is not None
+        ):
             base = (leg.lat, leg.lon) if leg.lat is not None else position
+            # A transition starting with the leg out of its fix starts at the fix
+            if position is None:
+                points.append((base, leg, True))
             position = _destination(base, leg.course + variation, leg.distance or OPEN_LEG_NM)
             points.append((position, leg, False))
         elif leg.lat is not None and leg.path not in ("FA", "CA", "VA", "VM", "VI", "CI", "CR"):
@@ -519,9 +524,11 @@ def _curve(px, py, x, y, leg: ChartLeg, last_leg, project, variation) -> str:
             swept = 2 * math.pi - swept
         large = 1 if swept > math.pi else 0
         return f"A {r:.1f} {r:.1f} 0 {large} {1 if clockwise else 0} {x:.1f} {y:.1f}"
+    # Out on one course and back on the reverse, as a teardrop or base turn
     if (
         last_leg is not None
-        and last_leg.path in ("FC", "FD", "CD")
+        and last_leg.path in ("FC", "FD", "CD", "CF", "TF")
+        and leg.path in ("CF", "TF")
         and leg.course is not None
         and last_leg.course is not None
         and abs((leg.course - last_leg.course + 180) % 360 - 180) > 90
