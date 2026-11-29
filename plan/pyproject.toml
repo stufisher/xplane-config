@@ -11,6 +11,8 @@ dependencies = [
   "airports-py",
   "metar",
   "nicegui",
+  "numpy",
+  "pillow",
   "websockets"
 ]
 

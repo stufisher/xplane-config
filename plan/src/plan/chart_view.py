@@ -1,0 +1,752 @@
+"""SVG approach chart in the usual AIP layout: briefing strip, plan view and
+profile, black on white, drawn from the sim's navdata."""
+
+from html import escape
+import math
+
+from .chart import TCH_FT, ApproachChart, ChartLeg, along_final, missed_text
+from .terrain import relief
+
+INK = "#000000"
+PAPER = "#ffffff"
+MUTED = "#555555"
+FONT = "Arial, Helvetica, sans-serif"
+
+WIDTH = 760
+HEIGHT = 760
+MARGIN = 10
+# Briefing strip
+STRIP_TOP = MARGIN
+STRIP_ROW = 22
+# Plan view
+PLAN_TOP = 150
+PLAN_BOTTOM = 500
+# Profile view
+PROFILE_TOP = 510
+PROFILE_BOTTOM = HEIGHT - MARGIN
+# Legs without a fix, such as CA or VM, are drawn this long along their course, nm
+OPEN_LEG_NM = 2.5
+# The plan view frames the final, missed approach and the last legs of each
+# transition, at least this wide, nm; transitions from further out enter at
+# its edge, labelled
+FOCUS_MIN_NM = 6
+FOCUS_TRANSITION_LEGS = 2
+
+
+def _text(x, y, content, size=11, anchor="start", weight="normal", fill=INK, extra=""):
+    return (
+        f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FONT}" font-size="{size}" '
+        f'fill="{fill}" text-anchor="{anchor}" font-weight="{weight}" {extra}>'
+        f"{escape(str(content))}</text>"
+    )
+
+
+def _line(x1, y1, x2, y2, width=1.0, dash="", colour=INK):
+    dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+    return (
+        f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+        f'stroke="{colour}" stroke-width="{width}"{dash_attr}/>'
+    )
+
+
+def _box(x, y, w, h):
+    return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" fill="none" stroke="{INK}" stroke-width="1"/>'
+
+
+def _altitude(x, y, leg: ChartLeg, size=10, anchor="middle") -> str:
+    """Altitude constraint with the chart marks: a line under for at or
+    above, over for at or below, both for at; between stacks the two"""
+    if leg.alt1 is None:
+        return ""
+    width = len(str(leg.alt1)) * size * 0.58
+    left = {"middle": x - width / 2, "start": x, "end": x - width}[anchor]
+    parts = []
+    if leg.alt_kind == "B":
+        parts.append(_text(x, y, leg.alt1, size, anchor))
+        parts.append(_line(left, y - size - 1, left + width, y - size - 1))
+        parts.append(_text(x, y + size + 2, leg.alt2, size, anchor))
+        parts.append(_line(left, y + size + 5, left + width, y + size + 5))
+        return "".join(parts)
+    parts.append(_text(x, y, leg.alt1, size, anchor))
+    if leg.alt_kind in ("+", "@"):
+        parts.append(_line(left, y + 3, left + width, y + 3))
+    if leg.alt_kind in ("-", "@"):
+        parts.append(_line(left, y - size - 1, left + width, y - size - 1))
+    return "".join(parts)
+
+
+def _maltese(x, y, size=6) -> str:
+    """Final approach fix cross"""
+    s = size
+    points = [
+        (0, -s), (s * 0.35, -s * 0.35), (s, 0), (s * 0.35, s * 0.35),
+        (0, s), (-s * 0.35, s * 0.35), (-s, 0), (-s * 0.35, -s * 0.35),
+    ]
+    path = " ".join(f"{x + px:.1f},{y + py:.1f}" for px, py in points)
+    return f'<polygon points="{path}" fill="{INK}"/>'
+
+
+def _symbol(x, y, leg: ChartLeg) -> str:
+    """Fix symbol: Maltese cross at the FAF, VOR hexagon in its DME box, NDB
+    dotted circle, else a triangle"""
+    if leg.role == "FAF":
+        return _maltese(x, y)
+    if leg.fix_kind == "VOR":
+        hexagon = " ".join(
+            f"{x + 6 * math.cos(math.radians(a)):.1f},{y + 6 * math.sin(math.radians(a)):.1f}"
+            for a in range(0, 360, 60)
+        )
+        return (
+            f'<rect x="{x - 8:.1f}" y="{y - 7:.1f}" width="16" height="14" fill="none" stroke="{INK}"/>'
+            f'<polygon points="{hexagon}" fill="none" stroke="{INK}"/>'
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="1.2" fill="{INK}"/>'
+        )
+    if leg.fix_kind == "NDB":
+        return (
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="7" fill="none" stroke="{INK}" stroke-dasharray="1 2"/>'
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{INK}"/>'
+        )
+    return (
+        f'<polygon points="{x:.1f},{y - 6:.1f} {x + 5.5:.1f},{y + 4:.1f} {x - 5.5:.1f},{y + 4:.1f}" '
+        f'fill="{PAPER}" stroke="{INK}" stroke-width="1.2"/>'
+    )
+
+
+def _arrow(x1, y1, x2, y2, size=6) -> str:
+    angle = math.atan2(y2 - y1, x2 - x1)
+    left = (x2 - size * math.cos(angle - 0.4), y2 - size * math.sin(angle - 0.4))
+    right = (x2 - size * math.cos(angle + 0.4), y2 - size * math.sin(angle + 0.4))
+    return (
+        f'<polygon points="{x2:.1f},{y2:.1f} {left[0]:.1f},{left[1]:.1f} '
+        f'{right[0]:.1f},{right[1]:.1f}" fill="{INK}"/>'
+    )
+
+
+def _destination(p, bearing, distance):
+    """(lat, lon) distance nm from p on a true bearing"""
+    d = distance / 3440.065
+    b = math.radians(bearing)
+    la1, lo1 = math.radians(p[0]), math.radians(p[1])
+    la2 = math.asin(math.sin(la1) * math.cos(d) + math.cos(la1) * math.sin(d) * math.cos(b))
+    lo2 = lo1 + math.atan2(
+        math.sin(b) * math.sin(d) * math.cos(la1), math.cos(d) - math.sin(la1) * math.sin(la2)
+    )
+    return math.degrees(la2), math.degrees(lo2)
+
+
+def _bearing(a, b) -> float:
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    y = math.sin(lo2 - lo1) * math.cos(la2)
+    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(lo2 - lo1)
+    return math.degrees(math.atan2(y, x)) % 360
+
+
+def _variation(chart: ApproachChart) -> float:
+    """True minus magnetic, from the last final leg's course against the
+    bearing it actually flies"""
+    fixes = [leg for leg in chart.final if leg.lat is not None]
+    for before, leg in zip(fixes, fixes[1:]):
+        if leg.course is not None and leg.fix_kind == "RWY":
+            true = _bearing((before.lat, before.lon), chart.threshold)
+            return (true - leg.course + 180) % 360 - 180
+    return 0.0
+
+
+def _route(legs: list[ChartLeg], start, variation):
+    """Points along legs from start, (lat, lon, leg), a leg without a fix of
+    its own drawn OPEN_LEG_NM along its course"""
+    points = []
+    position = start
+    for leg in legs:
+        if leg.path in ("FC", "FD", "CD") and leg.course is not None and position:
+            base = (leg.lat, leg.lon) if leg.lat is not None else position
+            position = _destination(base, leg.course + variation, leg.distance or OPEN_LEG_NM)
+            points.append((position, leg, False))
+        elif leg.lat is not None and leg.path not in ("FA", "CA", "VA", "VM", "VI", "CI", "CR"):
+            position = (leg.lat, leg.lon)
+            points.append((position, leg, True))
+        elif leg.course is not None and position:
+            position = _destination(position, leg.course + variation, OPEN_LEG_NM)
+            points.append((position, leg, False))
+    return points
+
+
+class _Projection:
+    """North up, equal scale, fitted to a box"""
+
+    def __init__(self, points, left, top, right, bottom):
+        lats = [p[0] for p in points]
+        lons = [p[1] for p in points]
+        self.lat0 = (min(lats) + max(lats)) / 2
+        self.lon0 = (min(lons) + max(lons)) / 2
+        self.k = math.cos(math.radians(self.lat0))
+        xs = [(lon - self.lon0) * self.k for lon in lons]
+        ys = [lat - self.lat0 for lat in lats]
+        pad = 50
+        self.scale = min(
+            (right - left - 2 * pad) / max(max(xs) - min(xs), 0.01),
+            (bottom - top - 2 * pad) / max(max(ys) - min(ys), 0.01),
+        )
+        self.cx = (left + right) / 2 - (max(xs) + min(xs)) / 2 * self.scale
+        self.cy = (top + bottom) / 2 + (max(ys) + min(ys)) / 2 * self.scale
+
+    def __call__(self, p):
+        return (
+            self.cx + (p[1] - self.lon0) * self.k * self.scale,
+            self.cy - (p[0] - self.lat0) * self.scale,
+        )
+
+    def position(self, x, y):
+        """(lat, lon) under a point of the view"""
+        return (
+            self.lat0 - (y - self.cy) / self.scale,
+            self.lon0 + (x - self.cx) / (self.k * self.scale),
+        )
+
+    @property
+    def px_per_nm(self):
+        return self.scale / 60
+
+
+def _transition(chart: ApproachChart) -> str:
+    """e.g. "5000" or "5000 / FL70", "-" when apt.dat gives neither"""
+    parts = []
+    if chart.transition_alt:
+        parts.append(str(chart.transition_alt))
+    if chart.transition_level:
+        level = chart.transition_level
+        parts.append(f"FL{level // 100 if level >= 1000 else level}")
+    return " / ".join(parts) or "-"
+
+
+def _strip(chart: ApproachChart) -> str:
+    """Title, navaid, course, glide path, elevations, frequencies, missed
+    approach and minima"""
+    left, right = MARGIN, WIDTH - MARGIN
+    y = STRIP_TOP
+    parts = [
+        _text(left, y + 16, chart.icao, 16, weight="bold"),
+        _text(right, y + 16, chart.title, 16, anchor="end", weight="bold"),
+        _text(right, y + 30, chart.name, 10, anchor="end", fill=MUTED),
+    ]
+    y += 36
+    faf = next((leg for leg in chart.final if leg.role == "FAF"), None)
+    gs_alt = next(
+        (leg.glideslope_alt for leg in chart.final if leg.glideslope_alt), faf.alt1 if faf else None
+    )
+    course = (
+        chart.localizer.course_mag
+        if chart.localizer
+        else next((leg.course for leg in chart.final if leg.fix_kind == "RWY"), None)
+    )
+    cells = [
+        (
+            "LOC",
+            f"{chart.localizer.ident} {chart.localizer.frequency:.2f}" if chart.localizer else "-",
+        ),
+        ("Final apch crs", f"{course:03.0f}°" if course is not None else "-"),
+        ("GP", f"{chart.angle:.1f}°"),
+        ("GS/FAF alt", f"{gs_alt}" if gs_alt else "-"),
+        ("THR elev", f"{chart.threshold_elevation}" if chart.threshold_elevation else "-"),
+        ("Apt elev", f"{chart.airport_elevation}" if chart.airport_elevation else "-"),
+        ("Trans alt", _transition(chart)),
+    ]
+    width = (right - left) / len(cells)
+    for i, (label, value) in enumerate(cells):
+        x = left + i * width
+        parts.append(_box(x, y, width, 34))
+        parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
+        parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
+    y += 34
+    # Frequencies, one cell per service
+    services = {}
+    for service, mhz, name in chart.frequencies:
+        services.setdefault(service, []).append(f"{mhz:.3f}")
+    order = ["ATIS", "APP", "TWR", "GND", "DEL", "DEP", "UNICOM"]
+    # One equal cell per service, ruled apart; the first frequency fits the
+    # cell and "+2" counts the rest
+    comms = [
+        f"{s} {services[s][0]}" + (f" +{len(services[s]) - 1}" if len(services[s]) > 1 else "")
+        for s in order
+        if s in services
+    ]
+    parts.append(_box(left, y, right - left, STRIP_ROW))
+    if comms:
+        cell = (right - left) / len(comms)
+        for i, text in enumerate(comms):
+            if i:
+                parts.append(_line(left + i * cell, y, left + i * cell, y + STRIP_ROW))
+            parts.append(_text(left + i * cell + cell / 2, y + 15, text, 10, "middle"))
+    else:
+        parts.append(_text(left + 4, y + 15, "No frequencies in apt.dat", 10))
+    y += STRIP_ROW
+    parts.append(_box(left, y, right - left, STRIP_ROW))
+    parts.append(_text(left + 4, y + 15, f"MISSED APCH: {missed_text(chart)}", 10))
+    y += STRIP_ROW
+    parts.append(_box(left, y, right - left, STRIP_ROW))
+    parts.append(_text(left + 4, y + 15, "MINIMA: not in navdata", 10, fill=MUTED))
+    return "".join(parts)
+
+
+def _relief(project, left, top, right, bottom) -> str:
+    """Shaded relief under the plan view and its highest spot elevation;
+    nothing when the elevation tiles can't be had"""
+    width, height = int(right - left), int(bottom - top)
+    found = relief(
+        lambda x, y: project.position(left + x, top + y),
+        width,
+        height,
+        1852 / project.px_per_nm,
+    )
+    if found is None:
+        return ""
+    png, (lat, lon, feet) = found
+    x, y = project((lat, lon))
+    return (
+        f'<image href="data:image/png;base64,{png}" x="{left}" y="{top}" '
+        f'width="{width}" height="{height}" preserveAspectRatio="none"/>'
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="1.8" fill="{INK}"/>'
+        + _text(x + 4, y - 3, f"{round(feet, -1):.0f}", 9, weight="bold")
+    )
+
+
+def _plan(chart: ApproachChart, terrain: bool = False) -> str:
+    left, right = MARGIN, WIDTH - MARGIN
+    variation = _variation(chart)
+    final_points = _route(chart.final, None, variation)
+    transitions = {
+        name: _route(legs, None, variation) for name, legs in chart.transitions.items()
+    }
+    missed_points = _route(chart.missed, chart.threshold, variation)
+    every = [chart.threshold] + [p for p, _, _ in final_points + missed_points]
+    every += [
+        p for points in transitions.values() for p, _, _ in points[-FOCUS_TRANSITION_LEGS:]
+    ]
+    if chart.far_end:
+        every.append(chart.far_end)
+    # A small approach still gets a readable area round the runway
+    for bearing in (0, 90, 180, 270):
+        every.append(_destination(chart.threshold, bearing, FOCUS_MIN_NM / 2))
+    # Holds reach out from their fix, so their far corners count too
+    for leg in [leg for legs in chart.transitions.values() for leg in legs] + chart.missed:
+        if leg.path in ("HF", "HM", "HA") and leg.lat is not None and leg.course is not None:
+            every += _hold_corners(leg, variation)
+    project = _Projection(every, left, PLAN_TOP, right, PLAN_BOTTOM)
+    box = (left, PLAN_TOP, right, PLAN_BOTTOM)
+    parts = []
+    if terrain:
+        parts.append(_relief(project, left, PLAN_TOP, right, PLAN_BOTTOM))
+    parts.append(_box(left, PLAN_TOP, right - left, PLAN_BOTTOM - PLAN_TOP))
+    # Everything drawn on the plan view stays inside its frame
+    parts.append(
+        f'<clipPath id="plan"><rect x="{left}" y="{PLAN_TOP}" width="{right - left}" '
+        f'height="{PLAN_BOTTOM - PLAN_TOP}"/></clipPath><g clip-path="url(#plan)">'
+    )
+
+    # Runway
+    tx, ty = project(chart.threshold)
+    if chart.far_end:
+        fx, fy = project(chart.far_end)
+        parts.append(_line(tx, ty, fx, fy, 5))
+    # Localizer feather: an arrow-shaped course outline, half filled
+    if chart.localizer and final_points:
+        far = final_points[0][0]
+        fx, fy = project(far)
+        angle = math.atan2(fy - ty, fx - tx)
+        half = 7
+        nx, ny = -math.sin(angle) * half, math.cos(angle) * half
+        parts.append(
+            f'<polygon points="{tx:.1f},{ty:.1f} {fx + nx:.1f},{fy + ny:.1f} {fx:.1f},{fy:.1f}" '
+            f'fill="{INK}" fill-opacity="0.25" stroke="{INK}" stroke-width="0.8"/>'
+            f'<polygon points="{tx:.1f},{ty:.1f} {fx - nx:.1f},{fy - ny:.1f} {fx:.1f},{fy:.1f}" '
+            f'fill="none" stroke="{INK}" stroke-width="0.8"/>'
+        )
+
+    def draw(points, start, width, dash=""):
+        out = []
+        previous = start
+        last_leg = None
+        for position, leg, _ in points:
+            x, y = project(position)
+            if previous:
+                px, py = previous
+                curve = _curve(px, py, x, y, leg, last_leg, project, variation)
+                if curve:
+                    dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+                    out.append(
+                        f'<path d="M {px:.1f} {py:.1f} {curve}" fill="none" stroke="{INK}" '
+                        f'stroke-width="{width}"{dash_attr}/>'
+                    )
+                    previous, last_leg = (x, y), leg
+                    continue
+                out.append(_line(px, py, x, y, width, dash))
+                # Course and length mid leg, along it, where the drawn segment
+                # follows the course; intercepts drawn straight are left bare
+                drawn = math.degrees(math.atan2(x - px, py - y)) % 360
+                follows = (
+                    leg.course is not None
+                    and abs((drawn - leg.course - variation + 180) % 360 - 180) < 12
+                )
+                if follows and math.hypot(x - px, y - py) > 60:
+                    label = f"{leg.course:03.0f}°"
+                    if leg.distance and not leg.distance_is_time and leg.path not in ("HF", "HM", "HA"):
+                        label += f" {leg.distance:.1f}"
+                    angle = math.degrees(math.atan2(y - py, x - px))
+                    if angle > 90 or angle < -90:
+                        angle += 180
+                    mx, my = (px + x) / 2, (py + y) / 2
+                    out.append(
+                        _text(mx, my - 3, label, 9, "middle",
+                              extra=f'transform="rotate({angle:.1f} {mx:.1f} {my:.1f})"')
+                    )
+            previous, last_leg = (x, y), leg
+        return out
+
+    # Approach transitions thin, final heavy, missed dashed
+    for name, points in transitions.items():
+        parts += draw(points, None, 1.2)
+        parts += _holds(chart.transitions[name], project, variation)
+    parts += draw(final_points + [(chart.threshold, chart.final[-1], True)], None, 2.5)
+    parts += draw(missed_points, (tx, ty), 1.2, "6 4")
+    parts += _holds(chart.missed, project, variation)
+    if missed_points:
+        (ax, ay), (bx, by) = (
+            project(missed_points[-2][0]) if len(missed_points) > 1 else (tx, ty),
+            project(missed_points[-1][0]),
+        )
+        parts.append(_arrow(ax, ay, bx, by))
+
+    # Fixes on the chart, each labelled once with its role, altitude and
+    # speed, beside the symbol where it overlaps nothing already drawn
+    fixes = []
+    for points in list(transitions.values()) + [final_points, missed_points]:
+        for position, leg, has_fix in points:
+            xy = project(position)
+            if (
+                has_fix
+                and leg.fix
+                and leg.fix_kind != "RWY"
+                and _inside(xy, box)
+                and leg.fix not in {f.fix for _, f in fixes}
+            ):
+                fixes.append((xy, leg))
+    # The north arrow's corner and every fix symbol are kept clear
+    taken = [(right - 40, PLAN_TOP, right, PLAN_TOP + 64)]
+    taken += [(x - 8, y - 8, x + 8, y + 8) for (x, y), _ in fixes]
+    # Transitions from off the chart are named where they enter it, with
+    # their first fix and its altitude; those starting on it name their IAF
+    iaf_names: dict[str, list[str]] = {}
+    for name, points in transitions.items():
+        projected = [project(p) for p, _, _ in points]
+        inside = [_inside(xy, box) for xy in projected]
+        if not projected:
+            continue
+        if inside[0]:
+            # A transition named after its IAF is already named by the fix
+            if name != points[0][1].fix:
+                iaf_names.setdefault(points[0][1].fix, []).append(name)
+            continue
+        if True not in inside:
+            continue
+        i = inside.index(True)
+        ex, ey = _edge_point(projected[i - 1], projected[i], box)
+        first = points[0][1]
+        parts.append(_entry_label(ex, ey, name, first, box, taken))
+
+    for (x, y), leg in fixes:
+        parts.append(_symbol(x, y, leg))
+        lines = [(leg.fix, 10, "bold", INK)]
+        role = " ".join(
+            ([f"({leg.role})"] if leg.role else []) + iaf_names.get(leg.fix, [])
+        )
+        if role:
+            lines.append((role, 8, "normal", MUTED))
+        if leg.alt1 is not None:
+            lines.append((None, 9, "normal", INK))
+        if leg.speed:
+            lines.append((f"MAX {leg.speed} KT", 8, "normal", INK))
+        width = max(len(t or str(leg.alt1)) * size * 0.6 for t, size, _, _ in lines)
+        height = sum(size + 3 for _, size, _, _ in lines) + (leg.alt_kind == "B") * 12
+        for dx, dy, anchor in ((10, -16, "start"), (-10, -16, "end"), (10, 8, "start"), (-10, 8, "end"),
+                               (10, -height - 8, "start"), (-10, -height - 8, "end")):
+            x0 = x + dx if anchor == "start" else x + dx - width
+            box = (x0, y + dy, x0 + width, y + dy + height)
+            if not any(_overlaps(box, other) for other in taken):
+                break
+        taken.append(box)
+        line_y = y + dy + 10
+        for text, size, weight, colour in lines:
+            if text is None:
+                parts.append(_altitude(x + dx, line_y, leg, size, anchor))
+                line_y += 13 + (leg.alt_kind == "B") * 12
+            else:
+                parts.append(_text(x + dx, line_y, text, size, anchor, weight, colour))
+                line_y += size + 3
+
+    parts.append("</g>")
+    # North arrow and scale bar
+    nx, ny = right - 24, PLAN_TOP + 34
+    parts.append(_line(nx, ny + 14, nx, ny - 14, 1.2))
+    parts.append(_arrow(nx, ny + 14, nx, ny - 14))
+    parts.append(_text(nx, ny + 26, "N", 10, "middle", "bold"))
+    nm = next((n for n in (1, 2, 5, 10, 20, 50) if n * project.px_per_nm >= 40), 100)
+    bar = nm * project.px_per_nm
+    sx, sy = left + 12, PLAN_BOTTOM - 14
+    parts.append(_line(sx, sy, sx + bar, sy, 2))
+    parts.append(_line(sx, sy - 4, sx, sy + 4))
+    parts.append(_line(sx + bar, sy - 4, sx + bar, sy + 4))
+    parts.append(_text(sx + bar / 2, sy - 6, f"{nm} NM", 9, "middle"))
+    parts.append(
+        _text(right - 6, PLAN_BOTTOM - 6, f"VAR {abs(variation):.0f}°{'E' if variation >= 0 else 'W'}",
+              8, "end", fill=MUTED)
+    )
+    return "".join(parts)
+
+
+def _curve(px, py, x, y, leg: ChartLeg, last_leg, project, variation) -> str:
+    """SVG path continuation for a leg flown as a curve: a DME arc round its
+    navaid, or the turn back inbound after an outbound leg, as in a teardrop
+    entry; "" for a straight leg"""
+    if leg.path == "AF" and leg.navaid_lat is not None:
+        cx, cy = project((leg.navaid_lat, leg.navaid_lon))
+        r = math.hypot(x - cx, y - cy)
+        start = math.atan2(py - cy, px - cx)
+        end = math.atan2(y - cy, x - cx)
+        # Screen angles grow clockwise, as y points down
+        swept = (end - start) % (2 * math.pi)
+        clockwise = leg.turn != "L"
+        if not clockwise:
+            swept = 2 * math.pi - swept
+        large = 1 if swept > math.pi else 0
+        return f"A {r:.1f} {r:.1f} 0 {large} {1 if clockwise else 0} {x:.1f} {y:.1f}"
+    if (
+        last_leg is not None
+        and last_leg.path in ("FC", "FD", "CD")
+        and leg.course is not None
+        and last_leg.course is not None
+        and abs((leg.course - last_leg.course + 180) % 360 - 180) > 90
+    ):
+        out_true = math.radians(last_leg.course + variation)
+        in_true = math.radians(leg.course + variation)
+        reach = max(math.hypot(x - px, y - py) * 0.6, 20)
+        c1 = (px + math.sin(out_true) * reach, py - math.cos(out_true) * reach)
+        c2 = (x - math.sin(in_true) * reach, y + math.cos(in_true) * reach)
+        return f"C {c1[0]:.1f} {c1[1]:.1f} {c2[0]:.1f} {c2[1]:.1f} {x:.1f} {y:.1f}"
+    return ""
+
+
+def _hold_corners(leg: ChartLeg, variation):
+    """Fix, start and end of the outbound leg, and the point abeam the fix,
+    for a hold inbound on the leg's course, turning its way; 4nm legs when
+    the leg is given as a time"""
+    length_nm = leg.distance if leg.distance and not leg.distance_is_time else 4.0
+    inbound = leg.course + variation
+    fix = (leg.lat, leg.lon)
+    outbound_start = _destination(fix, inbound + 180, length_nm)
+    side = -90 if leg.turn == "L" else 90
+    width_nm = length_nm / 3
+    return (
+        fix,
+        outbound_start,
+        _destination(outbound_start, inbound + side, width_nm),
+        _destination(fix, inbound + side, width_nm),
+    )
+
+
+def _inside(xy, box, margin=4) -> bool:
+    x, y = xy
+    return box[0] + margin <= x <= box[2] - margin and box[1] + margin <= y <= box[3] - margin
+
+
+def _edge_point(outside, inside, box):
+    """Where the segment from outside to inside crosses the frame"""
+    (x0, y0), (x1, y1) = outside, inside
+    t = 0.0
+    for edge, a, b in ((box[0], x0, x1), (box[2], x0, x1)):
+        if (a - edge) * (b - edge) < 0:
+            t = max(t, (edge - a) / (b - a))
+    for edge, a, b in ((box[1], y0, y1), (box[3], y0, y1)):
+        if (a - edge) * (b - edge) < 0:
+            t = max(t, (edge - a) / (b - a))
+    return x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+
+
+def _entry_label(x, y, name, first: ChartLeg, box, taken) -> str:
+    """Transition name, its first fix and altitude in a box just inside the
+    frame where the transition enters, slid along the edge clear of other
+    labels and fixes, with a leader back to the entry when moved"""
+    role = f" ({first.role})" if first.role else ""
+    # A transition named after its first fix needs the fix only once
+    if name == first.fix:
+        lines = [name] + ([role.strip()] if role else [])
+    else:
+        lines = [name, f"from {first.fix}{role}"]
+    width = max(len(t) for t in lines) * 6 + 8
+    height = 18 + 12 * (len(lines) - 1) + (14 if first.alt1 is not None else 0)
+    on_side = min(x - box[0], box[2] - x) < min(y - box[1], box[3] - y)
+
+    def place(shift):
+        if on_side:
+            bx = box[0] + 4 if x - box[0] < box[2] - x else box[2] - width - 4
+            by = min(max(y - height / 2 + shift, box[1] + 4), box[3] - height - 4)
+        else:
+            bx = min(max(x - width / 2 + shift, box[0] + 4), box[2] - width - 4)
+            by = box[1] + 4 if y - box[1] < box[3] - y else box[3] - height - 4
+        return bx, by
+
+    step = (height if on_side else width) + 6
+    for shift in (0, step, -step, 2 * step, -2 * step, 3 * step, -3 * step):
+        bx, by = place(shift)
+        if not any(_overlaps((bx, by, bx + width, by + height), other) for other in taken):
+            break
+    else:
+        bx, by = place(0)
+    taken.append((bx, by, bx + width, by + height))
+    out = []
+    # Leader from the box's nearest edge back to where the transition enters
+    lx = min(max(x, bx), bx + width)
+    ly = min(max(y, by), by + height)
+    if math.hypot(lx - x, ly - y) > 4:
+        out.append(_line(x, y, lx, ly, 0.6, "2 2"))
+    out += [
+        f'<rect x="{bx:.1f}" y="{by:.1f}" width="{width:.1f}" height="{height:.1f}" '
+        f'fill="{PAPER}" fill-opacity="0.85" stroke="{INK}" stroke-width="0.8"/>',
+        _text(bx + 4, by + 12, lines[0], 10, weight="bold"),
+    ]
+    if len(lines) > 1:
+        out.append(_text(bx + 4, by + 24, lines[1], 8, fill=MUTED))
+    if first.alt1 is not None:
+        out.append(_altitude(bx + 4, by + 14 + 12 * len(lines), first, 9, "start"))
+    return "".join(out)
+
+
+def _overlaps(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _holds(legs: list[ChartLeg], project, variation) -> list[str]:
+    """Racetrack at each holding fix, inbound on its course"""
+    out = []
+    for leg in legs:
+        if leg.path not in ("HF", "HM", "HA") or leg.lat is None or leg.course is None:
+            continue
+        fix, outbound_start, outbound_end, abeam = _hold_corners(leg, variation)
+        x1, y1 = project(fix)
+        x2, y2 = project(outbound_start)
+        x3, y3 = project(outbound_end)
+        x4, y4 = project(abeam)
+        r = math.hypot(x4 - x1, y4 - y1) / 2
+        sweep = 1 if leg.turn != "L" else 0
+        out.append(
+            f'<path d="M {x2:.1f} {y2:.1f} L {x1:.1f} {y1:.1f} A {r:.1f} {r:.1f} 0 0 {sweep} {x4:.1f} {y4:.1f} '
+            f'L {x3:.1f} {y3:.1f} A {r:.1f} {r:.1f} 0 0 {sweep} {x2:.1f} {y2:.1f}" fill="none" '
+            f'stroke="{INK}" stroke-width="1.2"/>'
+        )
+        out.append(_arrow(x2, y2, x1, y1))
+    return out
+
+
+def _profile(chart: ApproachChart) -> str:
+    """Final approach against distance to the threshold, with the glide path,
+    fix altitudes and a distance/altitude table"""
+    left, right = MARGIN, WIDTH - MARGIN
+    parts = [_box(left, PROFILE_TOP, right - left, PROFILE_BOTTOM - PROFILE_TOP)]
+    fixes = along_final(chart)
+    if not fixes:
+        return "".join(parts)
+    elevation = chart.threshold_elevation or 0
+    furthest = max(d for _, d in fixes) or 1
+    top_alt = max([leg.alt1 or 0 for leg, _ in fixes] + [elevation + 1000])
+    table_h = 36
+    gx0, gx1 = left + 30, right - 70
+    gy0, gy1 = PROFILE_TOP + 30, PROFILE_BOTTOM - table_h - 22
+
+    def x_at(d):
+        return gx1 - (d / (furthest * 1.05)) * (gx1 - gx0)
+
+    def y_at(alt):
+        return gy1 - (alt - elevation) / max(top_alt * 1.15 - elevation, 1) * (gy1 - gy0)
+
+    # Ground and runway
+    parts.append(_line(gx0, gy1, right - 8, gy1, 1))
+    parts.append(_line(x_at(0), gy1, right - 20, gy1, 5))
+    angle = chart.angle
+    slope = math.tan(math.radians(angle)) * 6076.12
+
+    def glide(d):
+        return elevation + TCH_FT + d * slope
+
+    faf = next((pair for pair in fixes if pair[0].role == "FAF"), None)
+    intercept = next((leg.glideslope_alt for leg, _ in fixes if leg.glideslope_alt), None)
+    if intercept is None and faf:
+        intercept = faf[0].alt1
+    level_alt = intercept or glide(furthest)
+    level_from = (level_alt - elevation - TCH_FT) / slope
+    # Level segment to the glide path, then down it to the threshold
+    if level_from < furthest:
+        parts.append(_line(x_at(furthest), y_at(level_alt), x_at(level_from), y_at(level_alt), 2.5))
+    parts.append(
+        _line(x_at(min(level_from, furthest)), y_at(glide(min(level_from, furthest))),
+              x_at(0), y_at(elevation + TCH_FT), 2.5)
+    )
+    parts.append(_text(x_at(0) - 4, y_at(elevation + TCH_FT) - 8, f"TCH {TCH_FT}", 8, "end"))
+    mid = min(level_from, furthest) / 2
+    parts.append(
+        _text(x_at(mid), y_at(glide(mid)) - 8, f"GP {angle:.1f}°", 9, "middle", "bold")
+    )
+
+    for leg, d in fixes:
+        x = x_at(d)
+        if leg.fix_kind == "RWY":
+            parts.append(_text(x, PROFILE_TOP + 14, f"{leg.fix}", 9, "middle", "bold"))
+            parts.append(_text(x, PROFILE_TOP + 24, "MAPt", 8, "middle", fill=MUTED))
+            continue
+        parts.append(_line(x, PROFILE_TOP + 28, x, gy1, 0.6, "2 3", MUTED))
+        parts.append(_text(x, PROFILE_TOP + 14, leg.fix, 9, "middle", "bold"))
+        if leg.role:
+            parts.append(_text(x, PROFILE_TOP + 24, leg.role, 8, "middle", fill=MUTED))
+        alt = leg.alt1 or level_alt
+        if leg.role == "FAF":
+            parts.append(_maltese(x, y_at(min(alt, level_alt)), 7))
+        parts.append(_altitude(x, y_at(min(alt, level_alt)) - 10, leg, 10))
+        parts.append(_text(x, gy1 + 13, f"{d:.1f}", 9, "middle"))
+
+    # Missed approach climb arrow from the threshold
+    mx, my = x_at(0), y_at(elevation + TCH_FT)
+    parts.append(_line(mx, my, mx + 40, my - 40, 1.2, "5 3"))
+    parts.append(_arrow(mx, my, mx + 40, my - 40))
+    parts.append(_text(mx + 44, my - 40, "MA", 9))
+
+    # Distance / altitude table for each whole nm on the glide path
+    nms = [n for n in range(1, int(min(level_from, furthest)) + 1)]
+    ty = PROFILE_BOTTOM - table_h
+    if nms:
+        cell = min(70, (right - left - 60) / len(nms))
+        parts.append(_box(left + 4, ty, 52 + cell * len(nms), table_h - 4))
+        parts.append(_text(left + 8, ty + 13, "NM", 9, weight="bold"))
+        parts.append(_text(left + 8, ty + 27, "ALT", 9, weight="bold"))
+        for i, n in enumerate(reversed(nms)):
+            cx = left + 56 + cell * i + cell / 2
+            parts.append(_text(cx, ty + 13, n, 9, "middle"))
+            parts.append(_text(cx, ty + 27, f"{round(glide(n), -1):.0f}", 9, "middle"))
+    return "".join(parts)
+
+
+# Height of the ICAO and title line at the top of the strip
+HEADER_HEIGHT = 36
+
+
+def chart_svg(chart: ApproachChart, header: bool = True, terrain: bool = False) -> str:
+    """The whole chart; without header the ICAO and title line is left off,
+    for when the page shows its own; terrain shades the plan view's relief
+    and marks its highest point"""
+    top = 0 if header else HEADER_HEIGHT
+    height = HEIGHT - top
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {top} {WIDTH} {height}" '
+        f'width="{WIDTH}" height="{height}" role="img">'
+        f"<title>{escape(chart.icao + ' ' + chart.title)}</title>"
+        f'<rect y="{top}" width="{WIDTH}" height="{height}" fill="{PAPER}"/>'
+        f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}"
+        "</svg>"
+    )
