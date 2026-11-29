@@ -441,6 +441,28 @@ class GeneratedPlan:
     cruise_fl: int
 
 
+@dataclass
+class RunwayChange:
+    """Arrival runway the wind now favours over the planned one"""
+
+    runway: str
+    approach: str | None
+    approach_class: ApproachClass
+    # None when no STAR to the runway joins the planned route
+    star: str | None
+    star_trans: str | None
+    # Tailwind on the planned runway, kt
+    tailwind: float
+
+
+def headwind_on(runway, wind):
+    """Headwind on runway (RW27), kt, negative for a tailwind; 0 when the wind
+    is calm or variable"""
+    if not wind or wind[0] is None:
+        return 0.0
+    return wind[1] * math.cos(math.radians(wind[0] - runway_heading(runway)))
+
+
 class Generator:
     """Plans routes on the sim's navdata, which is loaded on first use."""
 
@@ -667,6 +689,57 @@ class Generator:
             return None
         pa, pb = self._airports[a], self._airports[b]
         return nm((pa["latitude"], pa["longitude"]), (pb["latitude"], pb["longitude"]))
+
+    def runway_change(self, icao, runway, star, star_trans, wind, route=()):
+        """RunwayChange when wind of MIN_WIND_KT or more gives the planned
+        arrival runway a tailwind and another runway suits it better, else None.
+
+        The proposed STAR is the planned one to the new runway, else one from
+        the same entry fix, else one entered at a fix on route (names of the
+        plan's waypoints), the last such fix preferred."""
+        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+            return None
+        tail = -headwind_on(runway, wind)
+        if tail <= 0:
+            return None
+        apt = self._procedures(icao)
+        best = self._pick_runway(apt, arrival=True, wind=wind) if apt else None
+        if not best or best == runway or headwind_on(best, wind) <= -tail:
+            return None
+        apps = apt.approaches(best)
+        approach = apps[0][1] if apps else None
+
+        def entry(option):
+            legs = option[1] + option[2]
+            return legs[0][0] if legs else None
+
+        planned_entry = next(
+            (
+                entry(o)
+                for o in apt.star_options(runway)
+                if o[0] == star and o[3] == star_trans
+            ),
+            None,
+        )
+        options = apt.star_options(best)
+        on_route = {name: i for i, name in enumerate(route)}
+        chosen = (
+            next((o for o in options if o[0] == star and o[3] == star_trans), None)
+            or next((o for o in options if planned_entry and entry(o) == planned_entry), None)
+            or max(
+                (o for o in options if entry(o) in on_route),
+                key=lambda o: on_route[entry(o)],
+                default=None,
+            )
+        )
+        return RunwayChange(
+            runway=best,
+            approach=approach,
+            approach_class=self.approach_class(icao, approach),
+            star=chosen[0] if chosen else None,
+            star_trans=chosen[3] if chosen else None,
+            tailwind=tail,
+        )
 
     def approaches(self, icao, runway):
         """Approach names to runway, most preferred (ILS, then RNAV) first."""

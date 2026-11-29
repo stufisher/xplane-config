@@ -81,6 +81,26 @@ def approach_tip(runway_approaches, wind=None) -> str:
     return "\n".join(lines)
 
 
+# Planned arrival runway the wind no longer favours
+CHANGE_COLOUR = "#f44336"
+
+
+def runway_change_text(plan, change, wind) -> str:
+    """Why the runway should change and the STAR, approach and runway proposed"""
+    if change.star:
+        star = f"{change.star}.{change.star_trans}" if change.star_trans else change.star
+    else:
+        star = "no STAR joins the route" if plan.STAR else "-"
+    lines = [
+        f"Tailwind {change.tailwind:.0f}kt on {plan.DESRWY}",
+        f"Proposed: {star} · {approach_text(change.approach, change.approach_class)} · {change.runway}",
+    ]
+    on_runway = runway_wind(change.runway, wind)
+    if on_runway:
+        lines.append(f"{change.runway} · {on_runway}")
+    return "\n".join(lines)
+
+
 def wind_tip(runways, wind=None) -> str:
     """One line per runway with its wind, e.g. "RW26 · head 15kt, cross 3kt" """
     return "\n".join(
@@ -112,13 +132,15 @@ def colour_weather_cells(table: ui.table, *names: str, wrap: bool = True):
 
 def airport_runway_cells(table: ui.table, *names: str):
     """Airport on one line and its runway in bold below, from <name> and
-    <name>_runway, with <name>_tip on hovering the runway"""
+    <name>_runway, coloured <name>_runway_colour when set, with <name>_tip on
+    hovering the runway"""
     for name in names:
         table.add_slot(
             f"body-cell-{name}",
             f'''<q-td :props="props">
                 <div>{{{{ props.value }}}}</div>
-                <div class="text-weight-bold" style="display: inline-block">
+                <div class="text-weight-bold" style="display: inline-block"
+                     :style="{{color: props.row.{name}_runway_colour}}">
                     {{{{ props.row.{name}_runway }}}}
                     <q-tooltip v-if="props.row.{name}_tip"
                                style="white-space: pre-line; font-size: 0.85rem">
@@ -300,6 +322,19 @@ class PlannerDialog:
         enroute_score = hazard.challenge.score if hazard else 0
         approach = self._generator.approach_class(plan.ADES, plan.APP)
         distance = self._generator.distance_nm(plan.ADEP, plan.ADES)
+        arr_wind = metar_wind(self._metar(plan.ADES))
+        arr_tip = wind_tip(self._generator.runway_approaches(plan.ADES), arr_wind)
+        # The proposal leads the tip when the wind favours another runway
+        change = self._generator.runway_change(
+            plan.ADES,
+            plan.DESRWY,
+            plan.STAR,
+            plan.STARTRANS,
+            arr_wind,
+            [w.name for w in plan.waypoints],
+        )
+        if change:
+            arr_tip = f"{runway_change_text(plan, change, arr_wind)}\n\n{arr_tip}"
         minutes = block_minutes(distance) if distance else 0
         return {
             "path": plan.file_path,
@@ -320,10 +355,8 @@ class PlannerDialog:
                 )
             ).lower(),
             "arr_runway": plan.DESRWY or "",
-            "arr_tip": wind_tip(
-                self._generator.runway_approaches(plan.ADES),
-                metar_wind(self._metar(plan.ADES)),
-            ),
+            "arr_tip": arr_tip,
+            "arr_runway_colour": CHANGE_COLOUR if change else "",
             "nm": round(distance) if distance else "",
             "time": hours_minutes(minutes) if distance else "",
             "minutes": minutes,
