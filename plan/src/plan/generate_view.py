@@ -429,9 +429,16 @@ class PlannerDialog:
                 )
             self._find_button = ui.button("Find", on_click=self._find)
         self._update_range_label()
-        self._bad_weather_first = ui.switch(
-            "Hardest first (weather, runways and approach)", on_change=self._show_rows
-        )
+        with ui.row().classes("items-center"):
+            self._bad_weather_first = ui.switch(
+                "Hardest first (weather, runways and approach)",
+                on_change=self._show_rows,
+            )
+            # Unticked adds unscheduled fields such as factory or business airports
+            self._scheduled_only = ui.checkbox(
+                "Scheduled services", value=True, on_change=self._filter_changed
+            )
+            self._scheduled_only.tooltip("Only airports with scheduled airline service")
 
         # The map spans the table and the plan options beside it
         with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
@@ -517,6 +524,12 @@ class PlannerDialog:
         if (self._cruise.value or "").strip() != self._auto_cruise:
             self._clear_generated()
 
+    async def _filter_changed(self):
+        choices = self._generator.airport_choices(self._scheduled_only.value)
+        for select in (self._departure, self._arrival):
+            value = select.value if select.value in choices else None
+            select.set_options(choices, value=value)
+
     async def _departure_changed(self):
         self._clear_generated()
         self._show_route()
@@ -580,7 +593,11 @@ class PlannerDialog:
 
         def search():
             found = self._generator.destinations(
-                adep, value["min"], value["max"], only=ades
+                adep,
+                value["min"],
+                value["max"],
+                only=ades,
+                scheduled_only=self._scheduled_only.value,
             )
             return found, [self._challenge(d.icao) for d in found]
 

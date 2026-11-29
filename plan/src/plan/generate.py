@@ -456,14 +456,18 @@ class Generator:
         for info in AIRPORTS:
             if info.get("icao"):
                 self._airports.setdefault(info["icao"], info)
-        # Airports worth flying to: scheduled service and procedures in the sim
-        self._candidates = [
+        # Airports with procedures in the sim, and those with scheduled service
+        self._plannable = [
             icao
             for icao, info in self._airports.items()
             if info.get("type") in ("large_airport", "medium_airport")
-            and info.get("scheduled_service") == "TRUE"
             and info.get("iata")
             and os.path.exists(os.path.join(paths.cifp, f"{icao}.dat"))
+        ]
+        self._candidates = [
+            icao
+            for icao in self._plannable
+            if self._airports[icao].get("scheduled_service") == "TRUE"
         ]
 
     @property
@@ -495,10 +499,13 @@ class Generator:
         info = self._airports.get(icao, {})
         return place.iata or info.get("iata") or "", place.city or ""
 
-    def airport_choices(self):
+    def _pool(self, scheduled_only):
+        return self._candidates if scheduled_only else self._plannable
+
+    def airport_choices(self, scheduled_only=True):
         """ICAO -> "City IATA (ICAO) name" for every plannable airport, by label"""
         choices = {}
-        for icao in self._candidates:
+        for icao in self._pool(scheduled_only):
             iata, city = self.board(icao)
             name = self._airports[icao].get("airport", "")
             label = " ".join(part for part in (city, iata) if part)
@@ -517,7 +524,9 @@ class Generator:
             ),
         )
 
-    def destinations(self, adep, min_minutes=60, max_minutes=90, only=None):
+    def destinations(
+        self, adep, min_minutes=60, max_minutes=90, only=None, scheduled_only=True
+    ):
         """Airports within the block time range, shortest first; with only,
         just that airport whatever its block time."""
         info = self._airports.get(adep)
@@ -530,7 +539,7 @@ class Generator:
         for head in plan_headers(self._paths.fms_plans):
             known.update(head.get(k) for k in ("ADEP", "ADES"))
         found = []
-        for icao in [only] if only else self._candidates:
+        for icao in [only] if only else self._pool(scheduled_only):
             if icao == adep:
                 continue
             other = self._airports[icao]
