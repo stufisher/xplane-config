@@ -39,7 +39,7 @@ from .chart import (
 )
 from .chart_view import chart_svg
 from .airport_diagram import read_diagram
-from .airport_view import airport_svg
+from .airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
 from .vfr import read_vfr
 from .vfr_view import vfr_svg
 from .enroute import (
@@ -358,6 +358,9 @@ class UI:
         self._arrival_overrides: dict[str, FMSPlan] = {}
         # ICAO -> label of every airport with procedures, read on first use
         self._chart_airports: dict[str, str] | None = None
+        # Airport chart element and its projection while it's shown, for
+        # placing the aircraft on it
+        self._chart_aircraft = None
         # The last landing, shown in the landing popup
         self._last_touchdown: Touchdown | None = None
         self._divert_layers = []
@@ -754,6 +757,7 @@ class UI:
 
         self.update_plans()
         ui.timer(10, lambda: self._background_task())
+        ui.timer(1, self.update_chart_aircraft)
 
     def update_plans(self):
         opts = {}
@@ -1226,6 +1230,29 @@ class UI:
             ui.button("Close", on_click=self._takeoff_dialog.close)
         self._takeoff_dialog.open()
 
+    def update_chart_aircraft(self):
+        """Place the aircraft on the airport chart at its position and
+        heading, hidden when the sim gives no position"""
+        if not self._chart_aircraft or not self._chart_dialog.value:
+            return
+        host, project = self._chart_aircraft
+        if project is None or host.is_deleted:
+            self._chart_aircraft = None
+            return
+        loc = self._plan.location
+        if loc.latitude is None or loc.longitude is None:
+            script = f'document.querySelector("#{host.html_id} #{AIRCRAFT_ID}")?.setAttribute("visibility", "hidden")'
+        else:
+            x, y = project((loc.latitude, loc.longitude))
+            script = (
+                f'(() => {{ const g = document.querySelector("#{host.html_id} #{AIRCRAFT_ID}");'
+                f' if (!g) return;'
+                f' g.setAttribute("transform", "translate({x:.1f} {y:.1f}) rotate({loc.psi or 0:.0f})");'
+                f' g.setAttribute("visibility", "visible"); }})()'
+            )
+        with host:
+            ui.run_javascript(script)
+
     async def show_chart(self, choose=True):
         """Approach, VFR or airport chart drawn from the sim's navdata,
         starting on the arrival in use, the diversion's while diverting; with
@@ -1335,6 +1362,11 @@ class UI:
                 )
                 host.tooltip("Scroll to zoom, drag to pan, double-click to reset")
                 ui.run_javascript(PAN_ZOOM_JS.replace("HOST_ID", host.html_id))
+                # The airport chart shows the aircraft, moved once a second
+                self._chart_aircraft = (
+                    (host, airport_projection(chart)) if diagram else None
+                )
+                self.update_chart_aircraft()
 
         def runways_for(icao):
             """The airport's runway ends, starting on one apt.dat gives a

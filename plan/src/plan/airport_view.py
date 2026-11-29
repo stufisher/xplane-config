@@ -17,6 +17,9 @@ PAVEMENT_EDGE = "#a8a8a8"
 GRASS = "#e3efd9"
 RUNWAY = "#3c3c3c"
 GATE = "#1f5fbf"
+AIRCRAFT = "#ff7700"
+# Id of the aircraft symbol, moved by the page to the aircraft's position
+AIRCRAFT_ID = "aircraft"
 M_PER_DEG = 111_320
 
 
@@ -295,6 +298,13 @@ def _map(diagram: AirportDiagram) -> str:
             f'fill="{INK}"/>'
         )
         parts.append(_text(x + 7, y + 4, "TWR", 8, weight="bold"))
+    # The aircraft, nose up at the origin, hidden until the page places it
+    parts.append(
+        f'<g id="{AIRCRAFT_ID}" visibility="hidden">'
+        f'<path d="M 0 -9 L 1.6 -3 L 9 1.5 L 9 3.5 L 1.6 1.5 L 1.2 6 L 3.5 8 L 3.5 9.5 '
+        f'L 0 8.5 L -3.5 9.5 L -3.5 8 L -1.2 6 L -1.6 1.5 L -9 3.5 L -9 1.5 L -1.6 -3 Z" '
+        f'fill="{AIRCRAFT}" stroke="{INK}" stroke-width="0.6"/></g>'
+    )
     parts.append("</g>")
 
     parts.append(key)
