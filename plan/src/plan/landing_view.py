@@ -3,6 +3,7 @@
 from html import escape
 
 from .generate_view import BRAKE_COLOURS, PlannedLanding
+from .touchdown import TDZ_FT, Touchdown
 from .to.view import (
     INK,
     MUTED,
@@ -23,6 +24,10 @@ from .to.view import (
 )
 
 CRITICAL = BRAKE_COLOURS[""]
+# Landing grade colours: smooth, firm and hard
+LANDING_COLOURS = {"smooth": "#4caf50", "firm": "#ffc107", "hard": "#f44336"}
+# Runway width the drawing stands for, so the centreline offset is to scale, ft
+RUNWAY_WIDTH_FT = 150
 # Shorter than the takeoff plot so the popup fits with its controls
 HEIGHT = 400
 RWY_BOTTOM = HEIGHT - 20
@@ -93,6 +98,33 @@ def _runway(planned: PlannedLanding) -> str:
     return "".join(parts)
 
 
+def on_runway(touchdown: Touchdown, planned: PlannedLanding) -> bool:
+    """True when the touchdown was on the drawn runway"""
+    return (
+        touchdown.icao == planned.icao
+        and touchdown.runway is not None
+        and f"RW{touchdown.runway}" == planned.runway.name
+    )
+
+
+def _touchdown(touchdown: Touchdown, planned: PlannedLanding) -> str:
+    """Touchdown zone shaded beside the runway and the touchdown point,
+    coloured by the landing grade"""
+    length = planned.runway.length_ft
+    length_px = RWY_BOTTOM - RWY_TOP
+    tdz_y = RWY_BOTTOM - length_px * min(TDZ_FT / length, 1)
+    colour = LANDING_COLOURS[touchdown.grade]
+    y = RWY_BOTTOM - length_px * min(max(touchdown.past_threshold_ft / length, 0), 1)
+    offset = max(min(touchdown.off_centre_ft / RUNWAY_WIDTH_FT, 0.5), -0.5)
+    x = RWY_CENTER + offset * RWY_WIDTH
+    return (
+        f'<rect x="{RWY_LEFT - 4}" y="{tdz_y:.1f}" width="3" height="{RWY_BOTTOM - tdz_y:.1f}" '
+        f'fill="{MUTED}"/>'
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="6" fill="none" stroke="{colour}" stroke-width="3"/>'
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>'
+    )
+
+
 def _wind(planned: PlannedLanding) -> str:
     parts = []
     wind = planned.wind
@@ -139,14 +171,20 @@ def _summary(planned: PlannedLanding, ldg_flap_3: bool) -> str:
     return "".join(out)
 
 
-def landing_svg(planned: PlannedLanding, ldg_flap_3: bool) -> str:
+def landing_svg(
+    planned: PlannedLanding, ldg_flap_3: bool, touchdown: Touchdown | None = None
+) -> str:
     """Runway with each autobrake's landing distance, plus a runway relative
-    windsock and the landing figures"""
+    windsock and the landing figures; the last touchdown, when it was on this
+    runway, is marked on it"""
+    if touchdown and not on_runway(touchdown, planned):
+        touchdown = None
     title = f"{planned.icao} runway {planned.runway.name} landing and wind"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" '
         f'width="{WIDTH}" height="{HEIGHT}" role="img">'
         f"<title>{escape(title)}</title>"
-        f"{_runway(planned)}{_wind(planned)}{_summary(planned, ldg_flap_3)}"
+        f"{_runway(planned)}{_touchdown(touchdown, planned) if touchdown else ''}"
+        f"{_wind(planned)}{_summary(planned, ldg_flap_3)}"
         "</svg>"
     )
