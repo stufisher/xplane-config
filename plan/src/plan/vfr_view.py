@@ -45,8 +45,10 @@ CIRCUIT_SPACING_NM = 1.0
 CIRCUIT_UPWIND_NM = 0.7
 CIRCUIT_FINAL_NM = 1.5
 # Inset with the circuit, in the map's bottom right corner
-INSET_WIDTH = 250
-INSET_HEIGHT = 210
+INSET_WIDTH = 300
+INSET_HEIGHT = 250
+# Leg names sit this far outside their leg, px
+LEG_LABEL_OFFSET = 14
 
 
 @dataclass
@@ -299,10 +301,17 @@ def _circuit_inset(chart: VfrChart, legs) -> str:
     parts.append(_line(tx, ty, fx, fy, 6))
     length = math.hypot(fx - tx, fy - ty) or 1
     ux, uy = (fx - tx) / length, (fy - ty) / length
-    parts.append(_text(tx - ux * 12, ty - uy * 12 + 4, circuit.runway, 9, "middle", "bold"))
     corners = [project(start) for _, start, _ in legs] + [project(legs[-1][2])]
     cx = sum(x for x, _ in corners) / len(corners)
     cy = sum(y for _, y in corners) / len(corners)
+    # Runway number just inside the threshold, on the circuit's inner side,
+    # clear of the final's name outside it
+    inward = (cx - tx, cy - ty)
+    side = 1 if (-uy) * inward[0] + ux * inward[1] > 0 else -1
+    nx_, ny_ = -uy * side, ux * side
+    parts.append(
+        _text(tx + ux * 14 + nx_ * 12, ty + uy * 14 + ny_ * 12 + 4, circuit.runway, 9, "middle", "bold")
+    )
     for (name, start, end) in legs:
         ax, ay = project(start)
         bx, by = project(end)
@@ -320,10 +329,23 @@ def _circuit_inset(chart: VfrChart, legs) -> str:
         # Direction arrow just past the middle of the leg
         parts.append(_arrow(mx, my, mx + (bx - ax) * 0.08, my + (by - ay) * 0.08, 7)
                      .replace(f'fill="{INK}"', f'fill="{CIRCUIT}"'))
-        # Name outside the circuit, along the leg
-        ox, oy = mx - cx, my - cy
-        norm = math.hypot(ox, oy) or 1
-        lx, ly = mx + ox / norm * 11, my + oy / norm * 11 + 3
+        # Name along the leg, off it on the side away from the circuit's middle
+        length = math.hypot(bx - ax, by - ay) or 1
+        nx, ny = -(by - ay) / length, (bx - ax) / length
+        if nx * (mx - cx) + ny * (my - cy) < 0:
+            nx, ny = -nx, -ny
+        # Upwind and final are short legs at the runway's ends; their names
+        # slide along the runway rather than running into the corners
+        text_half = len(name) * 2.6
+        dx, dy = (bx - ax) / length, (by - ay) / length
+        if length < 2 * text_half + 8:
+            shift = text_half - length / 2 + 4
+            # Upwind's name ends at its corner, final's starts at its corner
+            if name.startswith("UPWIND"):
+                mx, my = mx - dx * shift, my - dy * shift
+            elif name.startswith("FINAL"):
+                mx, my = mx + dx * shift, my + dy * shift
+        lx, ly = mx + nx * LEG_LABEL_OFFSET, my + ny * LEG_LABEL_OFFSET + 3
         angle = math.degrees(math.atan2(by - ay, bx - ax))
         if angle > 90 or angle < -90:
             angle += 180
