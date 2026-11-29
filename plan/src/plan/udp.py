@@ -73,12 +73,13 @@ class UDP:
         return self._dref_cache.get(dref)
 
     def _send_subscriptions(self, frequency: int):
+        """Subscribe at frequency, or a dref's own "name,precision,hz" rate;
+        0 unsubscribes every one"""
         for index, dref in enumerate(self._drefs):
-            name = dref.split(",")[0]
+            name, *opts = dref.split(",")
+            rate = int(opts[1]) if frequency and len(opts) > 1 else frequency
             self.send(
-                struct.pack(
-                    "<4sxii400s", b"RREF", frequency, index, name.encode("utf-8")
-                )
+                struct.pack("<4sxii400s", b"RREF", rate, index, name.encode("utf-8"))
             )
 
     def _on_packet(self, data: bytes):

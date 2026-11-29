@@ -12,8 +12,15 @@ from .grib import LiveWinds
 from .weather import LiveWeather, Weather
 from .xplane import XPlanePaths
 from .to.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
+from .touchdown import Touchdown, TouchdownMonitor
 
 logger = logging.getLogger(__name__)
+
+# Sampled at 20 Hz for the landing rate and g; "name,precision,hz"
+ONGROUND_DREF = "sim/flightmodel/failures/onground_any,0,20"
+VS_DREF = "sim/flightmodel/position/vh_ind_fpm,0,20"
+G_DREF = "sim/flightmodel/forces/g_nrml,2,20"
+AGL_DREF = "sim/flightmodel/position/y_agl,0"
 
 
 @dataclass
@@ -54,6 +61,7 @@ class Plan:
         apt: APT,
         update_time: callable = None,
         update_location: callable = None,
+        on_touchdown: callable = None,
         paths: XPlanePaths = XPlanePaths(),
         host: str = "localhost",
         rest_drefs: bool = False,
@@ -86,8 +94,8 @@ class Plan:
 
         self._time_dref = "sim/time/zulu_time_sec,0"
         self._location_drefs = [
-            "sim/flightmodel/position/latitude,3",
-            "sim/flightmodel/position/longitude,3",
+            "sim/flightmodel/position/latitude,5",
+            "sim/flightmodel/position/longitude,5",
             "sim/flightmodel/position/elevation,1",
             "sim/flightmodel/position/theta,1",
             "sim/flightmodel/position/phi,1",
@@ -95,7 +103,7 @@ class Plan:
             "sim/flightmodel/position/groundspeed,1",
             "sim/flightmodel/position/mag_psi,1",
             "sim/cockpit2/gauges/indicators/altitude_ft_pilot,0",
-            "sim/flightmodel/failures/onground_any,0",
+            ONGROUND_DREF,
         ]
         # Gross weight, kg, for approach speeds
         self._weight_dref = WEIGHT_DREF
@@ -108,6 +116,9 @@ class Plan:
         self._flap_lever_dref = "AirbusFBW/FlapRequestPos,0"
         self._update_time = update_time
         self._update_location = update_location
+        self._on_touchdown = on_touchdown
+        self._touchdown = TouchdownMonitor()
+        self._touchdown_drefs = {ONGROUND_DREF, VS_DREF, G_DREF, AGL_DREF}
 
     def on_drefs_changed(self, drefs: dict[str, any]):
         for dref in drefs:
@@ -118,6 +129,22 @@ class Plan:
             if dref in self._location_drefs:
                 if self._update_location:
                     self._update_location()
+        if self._touchdown_drefs.intersection(drefs):
+            self._check_touchdown()
+
+    def _check_touchdown(self):
+        """Hand a finished landing to on_touchdown with the aircraft's track"""
+        value = self._drefs.get_dref_value
+        touchdown = self._touchdown.update(
+            value(ONGROUND_DREF),
+            value(VS_DREF),
+            value(G_DREF),
+            value(AGL_DREF) * 3.28084 if value(AGL_DREF) is not None else None,
+            value("sim/flightmodel/position/latitude,5"),
+            value("sim/flightmodel/position/longitude,5"),
+        )
+        if touchdown and self._on_touchdown:
+            self._on_touchdown(touchdown, value("sim/flightmodel/position/psi,1"))
 
     async def _init(self):
         await self._rest._init()
@@ -131,6 +158,9 @@ class Plan:
                 self._green_dot_dref,
                 self._flap_lever_dref,
                 CG_DREF,
+                VS_DREF,
+                G_DREF,
+                AGL_DREF,
             ]
         )
         background_tasks.create(self._drefs.socket_client())
@@ -444,8 +474,8 @@ class Plan:
                 latitude=46.2381, longitude=6.10895, elevation=15000, theta=0, phi=0, psi=0, groundspeed=240, indicated_ft=15000
             )
 
-        latitude = self._drefs.get_dref_value("sim/flightmodel/position/latitude,3")
-        longitude = self._drefs.get_dref_value("sim/flightmodel/position/longitude,3")
+        latitude = self._drefs.get_dref_value("sim/flightmodel/position/latitude,5")
+        longitude = self._drefs.get_dref_value("sim/flightmodel/position/longitude,5")
         elevation = self._drefs.get_dref_value("sim/flightmodel/position/elevation,1")
 
         theta = self._drefs.get_dref_value("sim/flightmodel/position/theta,1")
@@ -468,7 +498,7 @@ class Plan:
             mag_psi=mag_psi,
             indicated_ft=indicated,
             on_ground=bool(
-                self._drefs.get_dref_value("sim/flightmodel/failures/onground_any,0")
+                self._drefs.get_dref_value(ONGROUND_DREF)
             ),
         )
 

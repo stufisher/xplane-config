@@ -62,6 +62,7 @@ from .route_map import (
 from .to.airframe import a20n
 from .to.view import takeoff_svg
 from .landing_view import landing_svg
+from .touchdown import Touchdown, locate
 from .xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
 APPROACH_HELP = """
@@ -148,6 +149,8 @@ def disable(button: ui.button):
 
 # Arrival changed in the landing popup, apart from the plan file
 OVERRIDE_COLOUR = "#29b6f6"
+# Landing grade colours: smooth, firm and hard
+LANDING_COLOURS = {"smooth": "#4caf50", "firm": "#ffc107", "hard": "#f44336"}
 
 
 class LogElementHandler(logging.Handler):
@@ -223,6 +226,7 @@ class UI:
             self.update_time,
             self.update_location,
             paths,
+            on_touchdown=self.on_touchdown,
             host=host,
             rest_drefs=rest_drefs,
             is_offline=is_offline,
@@ -504,6 +508,8 @@ class UI:
                         self._progress_arr = ui.label("").classes("text-xs")
                         self._progress_text = ui.label("").classes("text-xs")
                     self._progress_key = None
+                    # Rate, g and touchdown point of the last landing
+                    self._landing = ui.label("").classes("text-xs")
                     # Vectors to a diversion runway, shown while diverting
                     with ui.row().classes("w-full items-start no-wrap") as self._divert_box:
                         with ui.column().classes("flex-1 min-w-0 gap-0").style(
@@ -1250,6 +1256,29 @@ class UI:
         self._aircraft_marker.run_method("setRotationAngle", loc.psi - 45)
         self._last_location_update_time = now
         self.update_divert_path()
+
+    def on_touchdown(self, touchdown: Touchdown, track_true):
+        """Show the landing, placed on a runway of the destination, diversion
+        or nearest airport"""
+        icaos = [
+            self._divert_target[0] if self._divert_target else None,
+            self._plan.current.ADES if self._plan.current else None,
+            self._generator.nearest_airport(
+                touchdown.lat, touchdown.lon, scheduled_only=False
+            ),
+        ]
+        if track_true is not None:
+            for icao in dict.fromkeys(i for i in icaos if i):
+                if locate(touchdown, icao, self._generator.runway_ends(icao), track_true):
+                    break
+        text = touchdown.text()
+        colour = LANDING_COLOURS[touchdown.grade]
+        logger.info(f"Landing: {text}")
+        self._landing.set_text(f"Landing: {text}")
+        self._landing.style(f"color: {colour}")
+        # Called from the dataref callback, outside any UI context
+        with self._landing:
+            ui.notify(f"Landing: {text}", type="info", multi_line=True)
 
     def update_divert_path(self, log=False):
         """Height against the glide path under the legs once on final,
