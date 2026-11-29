@@ -642,7 +642,8 @@ class UI:
                     # Rate, g and touchdown point of the last landing, with
                     # arrows against the one before; the X hides it
                     with ui.row().classes("w-full items-center no-wrap gap-1") as self._landing_row:
-                        self._landing = ui.html("").classes("text-xs")
+                        # Built by landing_html from escaped values
+                        self._landing = ui.html("", sanitize=False).classes("text-xs")
                         ui.button(icon="close", on_click=self.hide_landing).props(
                             "flat round dense size=xs"
                         ).tooltip("Hide; the landing stays in the runway popup")
