@@ -229,6 +229,12 @@ class PlannerDialog:
             )
             self._plans_refresh = ui.button(icon="refresh", on_click=self._load_plans)
             self._plans_refresh.tooltip("Reload plans and weather")
+            # Matches either end by city, IATA, ICAO or airport name
+            self._plans_search = (
+                ui.input(placeholder="Search", on_change=self._show_plans)
+                .props("dense clearable")
+                .style("width: 160px")
+            )
         # Filled as the plans are read and judged
         self._plans_progress = ui.linear_progress(value=0, show_value=False).classes(
             "w-full"
@@ -301,6 +307,13 @@ class PlannerDialog:
                 metar_wind(self._metar(plan.ADEP)),
             ),
             "arr": f"{plan.destination_board} ({plan.ADES})",
+            "search": " ".join(
+                f"{board} {icao} {self._generator.airports.get(icao, {}).get('airport', '')}"
+                for board, icao in (
+                    (plan.departure_board, plan.ADEP),
+                    (plan.destination_board, plan.ADES),
+                )
+            ).lower(),
             "arr_runway": plan.DESRWY or "",
             "arr_tip": wind_tip(
                 self._generator.runway_approaches(plan.ADES),
@@ -371,9 +384,9 @@ class PlannerDialog:
         self._show_plans()
 
     def _show_plans(self):
-        self._plans_table.rows = sort_rows(
-            self._plan_rows, self._plans_hardest_first.value
-        )
+        needle = (self._plans_search.value or "").strip().lower()
+        rows = [r for r in self._plan_rows if needle in r["search"]]
+        self._plans_table.rows = sort_rows(rows, self._plans_hardest_first.value)
         self._plans_table.selected = []
         self._plans_table.update()
 
