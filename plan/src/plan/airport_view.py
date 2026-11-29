@@ -113,19 +113,10 @@ def _taxiway_labels(diagram: AirportDiagram, project, taken, box) -> list[str]:
             edges,
             key=lambda e: -math.hypot(e.end[0] - e.start[0], (e.end[1] - e.start[1])),
         )
-        placed = []
-        for edge in ranked[:6]:
-            (ax, ay), (bx, by) = project(edge.start), project(edge.end)
-            mx, my = (ax + bx) / 2, (ay + by) / 2
-            # Repeats of a name only far apart from each other
-            if any(math.hypot(mx - px, my - py) < 120 for px, py in placed):
-                continue
-            w, h = len(name) * 6.5 + 6, 13
+        w, h = len(name) * 6.5 + 6, 13
+
+        def label(mx, my):
             rect = (mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
-            if not (box[0] < rect[0] and rect[2] < box[2] and box[1] < rect[1] and rect[3] < box[3]):
-                continue
-            if any(_overlaps(rect, other) for other in taken):
-                continue
             taken.append(rect)
             placed.append((mx, my))
             parts.append(
@@ -133,8 +124,27 @@ def _taxiway_labels(diagram: AirportDiagram, project, taken, box) -> list[str]:
                 f'fill="{INK}"/>'
             )
             parts.append(_text(mx, my + 4, name, 9, "middle", "bold", "#ffd400"))
+
+        placed = []
+        for edge in ranked[:6]:
+            (ax, ay), (bx, by) = project(edge.start), project(edge.end)
+            mx, my = (ax + bx) / 2, (ay + by) / 2
+            # Repeats of a name only far apart from each other
+            if any(math.hypot(mx - px, my - py) < 120 for px, py in placed):
+                continue
+            rect = (mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
+            if not (box[0] < rect[0] and rect[2] < box[2] and box[1] < rect[1] and rect[3] < box[3]):
+                continue
+            if any(_overlaps(rect, other) for other in taken):
+                continue
+            label(mx, my)
             if len(placed) == 2:
                 break
+        # Every taxiway is named at least once, on its longest edge, even
+        # where that overlaps
+        if not placed and ranked:
+            (ax, ay), (bx, by) = project(ranked[0].start), project(ranked[0].end)
+            label((ax + bx) / 2, (ay + by) / 2)
     return parts
 
 
@@ -152,33 +162,113 @@ def _gates(diagram: AirportDiagram, project, taken) -> list[str]:
     # is written once for the group
     written: dict[str, list[tuple[float, float]]] = {}
     for gate in diagram.gates:
-        if not gate.name:
+        label = _stand_label(gate.name)
+        if not label:
             continue
         x, y = project((gate.lat, gate.lon))
-        if any(math.hypot(x - wx, y - wy) < 80 for wx, wy in written.get(gate.name, [])):
+        if any(math.hypot(x - wx, y - wy) < 80 for wx, wy in written.get(label, [])):
             continue
         heading = math.radians(gate.heading)
-        # Name behind the stand, opposite its nose
-        lx, ly = x - math.sin(heading) * 9, y + math.cos(heading) * 9
-        w = len(gate.name) * 4.6
-        rect = (lx - w / 2, ly - 6, lx + w / 2, ly + 2)
-        if any(_overlaps(rect, other) for other in taken):
-            continue
+        sx, sy = math.sin(heading), -math.cos(heading)
+        w = len(label) * 4.6
+        # Behind the stand first, opposite its nose, then either side, then
+        # beyond the nose tick; with no room anywhere it goes behind anyway,
+        # as an overlapping name beats a missing one
+        spots = ((-sx * 9, -sy * 9), (-sy * 9, sx * 9), (sy * 9, -sx * 9), (sx * 13, sy * 13))
+        for dx, dy in spots + (spots[0],):
+            lx, ly = x + dx, y + dy + 3
+            rect = (lx - w / 2, ly - 6, lx + w / 2, ly + 2)
+            if not any(_overlaps(rect, other) for other in taken):
+                break
         taken.append(rect)
-        written.setdefault(gate.name, []).append((x, y))
-        parts.append(_text(lx, ly, gate.name, 7, "middle", fill=GATE if gate.kind == "gate" else MUTED))
+        written.setdefault(label, []).append((x, y))
+        parts.append(_text(lx, ly, label, 7, "middle", fill=GATE if gate.kind == "gate" else MUTED))
     return parts
+
+
+# Short prefixes for numbered stands: "Stand 30" -> "S30", "Gate 5" -> "G5",
+# "Charlie Apron 1" -> "Charlie A1"
+STAND_PREFIXES = {"stand": "S", "gate": "G", "parking": "P", "spot": "S", "apron": "A"}
+
+
+def _stand_label(name: str) -> str:
+    """A stand's name as written on the chart, its last "Stand", "Gate",
+    "Parking", "Spot" or "Apron" and number shortened to S30, G5, P3 or A1;
+    a lettered one like "Gate B12" keeps just B12"""
+    words = name.split()
+    if len(words) >= 2 and words[-2].lower() in STAND_PREFIXES:
+        number = words[-1]
+        short = f"{STAND_PREFIXES[words[-2].lower()]}{number}" if number[:1].isdigit() else number
+        return " ".join(words[:-2] + [short])
+    return name
+
+
+# What each short prefix stands for, in the key
+PREFIX_NAMES = {"S": "Stand", "G": "Gate", "P": "Parking", "A": "Apron"}
+
+
+def _key(diagram: AirportDiagram, right, bottom):
+    """(SVG, box) of the key in the bottom right corner: the stand prefixes
+    this airport uses, the stand markers, taxiway names and the tower"""
+    used = []
+    for gate in diagram.gates:
+        words = gate.name.split()
+        if len(words) >= 2 and words[-2].lower() in STAND_PREFIXES and words[-1][:1].isdigit():
+            prefix = STAND_PREFIXES[words[-2].lower()]
+            if prefix not in used:
+                used.append(prefix)
+    kinds = {gate.kind for gate in diagram.gates}
+    rows = [f"{p}  {PREFIX_NAMES[p]}" for p in used]
+    width, row = 112, 13
+    height = 8 + row * (len(rows) + 2 + (1 if diagram.tower else 0) + (1 if kinds - {"gate"} else 0))
+    x0, y0 = right - width - 6, bottom - height - 6
+    out = [
+        f'<rect x="{x0}" y="{y0}" width="{width}" height="{height}" fill="{PAPER}" '
+        f'fill-opacity="0.9" stroke="{INK}" stroke-width="0.6"/>'
+    ]
+    y = y0 + 4 + row
+    for text in rows:
+        prefix, _, meaning = text.partition("  ")
+        out.append(_text(x0 + 8, y - 3, f"{prefix}12", 7, fill=GATE))
+        out.append(_text(x0 + 34, y - 3, meaning, 8))
+        y += row
+    # Stand marker, with its nose tick
+    out.append(_line(x0 + 12, y - 6, x0 + 12, y - 12, 1, colour=GATE))
+    out.append(f'<circle cx="{x0 + 12}" cy="{y - 6}" r="1.8" fill="{GATE}"/>')
+    out.append(_text(x0 + 34, y - 3, "Gate, nose tick", 8))
+    y += row
+    if kinds - {"gate"}:
+        out.append(f'<circle cx="{x0 + 12}" cy="{y - 6}" r="1.8" fill="{MUTED}"/>')
+        out.append(_text(x0 + 34, y - 3, "Tie-down / other", 8))
+        y += row
+    out.append(f'<rect x="{x0 + 6}" y="{y - 12}" width="14" height="11" rx="2" fill="{INK}"/>')
+    out.append(_text(x0 + 13, y - 3, "A", 8, "middle", "bold", "#ffd400"))
+    out.append(_text(x0 + 34, y - 3, "Taxiway", 8))
+    y += row
+    if diagram.tower:
+        out.append(
+            f'<polygon points="{x0 + 12},{y - 12} {x0 + 16},{y - 3} {x0 + 8},{y - 3}" fill="{INK}"/>'
+        )
+        out.append(_text(x0 + 34, y - 3, "Tower", 8))
+    return "".join(out), (x0, y0, x0 + width, y0 + height)
+
+
+def projection(diagram: AirportDiagram):
+    """The chart's lat/lon to drawing projection, None without a layout"""
+    points = [(n.lat, n.lon) for p in diagram.pavements for r in p.rings for n in r]
+    points += [(la, lo) for r in diagram.runways for _, la, lo, _ in r.ends]
+    points += [(g.lat, g.lon) for g in diagram.gates]
+    if not points:
+        return None
+    return _Projection(points, MARGIN, MAP_TOP, WIDTH - MARGIN, MAP_BOTTOM)
 
 
 def _map(diagram: AirportDiagram) -> str:
     left, right = MARGIN, WIDTH - MARGIN
     box = (left, MAP_TOP, right, MAP_BOTTOM)
-    points = [(n.lat, n.lon) for p in diagram.pavements for r in p.rings for n in r]
-    points += [(la, lo) for r in diagram.runways for _, la, lo, _ in r.ends]
-    points += [(g.lat, g.lon) for g in diagram.gates]
-    if not points:
+    project = projection(diagram)
+    if project is None:
         return _text(WIDTH / 2, (MAP_TOP + MAP_BOTTOM) / 2, "No layout in apt.dat", 12, "middle")
-    project = _Projection(points, left, MAP_TOP, right, MAP_BOTTOM)
     parts = [
         _box(left, MAP_TOP, right - left, MAP_BOTTOM - MAP_TOP),
         f'<clipPath id="apt"><rect x="{left}" y="{MAP_TOP}" width="{right - left}" '
@@ -192,6 +282,8 @@ def _map(diagram: AirportDiagram) -> str:
             f'<path d="{path}" fill="{fill}" fill-rule="evenodd" stroke="{edge}" stroke-width="0.6"/>'
         )
     taken = [(right - 40, MAP_TOP, right, MAP_TOP + 64), (left, MAP_BOTTOM - 30, left + 160, MAP_BOTTOM)]
+    key, key_box = _key(diagram, right, MAP_BOTTOM)
+    taken.append(key_box)
     for runway in diagram.runways:
         parts += _runway(runway, project, taken)
     parts += _taxiway_labels(diagram, project, taken, box)
@@ -205,6 +297,7 @@ def _map(diagram: AirportDiagram) -> str:
         parts.append(_text(x + 7, y + 4, "TWR", 8, weight="bold"))
     parts.append("</g>")
 
+    parts.append(key)
     nx, ny = right - 24, MAP_TOP + 34
     parts.append(_line(nx, ny + 14, nx, ny - 14, 1.2))
     parts.append(_arrow(nx, ny + 14, nx, ny - 14))
