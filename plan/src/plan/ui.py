@@ -15,7 +15,7 @@ from nicegui.element import Element
 from .plan import Plan
 from .apt import APT
 from .fms import FMSPlan, latlon_to_fms
-from .generate import Generator, block_minutes, nm, runway_heading
+from .generate import Generator, block_minutes, nm, reciprocal_runway, runway_heading
 from .divert import (
     ON_PATH_FT,
     WELL_OFF_PATH_FT,
@@ -23,10 +23,21 @@ from .divert import (
     glide_check,
     next_phase,
     plan_route,
+    runway_ends,
     speeds,
     vectors,
 )
 from .divert_view import DivertDialog, ils_text
+from .chart import (
+    approach_label,
+    approach_names,
+    chart_airports,
+    read_approach,
+    traffic_patterns,
+)
+from .chart_view import chart_svg
+from .vfr import read_vfr
+from .vfr_view import vfr_svg
 from .enroute import (
     enroute_hazards,
     enroute_text,
@@ -54,7 +65,9 @@ from .route_map import (
     ICON_DIAMOND,
     ICON_PLANE,
     ROTATED_MARKER_JS,
+    TERRAIN_CSS,
     TOOLTIP_OPTIONS,
+    add_terrain,
     draw_route,
     fit_route,
     remove_layers,
@@ -236,6 +249,8 @@ class UI:
         # Plan path -> the plan with the arrival chosen in the landing popup
         # and its procedures; shown in the UI only, the plan file keeps its own
         self._arrival_overrides: dict[str, FMSPlan] = {}
+        # ICAO -> label of every airport with procedures, read on first use
+        self._chart_airports: dict[str, str] | None = None
         # The last landing, shown in the landing popup
         self._last_touchdown: Touchdown | None = None
         self._divert_layers = []
@@ -252,6 +267,8 @@ class UI:
         self._log_handler = None
         self._last_location_update_time = 0
         self._map_center = None
+        # Terrain tiles on the main map while switched on
+        self._terrain_layer = None
         self._time_label = None
 
     async def startup(self):
@@ -265,6 +282,7 @@ class UI:
             ui.add_css(
                 ".leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-control-attribution, .leaflet-layer { filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(90%); }"
             )
+            ui.add_css(TERRAIN_CSS)
 
         ui.add_css(
             """
@@ -395,6 +413,10 @@ class UI:
                                 on_click=lambda: self.update_location(),
                             )
                             self._map_center.tooltip("Center map on plane location")
+                            self._map_terrain = ToggleButton(
+                                icon="terrain", on_click=self.toggle_terrain
+                            )
+                            self._map_terrain.tooltip("Terrain (OpenTopoMap, online)")
                     with Row().classes("items-start").style("flex: none"):
                         # The text wraps beside the buttons rather than pushing
                         # them onto a line of their own
@@ -413,7 +435,12 @@ class UI:
                                 self._plan_dep_end = ui.label("")
                             with ui.row().classes("w-full gap-x-1 gap-y-0"):
                                 self._plan_arr = ui.label("")
-                                self._plan_app = ui.label("").classes("font-bold")
+                                # A click opens the approach chart
+                                self._plan_app = (
+                                    ui.label("")
+                                    .classes("font-bold cursor-pointer underline")
+                                    .on("click", lambda: self.show_chart(choose=False))
+                                )
                                 with self._plan_app:
                                     # Every runway's wind and approaches
                                     self._plan_app_tip = ui.tooltip("").style(
@@ -478,6 +505,10 @@ class UI:
                             )
                             # After ToggleButton's own handler, so value is the new state
                             self._live_weather.on("click", self.toggle_live_weather)
+                            charts_button = ui.button(
+                                icon="map", on_click=lambda: self.show_chart(choose=True)
+                            )
+                            charts_button.tooltip("Charts: any airport's approach or VFR chart")
                     # Top aligned so a wrapping METAR doesn't push the other side down
                     with Row().classes("items-start"):
                         with Col(gap=0).classes("justify-start"):
@@ -573,10 +604,19 @@ class UI:
             ui.markdown(APPROACH_HELP)
         with ui.dialog() as self._takeoff_dialog:
             self._takeoff_card = ui.card()
+        with ui.dialog() as self._chart_dialog:
+            # Scrolls rather than clipping when the app window is short
+            self._chart_card = (
+                ui.card()
+                .classes("gap-1 no-wrap")
+                .style("max-width: 95vw; max-height: calc(100vh - 48px); overflow: auto")
+            )
         with ui.dialog() as self._landing_dialog:
             # Scrolls rather than clipping when the app window is short
             self._landing_card = (
-                ui.card().classes("gap-1").style("max-height: 95vh; overflow-y: auto")
+                ui.card()
+                .classes("gap-1 no-wrap")
+                .style("max-height: calc(100vh - 48px); overflow-y: auto")
             )
         self._divert_dialog = DivertDialog(
             self._divert,
@@ -1070,6 +1110,164 @@ class UI:
             ui.button("Close", on_click=self._takeoff_dialog.close)
         self._takeoff_dialog.open()
 
+    def toggle_terrain(self):
+        """Terrain tiles on the main map, on or off"""
+        if self._terrain_layer is None:
+            self._terrain_layer = add_terrain(self._map)
+        else:
+            self._map.remove_layer(self._terrain_layer)
+            self._terrain_layer = None
+
+    async def show_chart(self, choose=True):
+        """Approach or VFR chart drawn from the sim's navdata, starting on the
+        arrival in use; with choose any airport, approach or VFR chart can be
+        picked at the top, else it shows just the arrival's approach"""
+        plan = self.arrival()
+        if not choose and (not plan or not plan.APP):
+            ui.notify("No approach in the plan", type="warning")
+            return
+        start_airport = plan.ADES if plan else None
+        start_approach = plan.APP if plan else None
+        if self._chart_airports is None:
+            self._chart_airports = await run.io_bound(
+                chart_airports, self._paths, self._generator.airports
+            )
+        self._chart_card.clear()
+        with self._chart_card:
+            with ui.row().classes("w-full items-center no-wrap justify-between"):
+                airport_select = (
+                    ui.select(
+                        self._chart_airports, value=start_airport, with_input=True, label="Airport"
+                    )
+                    .props("dense")
+                    .style("min-width: 260px")
+                )
+                kind = ui.toggle(["Approach", "VFR"], value="Approach").props("dense")
+                # Shaded relief from online elevation tiles, cached once drawn
+                relief = ui.checkbox("Relief", value=True)
+                approach_select = (
+                    ui.select({}, label="Approach").props("dense").style("min-width: 220px")
+                )
+                # The runway whose circuit the VFR chart shows
+                runway_select = (
+                    ui.select({}, label="Runway").props("dense").style("min-width: 110px")
+                )
+                runway_select.set_visibility(False)
+            # The arrival's own chart shows without the choices
+            if not choose:
+                airport_select.set_visibility(False)
+                kind.set_visibility(False)
+            image = ui.column().classes("shrink-0 gap-0")
+            ui.button("Close", on_click=self._chart_dialog.close).props("flat dense")
+
+        # Draws can overlap while a chart builds; only the latest is shown
+        drawing = {"latest": 0}
+
+        async def draw():
+            drawing["latest"] += 1
+            mine = drawing["latest"]
+            icao, approach = airport_select.value, approach_select.value
+            vfr = kind.value == "VFR"
+            approach_select.set_visibility(choose and not vfr)
+            runway_select.set_visibility(choose and vfr)
+            # A spinner while the chart is read and drawn, which can take a
+            # few seconds with new relief tiles or the airspace file to read
+            if icao:
+                image.clear()
+                with image:
+                    with ui.row().classes("items-center").style("width: 760px; height: 200px"):
+                        ui.spinner(size="lg")
+                        ui.label(f"Drawing {icao} {'VFR' if vfr else approach or ''} chart...")
+            if vfr:
+                chart = (
+                    await run.io_bound(
+                        read_vfr, self._paths, self._generator, icao, runway_select.value
+                    )
+                    if icao
+                    else None
+                )
+            else:
+                chart = await self._approach_chart(icao, approach) if icao and approach else None
+            # Airspace, reporting points and relief tiles are read or
+            # downloaded, so off the UI thread
+            if chart is None:
+                svg = None
+            elif vfr:
+                svg = await run.io_bound(vfr_svg, chart, relief.value)
+            else:
+                # The chart's own ICAO and title line shows when the selectors don't
+                svg = await run.io_bound(chart_svg, chart, not choose, relief.value)
+            if mine != drawing["latest"]:
+                return
+            image.clear()
+            with image:
+                if not icao:
+                    ui.label("Choose an airport")
+                    return
+                if chart is None:
+                    missing = f"{icao}" if vfr else f"{approach} at {icao}"
+                    ui.label(f"No {missing} in the sim's navdata")
+                    return
+                # An image so the SVG is not passed through HTML sanitising
+                svg = base64.b64encode(svg.encode()).decode()
+                # Full size, so the card scrolls instead of the image being cropped
+                ui.image(f"data:image/svg+xml;base64,{svg}").classes("shrink-0").style(
+                    "width: 760px; min-width: 760px"
+                )
+
+        def runways_for(icao):
+            """The airport's runway ends, starting on one apt.dat gives a
+            traffic pattern for, else the one the wind favours"""
+            names = sorted(self._generator.runway_ends(icao)) if icao else []
+            patterns = traffic_patterns(self._paths.apt, icao) if icao else {}
+            start = next((name for name in patterns if name in names), None)
+            if start is None and names:
+                # From the CIFP alone, without loading the whole navdata
+                favoured, _, _ = self._generator.planned_approach(
+                    icao, metar_wind(self.metar(icao))
+                )
+                start = favoured.removeprefix("RW") if favoured else names[0]
+                start = start if start in names else names[0]
+            return {name: name for name in names}, start
+
+        async def airport_picked(wanted=None):
+            icao = airport_select.value
+            runways, start = await run.io_bound(runways_for, icao)
+            runway_select.set_options(runways, value=start)
+            names = await run.io_bound(approach_names, self._paths, icao) if icao else []
+            options = {name: approach_label(name) for name in names}
+            value = wanted if wanted in options else next(iter(options), None)
+            changed = value != approach_select.value
+            approach_select.set_options(options, value=value)
+            # A new value redraws through the select's own change handler
+            if not changed:
+                await draw()
+
+        airport_select.on_value_change(lambda: airport_picked())
+        approach_select.on_value_change(draw)
+        relief.on_value_change(draw)
+        kind.on_value_change(draw)
+        runway_select.on_value_change(draw)
+        self._chart_dialog.open()
+        await airport_picked(start_approach)
+
+    async def _approach_chart(self, icao, approach):
+        """ApproachChart for icao's approach, None when the navdata lacks it"""
+        ends = {end.name: (end.lat, end.lon) for end in runway_ends(self._generator, icao)}
+
+        def build():
+            # File scans for every fix, so off the UI thread
+            return read_approach(
+                self._paths,
+                icao,
+                approach,
+                self._divert.ils(icao),
+                {name: ends.get(reciprocal_runway(name)) for name in ends},
+                self._generator.field_elevation(icao),
+            )
+
+        return await run.io_bound(build)
+
     def show_landing(self):
         """Landing at the current weight, in the landing config the LDG FLAP 3
         switch selects, on the runway chosen at the top; it starts on the
@@ -1141,7 +1339,7 @@ class UI:
                 .props("dense")
                 .style("min-width: 180px")
             )
-            plot = ui.column().classes("gap-0")
+            plot = ui.column().classes("gap-0 shrink-0")
 
             def draw():
                 """The landing on the selected runway"""
@@ -1166,7 +1364,9 @@ class UI:
                     # An image so the SVG is not passed through HTML sanitising
                     svg = landing_svg(planned, ldg_flap_3, touchdown)
                     svg = base64.b64encode(svg.encode()).decode()
-                    ui.image(f"data:image/svg+xml;base64,{svg}").style("width: 400px")
+                    ui.image(f"data:image/svg+xml;base64,{svg}").classes("shrink-0").style(
+                        "width: 400px"
+                    )
 
             def runway_picked():
                 rwy = runway_select.value

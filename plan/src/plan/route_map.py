@@ -35,8 +35,24 @@ SEGMENT_COLOURS = {
 }
 # Segments drawn dashed, as they are not flown by the FMS
 DASHED_SEGMENTS = {"VIS": "6 6"}
+# OpenTopoMap: OpenStreetMap with SRTM contours and hillshade. The class
+# keeps it out of the dark mode inversion applied to the other tiles
+TERRAIN_URL = "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+TERRAIN_OPTIONS = {
+    "maxZoom": 17,
+    "subdomains": "abc",
+    "className": "terrain-layer",
+    "attribution": "Map data: © OpenStreetMap contributors, SRTM | "
+    "Map style: © OpenTopoMap (CC-BY-SA)",
+}
+TERRAIN_CSS = ".leaflet-layer.terrain-layer { filter: brightness(85%); }"
 # Zoom for a route of a single point, which has no extent to fit
 SINGLE_POINT_ZOOM = 8
+
+
+def add_terrain(leaflet: ui.leaflet):
+    """Terrain tiles over the map's own, returned so they can be removed"""
+    return leaflet.tile_layer(url_template=TERRAIN_URL, options=TERRAIN_OPTIONS)
 
 
 def remove_layers(leaflet: ui.leaflet, layers):
