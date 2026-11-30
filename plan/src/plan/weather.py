@@ -180,6 +180,45 @@ def is_wet(metar) -> bool:
     return False
 
 
+def wet_reason(metar) -> str:
+    """The METAR's precipitation that makes the runway wet, e.g. "-RA"; ""
+    when there is none"""
+    if not metar:
+        return ""
+    for intensity, descriptor, precip, _, _ in metar.weather:
+        if descriptor != "VC" and any(p in (precip or "") for p in WET_PRECIP):
+            return f"{intensity or ''}{descriptor or ''}{precip}"
+    return ""
+
+
+# Icing conditions for engine anti-ice, as I recall the Airbus FCOM: OAT at or
+# below this, °C, with visible moisture
+ICING_OAT_C = 10
+# Visibility below this counts as visible moisture, m
+ICING_VISIBILITY_M = 1600
+
+
+def icing_reason(metar) -> str:
+    """Why the METAR suggests icing conditions on the ground, e.g. "OAT 3°C,
+    BR"; "" when it doesn't or lacks the temperature"""
+    if not metar or not metar.temp:
+        return ""
+    oat = metar.temp.value("C")
+    if oat > ICING_OAT_C:
+        return ""
+    moisture = []
+    for intensity, descriptor, precip, obscuration, _ in metar.weather:
+        if descriptor == "VC":
+            continue
+        if precip or obscuration in ("FG", "BR"):
+            moisture.append(f"{intensity or ''}{descriptor or ''}{precip or ''}{obscuration or ''}")
+    if metar.vis and metar.vis.value("M") < ICING_VISIBILITY_M:
+        moisture.append(f"visibility {metar.vis.value('M'):.0f}m")
+    if not moisture:
+        return ""
+    return f"OAT {oat:.0f}°C, " + ", ".join(dict.fromkeys(moisture))
+
+
 def metar_wind(metar):
     """(direction or None when variable, speed kt), None without a METAR"""
     if not metar or not metar.wind_speed:

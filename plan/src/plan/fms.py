@@ -647,18 +647,16 @@ class FMS:
         await plan.load_procedures(self._cifp, self._apt)
         return plan
 
-    async def with_arrival(self, plan: FMSPlan, **arrival):
-        """A copy of plan with other arrival fields (DESRWY, STAR, APP...) and
-        their procedures loaded; the plan file is untouched"""
-        variant = replace(
-            plan,
-            **arrival,
-            star_proc=None,
-            app_proc=None,
-            visual_threshold=None,
-            DESRWY_LENGTH=None,
-            failed_procedures=[],
-        )
+    async def with_fields(self, plan: FMSPlan, **fields):
+        """A copy of plan with other departure or arrival fields (DEPRWY, SID,
+        DESRWY, STAR, APP...) and their procedures loaded afresh; the plan
+        file is untouched"""
+        reset = {"failed_procedures": []}
+        if fields.keys() & {"DEPRWY", "SID", "SIDTRANS"}:
+            reset.update(sid_proc=None, DEPRWY_LENGTH=None)
+        if fields.keys() & {"DESRWY", "STAR", "STARTRANS", "APP", "APPTRANS"}:
+            reset.update(star_proc=None, app_proc=None, visual_threshold=None, DESRWY_LENGTH=None)
+        variant = replace(plan, **fields, **reset)
         await variant.load_procedures(self._cifp, self._apt)
         return variant
 
