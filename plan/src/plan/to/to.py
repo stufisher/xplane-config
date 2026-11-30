@@ -49,6 +49,32 @@ class TOCalculator:
     async def calc_trim(self):
         return calculate_trim(self._drefs.get_dref_value(CG_DREF))
 
+    async def runway_only(self, icao_code: str, runway_name: str) -> FlexVSpeeds | None:
+        """The runway and the METAR's wind for the takeoff drawing, without
+        speeds; None when apt.dat lacks the runway"""
+        runway = await self._apt.get_runway_heading_and_length(icao_code, runway_name)
+        if runway is None:
+            return None
+        metar = self._weather.get_forecast(icao_code)
+        wind_dir = metar.wind_dir if metar else None
+        speed = metar.wind_speed if metar else None
+        wind_speed = speed.value("KT") if speed is not None else 0
+        return FlexVSpeeds(
+            v1=None,
+            vr=None,
+            v2=None,
+            flex=None,
+            requiredRunway=None,
+            availRunway=int(runway.length * 3.28084),
+            invalid=False,
+            icao=icao_code,
+            runwayName=runway_name,
+            runwayHeading=runway.heading,
+            windHeading=wind_dir.value() if wind_dir is not None else 0,
+            windKts=wind_speed,
+            windVariable=wind_dir is None and wind_speed > 0,
+        )
+
     async def calc_vspeeds_flex(
         self,
         icao_code: str,

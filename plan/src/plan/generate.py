@@ -455,6 +455,19 @@ class RunwayChange:
     tailwind: float
 
 
+@dataclass
+class DepartureChange:
+    """Departure runway the wind now favours over the planned one"""
+
+    runway: str
+    # The planned SID if it serves the runway, else one to the same fix;
+    # None when none does
+    sid: str | None
+    sid_trans: str | None
+    # Tailwind on the planned runway, kt
+    tailwind: float
+
+
 def headwind_on(runway, wind):
     """Headwind on runway (RW27), kt, negative for a tailwind; 0 when the wind
     is calm or variable"""
@@ -717,6 +730,47 @@ class Generator:
             star_trans=new_trans,
             tailwind=tail,
         )
+
+    def sid_choices(self, icao, runway):
+        """(SID, transition) pairs from runway, transition None for the SID
+        on its own"""
+        apt = self._procedures(icao)
+        if apt is None or not runway:
+            return []
+        return list(dict.fromkeys((o[0], o[3]) for o in apt.sid_options(runway)))
+
+    def sid_for(self, icao, runway, sid, sid_trans):
+        """(SID, transition) from runway nearest the planned one: the same SID
+        and transition, else the same SID, else one ending at the same fix (a
+        SID is named by that fix, then a number and letter, so BENI5A from one
+        runway is BENI3B from the other), else (None, None)"""
+        if not sid:
+            return None, None
+        choices = self.sid_choices(icao, runway)
+        for wanted in ((sid, sid_trans), (sid, None)):
+            if wanted in choices:
+                return wanted
+        fix = sid[:-2]
+        for name, trans in choices:
+            if name[:-2] == fix and trans == sid_trans:
+                return name, trans
+        return next(((n, t) for n, t in choices if n[:-2] == fix), (None, None))
+
+    def departure_change(self, icao, runway, sid, sid_trans, wind):
+        """DepartureChange when wind of MIN_WIND_KT or more gives the planned
+        departure runway a tailwind and another runway suits it better, else
+        None"""
+        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+            return None
+        tail = -headwind_on(runway, wind)
+        if tail <= 0:
+            return None
+        apt = self._procedures(icao)
+        best = self._pick_runway(apt, arrival=False, wind=wind) if apt else None
+        if not best or best == runway or headwind_on(best, wind) <= -tail:
+            return None
+        new_sid, new_trans = self.sid_for(icao, best, sid, sid_trans)
+        return DepartureChange(best, new_sid, new_trans, tail)
 
     def star_choices(self, icao, runway):
         """(STAR, transition) pairs serving runway, transition None for the

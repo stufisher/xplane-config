@@ -16,6 +16,27 @@ from .touchdown import Touchdown, TouchdownMonitor
 
 logger = logging.getLogger(__name__)
 
+# Offline stand-ins: a typical A320neo takeoff weight, kg (MTOW 79,000), and
+# CG, % MAC, mid trim chart
+OFFLINE_WEIGHT_KG = 65000
+OFFLINE_CG_MAC = 28.0
+
+
+class OfflineValues:
+    """The sim's datarefs with the weight and CG mocked, for --offline"""
+
+    def __init__(self, drefs):
+        self._drefs = drefs
+
+    def get_dref_value(self, dref):
+        if isinstance(dref, list):
+            return [self.get_dref_value(d) for d in dref]
+        if dref == WEIGHT_DREF:
+            return OFFLINE_WEIGHT_KG
+        if dref == CG_DREF:
+            return OFFLINE_CG_MAC
+        return self._drefs.get_dref_value(dref)
+
 # Sampled at 20 Hz for the landing rate and g; "name,precision,hz"
 ONGROUND_DREF = "sim/flightmodel/failures/onground_any,0,20"
 VS_DREF = "sim/flightmodel/position/vh_ind_fpm,0,20"
@@ -88,7 +109,9 @@ class Plan:
         # takeoff performance keeps the sim's, which is what the aircraft flies in
         self.live_weather = False
         self._plan = None
-        self._to = TOCalculator(self._drefs, apt, self._weather)
+        # Offline, a typical aircraft's weight and CG stand in for the sim's
+        self._values = OfflineValues(self._drefs) if is_offline else self._drefs
+        self._to = TOCalculator(self._values, apt, self._weather)
         # Latest takeoff calculation, None until PERF has been calculated
         self.takeoff: FlexVSpeeds | None = None
 
@@ -168,10 +191,11 @@ class Plan:
     async def load_plan(self, file_path: str):
         self._plan = await self._fms.get_plan(file_path)
 
-    async def with_arrival(self, **arrival):
-        """The current plan with other arrival fields and their procedures,
-        leaving the current plan and its file as they are"""
-        return await self._fms.with_arrival(self._plan, **arrival)
+    async def with_fields(self, base, **fields):
+        """A copy of base, the current plan or a copy of it, with other
+        departure or arrival fields and their procedures; the current plan and
+        its file stay as they are"""
+        return await self._fms.with_fields(base, **fields)
 
     async def get_plan(self, file_path: str):
         """A plan with its procedures, without making it the current one"""
@@ -238,10 +262,13 @@ class Plan:
             return
         return self._metars.get_forecast(self._plan.ADEP)
 
-    async def mcdu_init(self, cost=10, flt_number="A123", cruise_alt=350):
+    async def mcdu_init(self, cost=10, flt_number="A123", cruise_alt=350, plan=None):
+        """Fill INIT and the flight plan's procedures; plan, when given, is a
+        copy of the current plan with another departure or arrival"""
+        plan = plan or self._plan
         logger.info("MCDU: Init")
         await self._rest.press_button("INIT")
-        await self._rest.write_scratchpad(self._plan.ADEP + "/" + self._plan.ADES)
+        await self._rest.write_scratchpad(plan.ADEP + "/" + plan.ADES)
         await self._rest.press_button("1R")
         await self._rest.press_button("6R")
 
@@ -269,7 +296,7 @@ class Plan:
         await self._rest.press_button("1L")
         await asyncio.sleep(0.2)
         await self._rest.press_button("1L")
-        dep_runway = self._plan.DEPRWY.replace("RW", "")
+        dep_runway = plan.DEPRWY.replace("RW", "")
         logger.info(f"MCDU: Setting departure runway {dep_runway}")
         row_id = await self._rest.find_row_in_display(dep_runway)
         if row_id is not None:
@@ -277,7 +304,7 @@ class Plan:
         else:
             logger.warning(f"Could not set departure runway `{dep_runway}`")
 
-        sid = self._plan.SID
+        sid = plan.SID
         if sid is None:
             sid = "NO SID"
         logger.info(f"MCDU: Setting departure SID {sid}")
@@ -289,8 +316,8 @@ class Plan:
 
         # The first TRANS entry, at 2R, is NO TRANS
         if not (
-            self._plan.SIDTRANS
-            and await self._select_transition(self._plan.SIDTRANS, "SID")
+            plan.SIDTRANS
+            and await self._select_transition(plan.SIDTRANS, "SID")
         ):
             await self._rest.press_button("2R")
         await self._rest.press_button("6R")
@@ -301,8 +328,8 @@ class Plan:
 
         # Approach
         # Plans to airports without procedures may have no arrival runway
-        des_runway = self._plan.DESRWY.replace("RW", "RWY") if self._plan.DESRWY else None
-        app = self._plan.APP
+        des_runway = plan.DESRWY.replace("RW", "RWY") if plan.DESRWY else None
+        app = plan.APP
         if app:
             logger.info(f"MCDU: Setting arrival approach {app}")
             # Only a type letter in front of a runway is spelt out, e.g.
@@ -329,7 +356,7 @@ class Plan:
                     logger.warning(f"Could not set departure APP `{app}`")
 
             # Star
-            star = self._plan.STAR
+            star = plan.STAR
             if star:
                 logger.info(f"MCDU: Setting arrival STAR {star}")
                 row_id = await self._rest.find_row_in_display(star)
@@ -382,23 +409,47 @@ class Plan:
         await self._rest.press_button(f"{row_id+1}R")
         return True
 
-    async def mcdu_perf(
-        self, to_flaps="1", runway_condition=0, packs=True, anti_ice=False
-    ):
-        logger.info("MCDU: Setting PERF")
+    async def calc_takeoff(
+        self, icao, runway, to_flaps="1", runway_condition=0, packs=True, anti_ice=False
+    ) -> FlexVSpeeds | None:
+        """Takeoff speeds, flex and trim for runway (RW27 or 27) at icao, kept
+        as self.takeoff; None, logged, without the weight, CG, weather or
+        runway it needs"""
         self.takeoff = None
+        if self._values.get_dref_value(WEIGHT_DREF) is None:
+            logger.error("TO Invalid, no weight from the sim")
+            return None
         trim, cg_out_of_range = await self._to.calc_trim()
         if cg_out_of_range:
             logger.error(f"TO Invalid, CG outside the trim chart (trim {trim})")
-            return
-        dep_runway = self._plan.DEPRWY.replace("RW", "")
+            return None
         flex_vspeeds = await self._to.calc_vspeeds_flex(
-            self._plan.ADEP, dep_runway, to_flaps, runway_condition, packs, anti_ice
+            icao, runway.replace("RW", ""), to_flaps, runway_condition, packs, anti_ice
+        )
+        if flex_vspeeds is None:
+            return None
+        flex_vspeeds.trim = trim
+        self.takeoff = flex_vspeeds
+        return flex_vspeeds
+
+    async def takeoff_runway(self, icao, runway) -> FlexVSpeeds | None:
+        """The runway (RW27 or 27) and its wind for the takeoff drawing when
+        the speeds can't be calculated"""
+        return await self._to.runway_only(icao, runway.replace("RW", ""))
+
+    async def mcdu_perf(
+        self, to_flaps="1", runway_condition=0, packs=True, anti_ice=False, plan=None
+    ):
+        """Calculate the takeoff for plan's departure runway, the current
+        plan's when not given, and write it into the MCDU PERF page"""
+        plan = plan or self._plan
+        logger.info("MCDU: Setting PERF")
+        flex_vspeeds = await self.calc_takeoff(
+            plan.ADEP, plan.DEPRWY, to_flaps, runway_condition, packs, anti_ice
         )
         if flex_vspeeds is None:
             return
-        flex_vspeeds.trim = trim
-        self.takeoff = flex_vspeeds
+        trim = flex_vspeeds.trim
         if flex_vspeeds.invalid:
             if flex_vspeeds.v1 == -1:
                 logger.error(
@@ -444,7 +495,7 @@ class Plan:
     @property
     def weight_kg(self):
         """Gross weight, kg, None until the sim sends it"""
-        return self._drefs.get_dref_value(self._weight_dref)
+        return self._values.get_dref_value(self._weight_dref)
 
     @property
     def landing_conf(self):

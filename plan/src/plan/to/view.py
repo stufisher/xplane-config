@@ -10,6 +10,11 @@ INK = "#e6e6e6"
 MUTED = "#9a9a9a"
 SURFACE = "#3b3d40"
 GOOD = "#3fb950"
+# V1, VR and V2 marks on the runway
+SPEED_MARK = "#ffc107"
+# Share of the required takeoff distance taken by the ground roll to V2; the
+# rest is the climb to 35ft
+LIFTOFF_SHARE = 0.85
 CRITICAL = "#f85149"
 SOCK = "#ff7700"
 SOCK_STRIPE = "#ebf4f7"
@@ -97,6 +102,9 @@ def _runway(takeoff: FlexVSpeeds) -> str:
         ),
     ]
 
+    # Without speeds there's no stop point, just the runway
+    if takeoff.requiredRunway is None:
+        return "".join(parts)
     # Stop point measured from the takeoff end, clamped to the runway end
     required, available = takeoff.requiredRunway, takeoff.availRunway
     fraction = required / available if available else 1
@@ -114,7 +122,33 @@ def _runway(takeoff: FlexVSpeeds) -> str:
     # Keep the margin label clear of the ASD label when the margin is small
     margin_y = (RWY_TOP + stop_y) / 2 + 4 if stop_y - RWY_TOP >= 40 else stop_y + 32
     parts.append(_text(LABEL_X, margin_y, margin_text, 12, MUTED))
+    parts += _speed_marks(takeoff, length_px)
     return "".join(parts)
+
+
+def _speed_marks(takeoff: FlexVSpeeds, length_px) -> list[str]:
+    """V1, VR and V2 across the runway where each is roughly reached: steady
+    acceleration in groundspeed from the start of the roll, set so V2 comes
+    at LIFTOFF_SHARE of the required distance, the rest being the climb to
+    35ft; an estimate, as the calculation gives only the speeds and total"""
+    if not takeoff.v2 or not takeoff.requiredRunway or not takeoff.availRunway:
+        return []
+    headwind, _ = wind_components(takeoff.windHeading, takeoff.windKts, takeoff.runwayHeading)
+    v2_ground = max(takeoff.v2 - headwind, 1)
+    roll_ft = takeoff.requiredRunway * LIFTOFF_SHARE
+    out = []
+    for name, speed in (("V1", takeoff.v1), ("VR", takeoff.vr), ("V2", takeoff.v2)):
+        if not speed or speed <= 0:
+            continue
+        ground = max(speed - headwind, 0)
+        distance = roll_ft * (ground / v2_ground) ** 2
+        y = RWY_BOTTOM - length_px * min(distance / takeoff.availRunway, 1)
+        out.append(
+            f'<line x1="{RWY_LEFT + 2}" y1="{y:.1f}" x2="{RWY_LEFT + RWY_WIDTH - 2}" '
+            f'y2="{y:.1f}" stroke="{SPEED_MARK}" stroke-width="1.5" stroke-dasharray="4 3"/>'
+        )
+        out.append(_text(RWY_LEFT + 4, y - 3, f"{name} {speed}", 10, SPEED_MARK, weight="bold"))
+    return out
 
 
 def _windsock(relative_deg: float) -> str:
@@ -157,11 +191,17 @@ def _summary(takeoff: FlexVSpeeds) -> str:
             + (f" from {'right' if crosswind > 0 else 'left'}" if round(crosswind) else ""),
             INK,
         ),
-        (f"V1 {takeoff.v1 if takeoff.v1 > 0 else '---'}", INK),
-        (f"VR {takeoff.vr}", INK),
-        (f"V2 {takeoff.v2}", INK),
-        (f"FLEX {takeoff.flex}" if takeoff.flex else "TOGA", INK),
     ]
+    if takeoff.v1 is None:
+        lines.append(("Speeds need the aircraft's", MUTED))
+        lines.append(("weight and CG from the sim", MUTED))
+    else:
+        lines += [
+            (f"V1 {takeoff.v1 if takeoff.v1 > 0 else '---'}", INK),
+            (f"VR {takeoff.vr}", INK),
+            (f"V2 {takeoff.v2}", INK),
+            (f"FLEX {takeoff.flex}" if takeoff.flex else "TOGA", INK),
+        ]
     if takeoff.trim is not None:
         lines.append((f"TRIM {takeoff.trim}", INK))
     if takeoff.invalid:
