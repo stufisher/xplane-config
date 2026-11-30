@@ -37,11 +37,18 @@ class OfflineValues:
             return OFFLINE_CG_MAC
         return self._drefs.get_dref_value(dref)
 
-# Sampled at 20 Hz for the landing rate and g; "name,precision,hz"
+# Sampled at 20 Hz for the landing measures; "name,precision,hz"
 ONGROUND_DREF = "sim/flightmodel/failures/onground_any,0,20"
+ALL_DOWN_DREF = "sim/flightmodel/failures/onground_all,0,20"
 VS_DREF = "sim/flightmodel/position/vh_ind_fpm,0,20"
-G_DREF = "sim/flightmodel/forces/g_nrml,2,20"
-AGL_DREF = "sim/flightmodel/position/y_agl,0"
+G_DREF = "sim/flightmodel2/misc/gforce_normal,2,20"
+# Height above ground, m
+AGL_DREF = "sim/flightmodel/position/y_agl,2,20"
+# Pitch rate, deg/s and rad/s
+Q_DREF = "sim/flightmodel/position/Q,2,20"
+QRAD_DREF = "sim/flightmodel/position/Qrad,3,20"
+PITCH_DREF = "sim/flightmodel/position/theta,1,20"
+BANK_DREF = "sim/flightmodel/position/phi,1,20"
 
 
 @dataclass
@@ -120,8 +127,8 @@ class Plan:
             "sim/flightmodel/position/latitude,5",
             "sim/flightmodel/position/longitude,5",
             "sim/flightmodel/position/elevation,1",
-            "sim/flightmodel/position/theta,1",
-            "sim/flightmodel/position/phi,1",
+            PITCH_DREF,
+            BANK_DREF,
             "sim/flightmodel/position/psi,1",
             "sim/flightmodel/position/groundspeed,1",
             "sim/flightmodel/position/mag_psi,1",
@@ -141,7 +148,9 @@ class Plan:
         self._update_location = update_location
         self._on_touchdown = on_touchdown
         self._touchdown = TouchdownMonitor()
-        self._touchdown_drefs = {ONGROUND_DREF, VS_DREF, G_DREF, AGL_DREF}
+        self._touchdown_drefs = {
+            ONGROUND_DREF, ALL_DOWN_DREF, VS_DREF, G_DREF, AGL_DREF, Q_DREF, QRAD_DREF
+        }
 
     def on_drefs_changed(self, drefs: dict[str, any]):
         for dref in drefs:
@@ -160,11 +169,17 @@ class Plan:
         value = self._drefs.get_dref_value
         touchdown = self._touchdown.update(
             value(ONGROUND_DREF),
+            value(ALL_DOWN_DREF),
             value(VS_DREF),
             value(G_DREF),
-            value(AGL_DREF) * 3.28084 if value(AGL_DREF) is not None else None,
+            value(AGL_DREF),
             value("sim/flightmodel/position/latitude,5"),
             value("sim/flightmodel/position/longitude,5"),
+            pitch=value(PITCH_DREF),
+            bank=value(BANK_DREF),
+            groundspeed=value("sim/flightmodel/position/groundspeed,1"),
+            q=value(Q_DREF),
+            qrad=value(QRAD_DREF),
         )
         if touchdown and self._on_touchdown:
             self._on_touchdown(touchdown, value("sim/flightmodel/position/psi,1"))
@@ -184,6 +199,9 @@ class Plan:
                 VS_DREF,
                 G_DREF,
                 AGL_DREF,
+                ALL_DOWN_DREF,
+                Q_DREF,
+                QRAD_DREF,
             ]
         )
         background_tasks.create(self._drefs.socket_client())
@@ -529,8 +547,8 @@ class Plan:
         longitude = self._drefs.get_dref_value("sim/flightmodel/position/longitude,5")
         elevation = self._drefs.get_dref_value("sim/flightmodel/position/elevation,1")
 
-        theta = self._drefs.get_dref_value("sim/flightmodel/position/theta,1")
-        phi = self._drefs.get_dref_value("sim/flightmodel/position/phi,1")
+        theta = self._drefs.get_dref_value(PITCH_DREF)
+        phi = self._drefs.get_dref_value(BANK_DREF)
         psi = self._drefs.get_dref_value("sim/flightmodel/position/psi,1")
         groundspeed = self._drefs.get_dref_value("sim/flightmodel/position/groundspeed,1")
         mag_psi = self._drefs.get_dref_value("sim/flightmodel/position/mag_psi,1")

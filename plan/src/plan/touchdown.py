@@ -1,15 +1,51 @@
-"""Landing rate, g and touchdown point from the sim's datarefs."""
+"""Landing rate, g, touchdown point and a 100 point score from the sim's
+datarefs. The touchdown rate, float, flare and nose lowering measures and
+the score follow the Landing Performance FlyWithLua script v3.0 (itself from
+"Landing Rate for Lua" by Dan Berry), with its narrowbody profile. The
+touchdown point and centreline parts and the reweighting are my own."""
 
+from collections import deque
 from dataclasses import dataclass
 import math
 import time
 
 M_TO_FT = 3.28084
-# Above this height the aircraft counts as flying, so a takeoff roll or taxi
-# never reads as a landing, ft
-AIRBORNE_AGL_FT = 50
-# Peak g and bounces are gathered for this long after first contact, s
-SETTLE_S = 3
+# Peak g is gathered for this long after first contact, s
+PEAK_G_S = 2
+# Without all wheels down this long after contact, the landing is closed
+# with the pitch rate then as the nose lowering rate, s
+NOSE_TIMEOUT_S = 20
+# Float is timed from passing this height above ground to touchdown, m
+FLOAT_AGL_M = 15
+# Height samples the ground based touchdown rate averages over
+AGL_SAMPLES = 30
+M_PER_S_TO_FPM = 196.85
+MS_TO_KT = 1.94384449
+# Narrowbody profile: touchdown rate scoring full between these, fpm, and
+# float full between these, s
+RATE_MIN, RATE_MAX = 70, 220
+FLOAT_MIN, FLOAT_MAX = 3.0, 7.5
+# Points out of 100 for each part. The script's own weights (40/20/15/15/10)
+# are scaled down to make room for touchdown point and centreline
+WEIGHTS = {
+    "Touchdown rate": 35,
+    "Peak G": 15,
+    "Float": 10,
+    "Flare": 10,
+    "Nose lowering": 5,
+    "Touchdown point": 15,
+    "Centreline": 10,
+}
+# Score bands, from the top
+RATINGS = (
+    (98, "EXCEPTIONAL"),
+    (93, "EXCELLENT"),
+    (85, "VERY GOOD"),
+    (75, "GOOD"),
+    (65, "FIRM"),
+    (50, "HARD"),
+    (0, "VERY HARD"),
+)
 # Landing on a runway end means tracking within this of its heading, degrees
 MAX_TRACK_DIFF = 30
 # Further than this from a runway centreline is not on that runway, m
@@ -47,6 +83,84 @@ class Touchdown:
     runway: str | None = None
     past_threshold_ft: float | None = None
     off_centre_ft: float | None = None
+    # Seconds from FLOAT_AGL_M to touchdown
+    float_s: float = 0.0
+    # Pitch rate at touchdown, deg/s and rad/s, for the flare
+    flare_q: float = 0.0
+    flare_qrad: float = 0.0
+    # Pitch rate when all wheels came down, deg/s
+    nose_rate: float = 0.0
+    pitch: float | None = None
+    bank: float | None = None
+    groundspeed_kt: float | None = None
+    # Filled after locate(): Vapp for the runway and its headwind, kt
+    vapp: float | None = None
+    headwind: float | None = None
+
+    @property
+    def flare(self) -> tuple[str, int]:
+        """(label, points out of 15) from the pitch rate at touchdown"""
+        q, qrad = abs(self.flare_q), abs(self.flare_qrad)
+        if q <= 1.0 and qrad <= 1.0:
+            return "Very good", 15
+        if q <= 2.0 and qrad <= 1.0:
+            return "Good", 12
+        if q <= 2.0:
+            return "Aggressive", 9
+        if qrad <= 1.0:
+            return "Early / late", 8
+        return "Aggressive", 6
+
+    @property
+    def parts(self) -> list[tuple[str, float, int]]:
+        """(measure, points, out of) for each part of the score; touchdown
+        point and centreline only on a known runway"""
+        shares = {
+            "Touchdown rate": _rate_points(self.vs_fpm) / 40,
+            "Peak G": _g_points(self.g) / 20,
+            "Float": _float_points(self.float_s) / 15,
+            "Flare": self.flare[1] / 15,
+            "Nose lowering": _nose_points(self.nose_rate) / 10,
+        }
+        if self.runway:
+            shares["Touchdown point"] = _point_share(self.past_threshold_ft)
+            shares["Centreline"] = _centre_share(self.off_centre_ft)
+        return [(name, share * WEIGHTS[name], WEIGHTS[name]) for name, share in shares.items()]
+
+    @property
+    def score(self) -> int:
+        """Out of 100, scaled up from the parts scored when off a known runway"""
+        parts = self.parts
+        total = sum(points for _, points, _ in parts) * 100 / sum(o for _, _, o in parts)
+        return max(0, min(100, round(total)))
+
+    @property
+    def rating(self) -> str:
+        return next(name for floor, name in RATINGS if self.score >= floor)
+
+    @property
+    def score_grade(self) -> str:
+        """"good", "fair" or "bad" for the overall score"""
+        return share_grade(self.score, 100)
+
+    @property
+    def bounces_text(self) -> str:
+        """e.g. "2 bounces", empty without any"""
+        if not self.bounces:
+            return ""
+        return f"{self.bounces} bounce{'s' if self.bounces > 1 else ''}"
+
+    @property
+    def point_text(self) -> str:
+        """e.g. "1,180 ft past threshold (TDZ)"; needs a runway"""
+        past = self.past_threshold_ft
+        return f"{abs(past):,.0f} ft {'past' if past >= 0 else 'before'} threshold ({self.zone})"
+
+    @property
+    def centre_text(self) -> str:
+        """e.g. "4 ft R"; needs a runway"""
+        side = "R" if self.off_centre_ft >= 0 else "L"
+        return f"{abs(self.off_centre_ft):.0f} ft {side}"
 
     @property
     def grade(self) -> str:
@@ -98,18 +212,16 @@ class Touchdown:
         return "TDZ" if self.past_threshold_ft <= TDZ_FT else "long"
 
     def text(self) -> str:
-        """e.g. "142 fpm smooth · 1.18 g · RW27L 1,180 ft past threshold (TDZ), 4 ft R" """
-        parts = [f"{self.vs_fpm:.0f} fpm {self.grade}", f"{self.g:.2f} g"]
+        """e.g. "92/100 EXCELLENT · 142 fpm smooth · 1.18 g · RW27L 1,180 ft past threshold (TDZ), 4 ft R" """
+        parts = [
+            f"{self.score}/100 {self.rating}",
+            f"{self.vs_fpm:.0f} fpm {self.grade}",
+            f"{self.g:.2f} g",
+        ]
         if self.bounces:
-            parts.append(f"{self.bounces} bounce{'s' if self.bounces > 1 else ''}")
+            parts.append(self.bounces_text)
         if self.runway:
-            past = self.past_threshold_ft
-            where = f"{abs(past):,.0f} ft {'past' if past >= 0 else 'before'} threshold"
-            side = "R" if self.off_centre_ft >= 0 else "L"
-            parts.append(
-                f"{self.icao} RW{self.runway} {where} ({self.zone}), "
-                f"{abs(self.off_centre_ft):.0f} ft {side}"
-            )
+            parts.append(f"{self.icao} RW{self.runway} {self.point_text}, {self.centre_text}")
         return " · ".join(parts)
 
 
@@ -132,6 +244,7 @@ def compare(previous: "Touchdown", current: "Touchdown") -> dict[str, tuple[int,
     result = {
         "vs": move(round(previous.vs_fpm), round(current.vs_fpm)),
         "g": move(round(previous.g, 2), round(current.g, 2)),
+        "score": move(previous.score, current.score, better_when_lower=False),
     }
     if previous.runway and current.runway:
         result["point"] = move(
@@ -145,48 +258,168 @@ def compare(previous: "Touchdown", current: "Touchdown") -> dict[str, tuple[int,
     return {k: v for k, v in result.items() if v is not None}
 
 
+def _clamp(v, low, high):
+    return max(low, min(high, v))
+
+
+def _rate_points(rate):
+    """Out of 40: full between RATE_MIN and RATE_MAX, a little less when
+    softer, falling to 0 by RATE_MAX + 400"""
+    if rate <= RATE_MIN:
+        return 32 + 8 * rate / max(RATE_MIN, 1)
+    if rate <= RATE_MAX:
+        return 40
+    if rate <= RATE_MAX + 100:
+        return 40 - 12 * (rate - RATE_MAX) / 100
+    if rate <= RATE_MAX + 250:
+        return 28 - 18 * (rate - RATE_MAX - 100) / 150
+    if rate <= RATE_MAX + 400:
+        return 10 - 10 * (rate - RATE_MAX - 250) / 150
+    return 0
+
+
+def _g_points(g):
+    """Out of 20: full from 0.90 to 1.25 g"""
+    g = abs(g)
+    if 0.90 <= g <= 1.25:
+        return 20
+    if g < 0.90:
+        return _clamp(20 - (0.90 - g) * 30, 8, 20)
+    if g <= 1.45:
+        return 20 - (g - 1.25) * 35
+    if g <= 1.75:
+        return 13 - (g - 1.45) * 30
+    return 2
+
+
+def _float_points(seconds):
+    """Out of 15: full from FLOAT_MIN to FLOAT_MAX"""
+    if FLOAT_MIN <= seconds <= FLOAT_MAX:
+        return 15
+    if seconds < FLOAT_MIN:
+        return _clamp(15 - (FLOAT_MIN - seconds) * 2, 9, 15)
+    return _clamp(15 - (seconds - FLOAT_MAX) * 2, 0, 15)
+
+
+def share_grade(points, out_of) -> str:
+    """"good", "fair" or "bad" for the share of the points scored"""
+    share = points / out_of
+    return "good" if share >= 0.85 else "fair" if share >= 0.65 else "bad"
+
+
+def _point_share(past_ft):
+    """Full within GOOD_POINT_FT of the aiming point, half at the ends of
+    the TDZ, nothing short or another AIM_FT beyond the TDZ"""
+    off = abs(past_ft - AIM_FT)
+    if past_ft < 0 or past_ft > TDZ_FT + AIM_FT:
+        return 0.0
+    if off <= GOOD_POINT_FT:
+        return 1.0
+    if past_ft <= TDZ_FT:
+        edge = AIM_FT if past_ft < AIM_FT else TDZ_FT - AIM_FT
+        return 1 - 0.5 * (off - GOOD_POINT_FT) / (edge - GOOD_POINT_FT)
+    return 0.5 * (1 - (past_ft - TDZ_FT) / AIM_FT)
+
+
+def _centre_share(off_ft):
+    """Full up to GOOD_CENTRE_FT, half at FAIR_CENTRE_FT, nothing at twice that"""
+    off = abs(off_ft)
+    if off <= GOOD_CENTRE_FT:
+        return 1.0
+    if off <= FAIR_CENTRE_FT:
+        return 1 - 0.5 * (off - GOOD_CENTRE_FT) / (FAIR_CENTRE_FT - GOOD_CENTRE_FT)
+    return max(0.0, 0.5 * (1 - (off - FAIR_CENTRE_FT) / FAIR_CENTRE_FT))
+
+
+def _nose_points(rate):
+    """Out of 10: full up to 2.5 deg/s"""
+    n = abs(rate)
+    if n <= 2.5:
+        return 10
+    if n <= 4.0:
+        return 10 - (n - 2.5) * 2
+    if n <= 6.0:
+        return 7 - (n - 4.0) * 1.5
+    return _clamp(4 - (n - 6.0) * 0.8, 0, 4)
+
+
 class TouchdownMonitor:
     """Watches the aircraft settle onto the ground; update() returns the
-    Touchdown once the SETTLE_S after first contact have passed"""
+    Touchdown once all wheels are down and the peak g window has passed"""
 
     def __init__(self):
         self._flying = False
-        # Vertical speed of the last airborne sample, fpm; at contact the
-        # sim's own value is already easing off
-        self._last_vs = None
+        # (time, height above ground m), the last AGL_SAMPLES
+        self._heights = deque(maxlen=AGL_SAMPLES)
+        self._float_start = None
         self._touchdown: Touchdown | None = None
         self._contact_time = 0.0
+        # Pitch rate the moment all wheels came down
+        self._nose_q = None
         self._was_on_ground = True
 
-    def update(self, on_ground, vs_fpm, g, agl_ft, lat, lon, now=None):
+    def _ground_rate(self, agl_m, vs_fpm):
+        """Descent rate from the change in height over the recent samples,
+        fpm, positive down; the sim's vertical speed without enough samples"""
+        if len(self._heights) < 2:
+            return -vs_fpm
+        span = self._heights[-1][0] - self._heights[0][0]
+        if span < 0.001:
+            return -vs_fpm
+        average = sum(h for _, h in self._heights) / len(self._heights)
+        return -(agl_m - average) / (span / 2) * M_PER_S_TO_FPM
+
+    def update(
+        self, on_ground, all_down, vs_fpm, g, agl_m, lat, lon,
+        pitch=None, bank=None, groundspeed=None, q=None, qrad=None, now=None,
+    ):
         if None in (on_ground, vs_fpm, lat, lon):
             return None
         now = time.monotonic() if now is None else now
         on_ground = bool(on_ground)
-        if not on_ground:
-            if agl_ft is not None and agl_ft > AIRBORNE_AGL_FT:
+        if agl_m is not None:
+            self._heights.append((now, agl_m))
+            # Above the float height, a new approach starts
+            if agl_m > FLOAT_AGL_M and self._touchdown is None:
                 self._flying = True
-            self._last_vs = vs_fpm
+                self._float_start = None
+            elif self._flying and self._float_start is None:
+                self._float_start = now
 
         if self._touchdown is None:
             if on_ground and not self._was_on_ground and self._flying:
-                descent = -(self._last_vs if self._last_vs is not None else vs_fpm)
                 self._touchdown = Touchdown(
-                    vs_fpm=max(descent, 0), g=g or 1.0, bounces=0, lat=lat, lon=lon
+                    vs_fpm=max(self._ground_rate(agl_m or 0.0, vs_fpm), 0),
+                    g=g or 1.0,
+                    bounces=0,
+                    lat=lat,
+                    lon=lon,
+                    float_s=now - self._float_start if self._float_start else 0.0,
+                    flare_q=q or 0.0,
+                    flare_qrad=qrad or 0.0,
+                    pitch=pitch,
+                    bank=bank,
+                    groundspeed_kt=groundspeed * MS_TO_KT if groundspeed is not None else None,
                 )
                 self._contact_time = now
         else:
-            if g is not None:
+            if g is not None and now - self._contact_time <= PEAK_G_S:
                 self._touchdown.g = max(self._touchdown.g, g)
             if not on_ground and self._was_on_ground:
                 self._touchdown.bounces += 1
+            if all_down and self._nose_q is None:
+                self._nose_q = q or 0.0
 
         self._was_on_ground = on_ground
-        if self._touchdown and now - self._contact_time >= SETTLE_S:
-            done, self._touchdown = self._touchdown, None
-            self._flying = False
-            self._last_vs = None
-            return done
+        if self._touchdown:
+            since = now - self._contact_time
+            if (all_down and since >= PEAK_G_S) or since >= NOSE_TIMEOUT_S:
+                done, self._touchdown = self._touchdown, None
+                done.nose_rate = self._nose_q if self._nose_q is not None else q or 0.0
+                self._nose_q = None
+                self._flying = False
+                self._float_start = None
+                return done
         return None
 
 
