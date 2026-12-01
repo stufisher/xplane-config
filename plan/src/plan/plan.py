@@ -48,9 +48,6 @@ TANK_Z_DREF = "sim/aircraft/overflow/acf_tank_Z"
 # CG and zero fuel CG, m from the sim's reference
 CG_Z_DREF = "sim/flightmodel2/misc/cg_offset_z,3"
 ZFW_CG_Z_DREF = "sim/flightmodel2/misc/zfw_cg_offset_z,3"
-# Offset of the sim's reference CG, logged to check the tanks' positions
-# against the CG's, m
-CG_REF_DREF = "sim/flightmodel/misc/cgz_ref_to_default,3"
 # X-Plane's most fuel tanks; each is subscribed as an array element
 MAX_TANKS = 9
 
@@ -338,7 +335,6 @@ class Plan:
                 CG_DREF,
                 CG_Z_DREF,
                 ZFW_CG_Z_DREF,
-                CG_REF_DREF,
                 FUEL_DREF,
                 TANK_CAPACITY_SUB,
                 TANK_COUNT_SUB,
@@ -437,15 +433,22 @@ class Plan:
             return
         return self._metars.get_forecast(self._plan.ADEP)
 
-    async def mcdu_init(self, cost=10, flt_number="A123", cruise_alt=350, plan=None):
+    async def mcdu_init(
+        self, cost=10, flt_number="A123", cruise_alt=350, plan=None, alternate=None
+    ):
         """Fill INIT and the flight plan's procedures; plan, when given, is a
-        copy of the current plan with another departure or arrival"""
+        copy of the current plan with another departure or arrival, and
+        alternate the ICAO entered as ALTN"""
         plan = plan or self._plan
         logger.info("MCDU: Init")
         await self._rest.press_button("INIT")
         await self._rest.write_scratchpad(plan.ADEP + "/" + plan.ADES)
         await self._rest.press_button("1R")
         await self._rest.press_button("6R")
+        if alternate:
+            logger.info(f"MCDU: Alternate {alternate}")
+            await self._rest.write_scratchpad(alternate)
+            await self._rest.press_button("2L")
 
         # Misc
         await self._rest.write_scratchpad(flt_number)
@@ -756,11 +759,6 @@ class Plan:
         if self._tanks is None or layout_key != self._tanks_key:
             self._tanks = tanks_from_sim(capacity, ratios, xs, int(count), zs)
             self._tanks_key = layout_key
-            logger.info(
-                f"Fuel tanks: {self._tanks}; CG {self.cg_mac}% MAC, "
-                f"{value(CG_Z_DREF)} m, ZFW CG {value(ZFW_CG_Z_DREF)} m, "
-                f"reference {value(CG_REF_DREF)} m"
-            )
         contents = [c or 0 for c in value(TOLISS_TANK_DREFS)]
         return self._tanks, contents
 
