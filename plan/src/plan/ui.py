@@ -1464,7 +1464,12 @@ class UI:
                     packs.tooltip("Packs")
                     anti_ice = ToggleButton(icon="ac_unit", state=self._to_anti_ice)
                     anti_ice.tooltip("Anti ice")
-            plot = ui.column().classes("gap-0 shrink-0")
+            with ui.column().classes("gap-0 shrink-0"):
+                # Built by takeoff_svg from numbers and escaped text; inline, so
+                # a change replaces the markup without reloading an image
+                to_svg = ui.html("", sanitize=False).style("width: 440px")
+                to_missing = ui.label("").classes("text-xs")
+                to_missing.set_visibility(False)
 
             # Calculations can overlap while one runs; only the latest is shown
             drawing = {"latest": 0}
@@ -1502,16 +1507,14 @@ class UI:
                     takeoff = await self._plan.takeoff_runway(plan.ADEP, runway)
                 if mine != drawing["latest"]:
                     return
-                plot.clear()
-                with plot:
-                    if takeoff is None:
-                        ui.label(f"{runway} is not in the sim's apt.dat").classes("text-xs")
-                        return
-                    # An image so the SVG is not passed through HTML sanitising
-                    svg = base64.b64encode(takeoff_svg(takeoff).encode()).decode()
-                    ui.image(f"data:image/svg+xml;base64,{svg}").classes("shrink-0").style(
-                        "width: 440px"
-                    )
+                if takeoff is None:
+                    to_missing.set_text(f"{runway} is not in the sim's apt.dat")
+                    to_missing.set_visibility(True)
+                    to_svg.set_visibility(False)
+                    return
+                to_svg.set_content(takeoff_svg(takeoff))
+                to_svg.set_visibility(True)
+                to_missing.set_visibility(False)
 
             async def runway_picked():
                 rwy = runway_select.value
@@ -1826,7 +1829,12 @@ class UI:
             )
             # A diversion is flown on vectors, without a STAR
             star_select.set_visibility(not diverting)
-            plot = ui.column().classes("gap-0 shrink-0")
+            with ui.column().classes("gap-0 shrink-0"):
+                # Built by landing_svg from numbers and escaped text; inline, so
+                # a change replaces the markup without reloading an image
+                ldg_svg = ui.html("", sanitize=False).style("width: 400px")
+                ldg_missing = ui.label("")
+                ldg_missing.set_visibility(False)
 
             def draw():
                 """The landing on the selected runway"""
@@ -1841,19 +1849,15 @@ class UI:
                     self._plan.landing_conf,
                     self._plan.landing_vls,
                 )
-                plot.clear()
-                with plot:
-                    if planned is None:
-                        ui.label(f"{runway} is not in the sim's apt.dat")
-                        return
-                    ldg_flap_3 = self._plan.landing_conf == "3"
-                    touchdown = self._last_touchdown
-                    # An image so the SVG is not passed through HTML sanitising
-                    svg = landing_svg(planned, ldg_flap_3, touchdown)
-                    svg = base64.b64encode(svg.encode()).decode()
-                    ui.image(f"data:image/svg+xml;base64,{svg}").classes("shrink-0").style(
-                        "width: 400px"
-                    )
+                if planned is None:
+                    ldg_missing.set_text(f"{runway} is not in the sim's apt.dat")
+                    ldg_missing.set_visibility(True)
+                    ldg_svg.set_visibility(False)
+                    return
+                ldg_flap_3 = self._plan.landing_conf == "3"
+                ldg_svg.set_content(landing_svg(planned, ldg_flap_3, self._last_touchdown))
+                ldg_svg.set_visibility(True)
+                ldg_missing.set_visibility(False)
 
             def runway_picked():
                 rwy = runway_select.value
