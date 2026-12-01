@@ -82,6 +82,29 @@ FWD_CARGO_DREF = "AirbusFBW/FwdCargo"
 AFT_CARGO_DREF = "AirbusFBW/AftCargo"
 FWD_CARGO_SUB = FWD_CARGO_DREF + ",0"
 AFT_CARGO_SUB = AFT_CARGO_DREF + ",0"
+# Ground services: ToLiss's chocks and external power, and whether a
+# pushback tug is attached
+CHOCKS_DREF = "AirbusFBW/Chocks"
+CHOCKS_SUB = CHOCKS_DREF + ",0"
+EXT_POWER_SUB = "AirbusFBW/EnableExternalPower,0"
+PUSHBACK_SUB = "sim/aircraft/overflow/pushback_attached,0"
+EXT_POWER_TOGGLE_CMD = "toliss_airbus/elec_ground_power/toggle"
+# Ground service commands by name
+GROUND_COMMANDS = {
+    "jetway": "sim/ground_ops/jetway",
+    "service": "sim/ground_ops/service_plane",
+    "doors_open": "toliss_airbus/door_commands/all_to_mode_open",
+    "doors_auto": "toliss_airbus/door_commands/all_to_mode_auto",
+    "doors_close": "toliss_airbus/door_commands/all_to_mode_close",
+    "pushback_auto": "toliss_airbus/iscsinterface/startPushBack",
+    "pushback_straight": "sim/ground_ops/pushback_straight",
+    "pushback_left": "sim/ground_ops/pushback_left",
+    "pushback_right": "sim/ground_ops/pushback_right",
+    "pushback_stop": "sim/ground_ops/pushback_stop",
+    "deice_quick": "toliss_airbus/iscsinterface/quickDeice",
+    "deice_animated": "toliss_airbus/iscsinterface/animatedDeice",
+    "iscs": "toliss_airbus/iscs_open",
+}
 # Offline stand-in passengers, spread and hold cargo, kg
 OFFLINE_PAX = 150
 OFFLINE_PAX_DISTRIB = 0.5
@@ -224,6 +247,8 @@ class Plan:
         # The sim's fuel tanks, read once when first needed
         self._tanks: list[Tank] | None = None
         self._tanks_key = None
+        # Offline stand-in chocks, external power and pushback
+        self._offline_ground = {"chocks": True, "ext_power": True, "pushback": False}
         self._offline_payload = (
             OFFLINE_PAX, OFFLINE_PAX_DISTRIB, OFFLINE_FWD_CARGO, OFFLINE_AFT_CARGO
         )
@@ -320,6 +345,9 @@ class Plan:
                 PAX_DISTRIB_SUB,
                 FWD_CARGO_SUB,
                 AFT_CARGO_SUB,
+                CHOCKS_SUB,
+                EXT_POWER_SUB,
+                PUSHBACK_SUB,
                 VS_DREF,
                 G_DREF,
                 AGL_DREF,
@@ -776,6 +804,46 @@ class Plan:
             f"forward cargo {fwd}, aft cargo {aft}"
         )
         return True
+
+    @property
+    def ground_state(self) -> dict[str, bool | None]:
+        """Chocks in, external power on and a pushback tug attached; None
+        until the sim sends each"""
+        if self._is_offline:
+            return dict(self._offline_ground)
+        value = self._drefs.get_dref_value
+        return {
+            name: None if v is None else bool(v)
+            for name, v in (
+                ("chocks", value(CHOCKS_SUB)),
+                ("ext_power", value(EXT_POWER_SUB)),
+                ("pushback", value(PUSHBACK_SUB)),
+            )
+        }
+
+    async def set_chocks(self, on: bool):
+        if self._is_offline:
+            self._offline_ground["chocks"] = on
+            return
+        await self._rest.set_dataref(CHOCKS_DREF, int(on))
+        logger.info(f"Chocks {'in' if on else 'removed'}")
+
+    async def toggle_ext_power(self):
+        if self._is_offline:
+            self._offline_ground["ext_power"] = not self._offline_ground["ext_power"]
+            return
+        await self._rest.execute_command(EXT_POWER_TOGGLE_CMD)
+        logger.info("External power toggled")
+
+    async def ground_command(self, name: str):
+        """Run one of GROUND_COMMANDS; offline only logged"""
+        command = GROUND_COMMANDS[name]
+        logger.info(f"Ground services: {command}")
+        if self._is_offline:
+            if name.startswith("pushback"):
+                self._offline_ground["pushback"] = name != "pushback_stop"
+            return
+        await self._rest.execute_command(command)
 
     async def set_fuel(self, contents: dict[int, float]) -> bool:
         """Write each tank's fuel, kg, by index; only on the ground"""
