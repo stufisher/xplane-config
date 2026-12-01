@@ -439,6 +439,7 @@ class UI:
         host: str = "localhost",
         rest_drefs: bool = False,
         is_offline: bool = False,
+        rest_port: int = 8086,
     ):
         self._apt = APT(paths)
         self._plan = Plan(
@@ -450,6 +451,7 @@ class UI:
             host=host,
             rest_drefs=rest_drefs,
             is_offline=is_offline,
+            rest_port=rest_port,
         )
         self._generator = Generator(paths)
         self._divert = Divert(self._generator)
@@ -2870,6 +2872,12 @@ def main(reload=False, show=True):
         help="Host running X-Plane (default: 127.0.0.1)",
     )
     parser.add_argument(
+        "--rest-port",
+        type=int,
+        default=8086,
+        help="Port of X-Plane's REST API, or a proxy in front of it (default: 8086)",
+    )
+    parser.add_argument(
         "--rest",
         action="store_true",
         help="Subscribe to datarefs over the REST websocket instead of UDP",
@@ -2885,7 +2893,8 @@ def main(reload=False, show=True):
         XPlanePaths(os.path.expanduser(args.xplane_dir)),
         host=args.host,
         rest_drefs=args.rest,
-        is_offline=args.offline
+        is_offline=args.offline,
+        rest_port=args.rest_port,
     )
     cmd = [
         "open",
