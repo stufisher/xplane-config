@@ -190,11 +190,12 @@ class Plan:
         rest_drefs: bool = False,
         is_offline: bool = False,
         on_touchdown: callable = None,
+        rest_port: int = 8086,
     ):
         self._is_offline = is_offline
         self._fms = FMS(apt, paths)
         # MCDU input and display always go through REST
-        self._rest = REST(host, on_drefs_changed=self.on_drefs_changed)
+        self._rest = REST(host, on_drefs_changed=self.on_drefs_changed, port=rest_port)
         # X-Plane going silent on UDP means its REST IDs will change, so they
         # are fetched again before the next MCDU request
         self.udp = UDP(
