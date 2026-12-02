@@ -11,8 +11,9 @@ CHECK_COLOURS = {True: TICKED, False: NOTE_COLOUR, None: "grey"}
 
 
 class ChecklistDialog:
-    """Checklist popup: one checklist at a time in flight order, items ticked
-    by clicking"""
+    """Checklist popup: one checklist at a time in flight order. Items on the
+    checklist shown tick themselves from the sim; a click ticks or unticks any
+    item and wins over the sim"""
 
     def __init__(self, plan: Plan):
         self._plan = plan
@@ -37,7 +38,9 @@ class ChecklistDialog:
         check_labels = {}
 
         def update_checks():
-            if state.update_skips(self._value):
+            skipped = state.update_skips(self._value)
+            sensed = state.update_sensed(state.selected, self._value)
+            if skipped or sensed:
                 redraw()
                 return
             for (index, i), label in check_labels.items():
@@ -82,6 +85,7 @@ class ChecklistDialog:
             check_labels.clear()
             for i, item in enumerate(checklist.items):
                 ticked = state.is_ticked(index, i)
+                sensed = state.is_sensed(index, i)
                 skipped = state.is_skipped(index, i) and not ticked
                 colour = TICKED if ticked else SKIPPED if skipped else "inherit"
                 with (
@@ -96,6 +100,10 @@ class ChecklistDialog:
                         with ui.row().classes("w-full no-wrap"):
                             ui.label(item.item).classes("font-bold grow")
                             ui.label("NOT REQUIRED" if skipped else item.result)
+                            if sensed:
+                                ui.label("SIM").classes("text-xs text-grey self-center").tooltip(
+                                    "Ticked from the sim"
+                                )
                         if plan_check(item.plan, self._plan):
                             check_labels[(index, i)] = ui.label("").classes("text-xs")
                         if item.note:

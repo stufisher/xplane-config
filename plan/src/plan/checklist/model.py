@@ -53,7 +53,7 @@ def condition_met(condition: dict, value: Callable[[str], float | None]) -> bool
 class Item:
     item: str
     result: str
-    # Dataref condition that ticks the item, used once sensing is built
+    # Dataref condition that ticks the item
     sense: dict | None = None
     # Name of the plan value the result is checked against
     plan: str | None = None
@@ -116,29 +116,60 @@ def subscriptions(checklists: list[Checklist]) -> list[str]:
 
 @dataclass
 class ChecklistState:
-    """Which items are ticked, kept across popup opens until reset"""
+    """Which items are ticked, by the sim or by hand, kept across popup opens
+    until reset"""
 
     checklists: list[Checklist]
-    ticked: set[tuple[int, int]] = field(default_factory=set)
+    # Items the sim has ticked by their sense condition; a tick stays once made
+    sensed: set[tuple[int, int]] = field(default_factory=set)
+    # Items ticked or unticked by hand, which wins over the sim
+    overrides: dict[tuple[int, int], bool] = field(default_factory=dict)
     # Items not needed this flight, by their when condition
     skipped: set[tuple[int, int]] = field(default_factory=set)
     # Checklist shown when the popup opens
     selected: int = 0
 
     def is_ticked(self, checklist: int, item: int) -> bool:
-        return (checklist, item) in self.ticked
+        key = (checklist, item)
+        return self.overrides.get(key, key in self.sensed)
+
+    def is_sensed(self, checklist: int, item: int) -> bool:
+        """Ticked by the sim rather than by hand"""
+        key = (checklist, item)
+        return key in self.sensed and key not in self.overrides
 
     def is_skipped(self, checklist: int, item: int) -> bool:
         return (checklist, item) in self.skipped
 
     def toggle(self, checklist: int, item: int):
-        self.ticked ^= {(checklist, item)}
+        self.overrides[(checklist, item)] = not self.is_ticked(checklist, item)
+
+    def _items(self, checklist: int):
+        return range(len(self.checklists[checklist].items))
+
+    def started(self, checklist: int) -> bool:
+        return any(self.is_ticked(checklist, i) for i in self._items(checklist))
 
     def done(self, checklist: int) -> int:
-        return sum(1 for c, _ in self.ticked | self.skipped if c == checklist)
+        return sum(
+            1
+            for i in self._items(checklist)
+            if self.is_ticked(checklist, i) or self.is_skipped(checklist, i)
+        )
 
     def complete(self, checklist: int) -> bool:
         return self.done(checklist) == len(self.checklists[checklist].items)
+
+    def update_sensed(self, checklist: int, value: Callable[[str], float | None]) -> bool:
+        """Ticks the checklist's items whose sense condition holds. Only the
+        checklist in use is sensed, as a later list's state, like seat belts
+        off, is often already true early in the flight. True when anything
+        newly ticked"""
+        before = len(self.sensed)
+        for i, item in enumerate(self.checklists[checklist].items):
+            if item.sense and condition_met(item.sense, value):
+                self.sensed.add((checklist, i))
+        return len(self.sensed) != before
 
     def update_skips(self, value: Callable[[str], float | None]) -> bool:
         """Skips items and checklists whose when condition doesn't hold,
@@ -147,13 +178,12 @@ class ChecklistState:
         anything newly skipped"""
         before = len(self.skipped)
         for c, checklist in enumerate(self.checklists):
-            started = any(t[0] == c for t in self.ticked)
-            if checklist.when and not started and condition_met(checklist.when, value) is False:
-                self.skipped |= {(c, i) for i in range(len(checklist.items))}
+            if checklist.when and not self.started(c) and condition_met(checklist.when, value) is False:
+                self.skipped |= {(c, i) for i in self._items(c)}
             for i, item in enumerate(checklist.items):
                 if (
                     item.when
-                    and (c, i) not in self.ticked
+                    and not self.is_ticked(c, i)
                     and condition_met(item.when, value) is False
                 ):
                     self.skipped.add((c, i))
@@ -162,9 +192,11 @@ class ChecklistState:
     def reset(self, checklist: int | None = None):
         """Unticks one checklist, or all of them"""
         if checklist is None:
-            self.ticked.clear()
+            self.sensed.clear()
+            self.overrides.clear()
             self.skipped.clear()
             self.selected = 0
         else:
-            self.ticked = {t for t in self.ticked if t[0] != checklist}
+            self.sensed = {t for t in self.sensed if t[0] != checklist}
+            self.overrides = {t: v for t, v in self.overrides.items() if t[0] != checklist}
             self.skipped = {t for t in self.skipped if t[0] != checklist}

@@ -9,7 +9,11 @@ PITCH_TRIM_DREF = "AirbusFBW/PitchTrimPosition,2"
 FLAP_LEVER_DREF = "AirbusFBW/FlapRequestPos,0"
 # Engine anti ice switches, on when not 0
 ENG_ANTI_ICE_DREFS = ["AirbusFBW/ENG1AISwitch,0", "AirbusFBW/ENG2AISwitch,0"]
-SUBSCRIPTIONS = [PITCH_TRIM_DREF, FLAP_LEVER_DREF, *ENG_ANTI_ICE_DREFS]
+# FCU selected altitude, ft, as the FCU panel reads it
+FCU_ALT_DREF = "sim/cockpit2/autopilot/altitude_dial_ft,0"
+SUBSCRIPTIONS = [PITCH_TRIM_DREF, FLAP_LEVER_DREF, *ENG_ANTI_ICE_DREFS, FCU_ALT_DREF]
+# An FCU altitude below this, ft, is taken as not yet set
+MIN_INITIAL_ALT_FT = 1000
 
 # Sim trim and takeoff trim further apart than this, degrees, don't match
 TRIM_TOLERANCE_DEG = 0.1
@@ -63,6 +67,17 @@ def check_flaps(takeoff_flaps: int | None, lever: float | None) -> Check:
     return Check(text, int(lever) == takeoff_flaps)
 
 
+def check_initial_alt(cruise_fl: int | None, fcu_ft: float | None) -> Check:
+    """The FCU altitude against the plan's cruise level: the initial altitude
+    is ATC's, so it only needs to be set and not above cruise"""
+    fcu_part = "FCU -" if fcu_ft is None else f"FCU {fcu_ft:.0f}ft"
+    cruise_part = "cruise -" if not cruise_fl else f"cruise FL{cruise_fl}"
+    text = f"{fcu_part} · {cruise_part}"
+    if fcu_ft is None or not cruise_fl:
+        return Check(text, None)
+    return Check(text, MIN_INITIAL_ALT_FT <= fcu_ft <= cruise_fl * 100)
+
+
 def check_anti_ice(metar, eng_anti_ice: bool | None) -> Check:
     """Engine anti ice against icing conditions in the METAR: OAT at or below
     the icing limit with visible moisture"""
@@ -94,6 +109,8 @@ def plan_check(name: str | None, plan) -> Check | None:
     if name == "flaps":
         takeoff = plan.takeoff
         return check_flaps(takeoff.flaps if takeoff else None, plan.dref_value(FLAP_LEVER_DREF))
+    if name == "initial_alt":
+        return check_initial_alt(plan.cruise, plan.dref_value(FCU_ALT_DREF))
     if name in ("departure_icing", "arrival_icing"):
         route = plan.current
         icao = None if not route else (route.ADEP if name == "departure_icing" else route.ADES)
