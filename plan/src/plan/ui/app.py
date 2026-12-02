@@ -14,28 +14,12 @@ from ..core.plan import Plan
 from ..core.apt import APT
 from ..core.fms import FMSPlan
 from ..alternate.panel import AlternatePanel
-from ..planner.generate import Generator, block_minutes, nm, runway_heading
-from ..route.divert import (
-    ON_PATH_FT,
-    WELL_OFF_PATH_FT,
-    Divert,
-    glide_check,
-    next_phase,
-    plan_route,
-    speeds,
-    vectors,
-)
-from ..route.divert_view import DivertDialog, ils_text
+from ..planner.generate import Generator, runway_heading
+from ..route.divert import Divert, speeds
+from ..route.divert_view import DivertDialog
+from ..route.progress import RouteProgress
+from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
-from ..planner.enroute import (
-    enroute_hazards,
-    enroute_text,
-    enroute_wind,
-    path_waypoints,
-    position_along,
-    route_length,
-    route_points,
-)
 from ..planner.generate_view import (
     PlannerDialog,
     CHANGE_COLOUR,
@@ -47,7 +31,6 @@ from ..planner.generate_view import (
 from ..core.weather import HAZARD_ICONS, challenge, is_wet, metar_wind
 from ..core.grib import WindsAloft, latest_grib
 from ..core.places import download_missing
-from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
 from ..map.view import MapView
 from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
@@ -60,7 +43,7 @@ from .style import (
     DIVERT_COLOUR,
     OVERRIDE_COLOUR,
 )
-from .text import arrival_fields, plan_detail, route_fields, track_text, weather_text
+from .text import arrival_fields, plan_detail, route_fields, weather_text
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
 
 APPROACH_HELP = """
@@ -86,8 +69,6 @@ High: steepen a little; low: shallow a little; then back to −3°.
   distance to the runway when it is in the FPLN.
 """
 
-# Ground speed below which an ETA comes from the block time estimate
-MIN_ETA_SPEED_KT = 50
 # Chrome app window size that fits the whole UI
 DEFAULT_WINDOW_SIZE = "956x652"
 # Seconds to wait after the last window disconnects before exiting, as a
@@ -128,10 +109,6 @@ class UI:
         )
         self._generator = Generator(paths)
         self._divert = Divert(self._generator)
-        # Airport label and runway being diverted to, None when not diverting
-        self._divert_target = None
-        # Approach to the diversion runway, None for a visual
-        self._divert_approach = None
         # Plan path -> the plan with the arrival chosen in the landing popup
         # and its procedures; shown in the UI only, the plan file keeps its own
         self._arrival_overrides: dict[str, FMSPlan] = {}
@@ -144,7 +121,7 @@ class UI:
             self._plan,
             self._generator,
             self.metar,
-            lambda: self._divert_target[0] if self._divert_target else None,
+            lambda: self._tracker.target[0] if self._tracker.target else None,
         )
         # Landing popup for the arrival runway
         self._landing = LandingDialog(
@@ -152,10 +129,10 @@ class UI:
             self._generator,
             self.metar,
             self.shown_arrival,
-            lambda: self._divert_target is not None,
+            lambda: self._tracker.target is not None,
             self._runway_change,
             self._use_arrival,
-            self._use_divert_runway,
+            lambda runway, approach: self._tracker.use_runway(runway, approach),
             lambda: self._landing_score.last,
         )
         # ALTN on the fuel line and its popup
@@ -176,15 +153,29 @@ class UI:
         )
         # Map with the route and the aircraft
         self._map = MapView(
-            self._plan, self.arrival, self._charts.approach_chart, lambda: self.update_divert_path()
+            self._plan, self.arrival, self._charts.approach_chart, lambda: self._tracker.update_path()
         )
-        self._divert_layers = []
-        # Route length when the diversion started, for its progress bar
-        self._divert_total = None
-        # Fixed points of the diversion, set from the first position, and the
-        # leg being flown
-        self._divert_route = None
-        self._divert_phase = "direct"
+        # Enroute weather line and the route progress bar
+        self._progress = RouteProgress(
+            self._plan,
+            self._fuel,
+            self.metar,
+            self.metar_stations,
+            self.winds_aloft,
+            lambda: self._tracker.target is not None,
+        )
+        # Vectors to a diversion runway
+        self._tracker = DivertTracker(
+            self._plan,
+            self._generator,
+            self._divert,
+            self._map,
+            self._progress,
+            self.metar,
+            self.winds_aloft,
+            self._route_changed,
+            lambda: self._landing.show(),
+        )
         self._paths = paths
         self._winds_aloft = None
         self._background_running = True
@@ -415,40 +406,9 @@ class UI:
                                 self.des_time = ui.label("--:--")
                                 self.des_icons = ui.label("").classes("ml-auto")
                             self.des_weather = ui.markdown("6c hail 999mb")
-                    self._enroute_weather = ui.label("").classes("text-sm")
-                    with ui.row().classes("w-full items-center no-wrap gap-2"):
-                        self._progress_dep = ui.label("").classes("text-xs")
-                        # Track of the whole route: flown part filled, hazards and
-                        # the strongest wind marked where they are
-                        self._progress_bar = (
-                            ui.element("div")
-                            .classes("flex-1 relative")
-                            .style(
-                                "height: 8px; background: #555; border-radius: 4px"
-                            )
-                        )
-                        self._progress_arr = ui.label("").classes("text-xs")
-                        self._progress_text = ui.label("").classes("text-xs")
-                    self._progress_key = None
+                    self._progress.build()
                     self._landing_score.build()
-                    # Vectors to a diversion runway, shown while diverting
-                    with ui.row().classes("w-full items-start no-wrap") as self._divert_box:
-                        with ui.column().classes("flex-1 min-w-0 gap-0").style(
-                            f"font-size: 0.85rem; color: {DIVERT_COLOUR}"
-                        ):
-                            self._divert_title = ui.label("")
-                            # Legs in their own colour, apart from the orange
-                            # title
-                            # One bullet per leg still to fly
-                            self._divert_legs = ui.label("").style(
-                                "white-space: pre-line; color: #ffc107"
-                            )
-                            # Height against the glide path, shown on final
-                            self._divert_path = ui.label("")
-                        ui.button(icon="close", on_click=self.clear_divert).props(
-                            "flat round dense"
-                        ).tooltip("Stop diverting")
-                    self._divert_box.set_visibility(False)
+                    self._tracker.build()
 
                 with Card(grow=True):
                     log = ui.log(max_lines=5).style("height: 80px")
@@ -477,7 +437,7 @@ class UI:
                 runway,
                 self._plan.landing_conf,
             ),
-            on_divert=self.start_divert,
+            on_divert=self._tracker.start,
         )
         self._planner = PlannerDialog(
             self._generator,
@@ -571,372 +531,28 @@ class UI:
                 return
         self._plan.live_weather = live
         self.update_weather()
-        self.update_enroute()
+        self._progress.update_enroute()
         self.update_arrival()
 
     async def _background_task(self):
         if self._plan.live_weather:
             await run.io_bound(self._plan.refresh_live_weather)
         self.update_weather()
-        self.update_enroute()
-        self.update_divert()
+        self._progress.update_enroute()
+        self._tracker.update()
         self.update_arrival()
         await self._alternate.refresh()
 
     async def open_divert(self):
         await self._divert_dialog.open()
 
-    def start_divert(self, icao, label, runway, approach=...):
-        """Divert to runway at icao; approach defaults to the runway's
-        preferred one"""
-        self._divert_target = (icao, label, runway)
-        if approach is ...:
-            apps = self._generator.runway_approaches(icao).get(runway.name, [])
-            approach = next((name for name, _ in apps if name), None)
-        self._divert_approach = approach
-        self._divert_total = None
-        self._divert_route = None
-        self._divert_phase = "direct"
-        self._divert_box.set_visibility(True)
-        self.update_divert()
+    def _route_changed(self):
+        """Weather, the enroute line and the arrival after a diversion starts
+        or stops"""
         self.update_weather()
+        if not self._tracker.target:
+            self._progress.update_enroute()
         self.update_arrival()
-
-    def clear_divert(self):
-        self._divert_target = None
-        self._divert_approach = None
-        self._divert_total = None
-        self._divert_box.set_visibility(False)
-        self._draw_divert(None)
-        self.update_weather()
-        self.update_enroute()
-        self.update_arrival()
-
-    def update_divert(self):
-        """Vectors from the aircraft to the diversion runway, kept up to date"""
-        if not self._divert_target:
-            return
-        icao, label, runway = self._divert_target
-        loc = self._plan.location
-        if loc.latitude is None:
-            self._divert_legs.set_text("Waiting for the aircraft position")
-            return
-        ground_speed = loc.groundspeed * 1.943844 if loc.groundspeed else None
-        # Landing weight taken as the current weight; the MLW until the sim
-        # sends it
-        weight = self._plan.weight_kg or a20n.mlw
-        wind = metar_wind(self.metar(icao))
-        if self._divert_route is None:
-            self._divert_route = plan_route(loc.latitude, loc.longitude, runway)
-        self._divert_phase = next_phase(
-            self._divert_route, loc.latitude, loc.longitude, self._divert_phase
-        )
-        # Landed: on the ground after final, within the runway's length
-        if (
-            self._divert_phase == "final"
-            and loc.on_ground
-            and nm((loc.latitude, loc.longitude), (runway.lat, runway.lon)) * 6076
-            <= runway.length_ft
-        ):
-            ui.notify(f"Landed at {label}, divert cleared")
-            self.clear_divert()
-            return
-        v = vectors(
-            loc.latitude,
-            loc.longitude,
-            loc.altitude_ft,
-            ground_speed,
-            loc.variation,
-            runway,
-            speeds(
-                a20n,
-                weight,
-                wind,
-                runway,
-                self._plan.landing_conf,
-                self._plan.landing_vls,
-                self._plan.green_dot,
-            ),
-            self._divert_route,
-            self._divert_phase,
-        )
-        ils = ils_text(runway)
-        direct, intercept, final = v.legs
-        eta = self._eta_text(v.eta_min) if v.eta_min else ""
-        descent = f" ({v.descent})" if v.descent else ""
-        s = v.speeds
-        decel = ""
-        if v.decel_nm >= 1:
-            decel = f", {direct.speed_kt:.0f}kt in last {v.decel_nm:.0f}nm"
-        mlw = "" if self._plan.weight_kg else " MLW"
-        # Tracks come from the geometry; the headings for them allow for the
-        # wind aloft here, and on final for the airport's wind
-        aloft = self.winds_aloft()
-        wind_here = (
-            aloft.wind(loc.latitude, loc.longitude, loc.altitude_ft) if aloft else None
-        )
-        speed = ground_speed or 0
-
-        def trk(track, at_airport=False):
-            if at_airport:
-                return track_text(track, wind, loc.variation, s.vapp)
-            return track_text(track, wind_here, loc.variation, speed)
-
-        # Only the legs still to fly
-        parts = []
-        if not direct.done:
-            parts.append(
-                f"{trk(direct.heading_mag)} {direct.distance:.0f}nm, to "
-                f"{v.intercept_alt_ft}ft{descent}{decel}"
-            )
-        if not intercept.done:
-            parts.append(
-                f"JOIN {trk(intercept.heading_mag)} {intercept.distance:.0f}nm at "
-                f"{v.intercept_alt_ft}ft"
-                + (descent if direct.done else "")
-                + f",  {intercept.speed_kt:.0f}kt"
-            )
-        steer = ""
-        if v.steer_mag is not None:
-            side = "right" if v.off_centreline_nm > 0 else "left"
-            steer = (
-                f" · steer {trk(v.steer_mag, at_airport=True)}, "
-                f"{abs(v.off_centreline_nm):.1f}nm {side} of centreline"
-            )
-        parts.append(
-            f"FINAL {trk(final.heading_mag, at_airport=True)} {final.distance:.0f}nm "
-            f"({v.glide_angle:.1f}°) VAPP {s.vapp:.0f} "
-            f"(VLS {s.vls:.0f}{'' if s.vls_from_aircraft else '*'} "
-            f"CONF {'F' if s.conf == 'FULL' else s.conf}, "
-            f"{s.weight_kg / 1000:.1f}t{mlw})"
-            + steer
-        )
-        self._divert_title.set_text(
-            f"{label} {runway.name} · {runway.length_ft}ft"
-            + (f" · {ils}" if ils else "")
-            + f" · {v.total_nm:.0f}nm"
-        )
-        self._divert_legs.set_text("\n".join(f"• {part}" for part in parts))
-        self._draw_divert(v)
-        self._show_divert_progress(v, eta)
-        self.update_divert_path(log=True)
-
-    def _draw_divert(self, v):
-        """Dashed route and its turn points on the map, None to remove them"""
-        for layer in self._divert_layers:
-            try:
-                self._map.leaflet.remove_layer(layer)
-            except Exception:
-                logger.debug("Could not remove divert layer")
-        self._divert_layers = []
-        if v is None:
-            return
-        self._divert_layers.append(
-            self._map.leaflet.generic_layer(
-                name="polyline",
-                args=[
-                    v.points,
-                    {"color": "orange", "weight": 3, "dashArray": "8 6"},
-                ],
-            )
-        )
-        for point, name in zip(v.points[1:], v.point_labels):
-            marker = self._map.leaflet.marker(latlng=point)
-            marker.run_method(":setIcon", ICON_DIAMOND("orange"))
-            marker.run_method("bindTooltip", name, TOOLTIP_OPTIONS)
-            self._divert_layers.append(marker)
-
-    def update_enroute(self):
-        """Winds aloft and cruise hazards along the current plan: one line of
-        text and a progress bar with the aircraft's position"""
-        plan = self._plan.current
-        if not plan:
-            self._enroute_weather.set_text("")
-            self._fuel.set_route(None, [])
-            if not self._divert_target:
-                self._show_progress(None, None, 0, None, [])
-            return
-        path = path_waypoints(plan)
-        points = route_points(path, step=5)
-        winds = self.winds_aloft()
-        wind = enroute_wind(points, winds) if winds else None
-        self._fuel.set_route((route_length(path), wind.component if wind else 0.0), points)
-        self._fuel.update()
-        hazards = enroute_hazards(points, self.metar_stations(), self.metar)
-        hazard = max(hazards, key=lambda h: h.challenge.score, default=None)
-        text = enroute_text(wind, hazard) or "N/A"
-        self._enroute_weather.set_text(f"Enroute: {text}")
-        self._enroute_weather.style(
-            f"color: {severity_colour(hazard.challenge.score if hazard else 0)}"
-        )
-        loc = self._plan.location
-        position = position_along(points, loc.latitude, loc.longitude)
-        if not self._divert_target:
-            self._show_progress(plan, position, route_length(path), wind, hazards)
-
-    def _eta_text(self, minutes, estimate=False):
-        """e.g. "ETA 42 min (14:35Z)", the time from the sim's zulu clock"""
-        text = f"ETA {'~' if estimate else ''}{minutes:.0f} min"
-        if self._plan.time is not None:
-            arrival = (self._plan.time + minutes * 60) % 86400
-            text += f" ({int(arrival // 3600):02d}:{int(arrival % 3600 // 60):02d}Z)"
-        return text + (", block estimate" if estimate else "")
-
-    def _plan_eta(self, remaining_nm, on_route, failed=()):
-        """ETA at the current ground speed once the aircraft is on the route
-        and above MIN_ETA_SPEED_KT; otherwise, as on the ground or before
-        joining, the planner's block time for the distance left. With failed
-        procedures the distance misses their legs, so it is marked with a *."""
-        speed = self._plan.location.groundspeed
-        speed_kt = speed * 1.943844 if speed else 0
-        if on_route and speed_kt >= MIN_ETA_SPEED_KT:
-            text = self._eta_text(remaining_nm / speed_kt * 60)
-        else:
-            text = self._eta_text(block_minutes(remaining_nm), estimate=True)
-        if failed:
-            text = f"{text}*\n* without {', '.join(failed)}, which could not be loaded"
-        return text
-
-    def _show_progress(self, plan, position, total, wind, hazards):
-        """Redraw the route progress bar when anything on it has changed"""
-
-        def where(along):
-            if position is None:
-                return f"at {along:.0f}nm"
-            ahead = along - position
-            return f"{abs(ahead):.0f}nm {'ahead' if ahead >= 0 else 'behind'}"
-
-        def percent(along):
-            return 0 if not total else max(0, min(100, 100 * along / total))
-
-        markers = [
-            (
-                percent(h.along),
-                h.challenge.icon,
-                severity_colour(h.challenge.score),
-                f"{h.challenge.notes} {h.station}, {where(h.along)}",
-            )
-            for h in hazards
-        ]
-        if wind and wind.max_speed:
-            markers.append(
-                (
-                    percent(wind.max_along),
-                    "▼",
-                    "white",
-                    f"max wind {wind.max_direction:03.0f}/{wind.max_speed:.0f}, "
-                    f"{where(wind.max_along)}",
-                )
-            )
-        filled = percent(position) if position is not None else 0
-        self._draw_progress(
-            plan and plan.file_path,
-            plan.ADEP if plan else "",
-            plan.ADES if plan else "",
-            filled,
-            f"{position:.0f} / {total:.0f} nm"
-            if plan and position is not None
-            else f"{total:.0f} nm" if plan else "",
-            markers,
-            tip=(
-                self._plan_eta(
-                    max(0, total - (position or 0)),
-                    position is not None,
-                    plan.failed_procedures,
-                )
-                if plan
-                else ""
-            ),
-        )
-
-    def _show_divert_progress(self, v, eta):
-        """The bar as progress from where the diversion started to the runway,
-        with the intercept and final marked"""
-        icao, _, runway = self._divert_target
-        if self._divert_total is None or v.total_nm > self._divert_total:
-            self._divert_total = v.total_nm
-        total = self._divert_total
-        flown = total - v.total_nm
-
-        def percent(along):
-            return 0 if not total else max(0, min(100, 100 * along / total))
-
-        direct, intercept, final = v.legs
-        # Points still ahead, each with the distance to it on hover
-        markers = []
-        slow_in = direct.distance - v.decel_nm
-        if v.phase == "direct" and v.decel_nm >= 1 and slow_in > 0:
-            markers.append(
-                (
-                    percent(flown + slow_in),
-                    "▼",
-                    "white",
-                    f"SLOW {slow_in:.0f}nm: slow to {direct.speed_kt:.0f}kt "
-                    f"from here, {v.decel_nm:.0f}nm before the JOIN point",
-                )
-            )
-        if v.phase == "direct":
-            markers.append(
-                (
-                    percent(flown + direct.distance),
-                    "◆",
-                    "orange",
-                    f"JOIN {direct.distance:.0f}nm: turn to "
-                    f"{intercept.heading_mag:03.0f}°",
-                )
-            )
-        if v.phase != "final":
-            to_final = direct.distance + intercept.distance
-            markers.append(
-                (
-                    percent(flown + to_final),
-                    "◆",
-                    "orange",
-                    f"FINAL {to_final:.0f}nm: {final.heading_mag:03.0f}° at "
-                    f"{v.intercept_alt_ft}ft",
-                )
-            )
-        self._draw_progress(
-            ("divert", icao, runway.name),
-            "DIV",
-            icao,
-            percent(flown),
-            f"{flown:.0f} / {total:.0f} nm",
-            markers,
-            tip=eta,
-        )
-
-    def _draw_progress(self, owner, left, right, filled, text, markers, tip=""):
-        """Redraw the progress bar when anything on it has changed; tip is
-        hover text for the distance, which is bold when it has one"""
-        key = (owner, round(filled), tuple(markers), tip)
-        if key == self._progress_key:
-            return
-        self._progress_key = key
-
-        self._progress_dep.set_text(left)
-        self._progress_arr.set_text(right)
-        self._progress_text.set_text(text)
-        self._progress_text.clear()
-        if tip:
-            self._progress_text.classes(add="font-bold")
-            with self._progress_text:
-                ui.tooltip(tip).style("font-size: 0.85rem; white-space: pre-line")
-        else:
-            self._progress_text.classes(remove="font-bold")
-        self._progress_bar.clear()
-        with self._progress_bar:
-            ui.element("div").style(
-                "position: absolute; left: 0; top: 0; bottom: 0; "
-                f"width: {filled:.1f}%; background: #2196f3; border-radius: 4px"
-            )
-            for left, icon, colour, tip in markers:
-                with ui.label(icon).style(
-                    f"position: absolute; left: {left:.1f}%; top: -9px; "
-                    f"transform: translateX(-50%); color: {colour}; "
-                    "font-size: 13px; line-height: 1; cursor: default"
-                ):
-                    ui.tooltip(tip).style("font-size: 0.85rem")
 
     async def init_mcdu(self, element):
         with disable(element):
@@ -949,17 +565,6 @@ class UI:
             )
             await self._takeoff.update_mcdu_perf()
             await self._plan.mcdu_fpln()
-
-    def _use_divert_runway(self, runway, approach):
-        """Divert to another runway at the same airport, its vectors planned
-        afresh"""
-        icao, label, _ = self._divert_target
-        end = next((r for r in self._divert.runways(icao) if r.name == runway), None)
-        if end is None:
-            ui.notify(f"{icao} {runway} is not in the sim's apt.dat", type="warning")
-            return
-        self.start_divert(icao, label, end, approach)
-        self._landing.show()
 
     async def _use_departure(self, runway, sid):
         """Show the departure with runway and sid (NAME or NAME.TRANS, "" for
@@ -1017,45 +622,10 @@ class UI:
         self._map.draw_route()
         self._landing.show()
 
-    def update_divert_path(self, log=False):
-        """Height against the glide path under the legs once on final,
-        coloured by how far off it is; log writes its inputs to the log"""
-        if not self._divert_target:
-            return
-        loc = self._plan.location
-        if loc.latitude is None or self._divert_phase != "final":
-            self._divert_path.set_text("")
-            return
-        runway = self._divert_target[2]
-        check = glide_check(
-            loc.latitude,
-            loc.longitude,
-            loc.altitude_ft,
-            loc.groundspeed * 1.943844 if loc.groundspeed else None,
-            runway,
-        )
-        self._divert_path.set_text(f"{runway.name} {check.text}")
-        if abs(check.off) < ON_PATH_FT * 3:
-            colour = "#4caf50"
-        elif abs(check.off) < WELL_OFF_PATH_FT:
-            colour = "#ffc107"
-        else:
-            colour = "#f44336"
-        self._divert_path.style(f"color: {colour}")
-        if log:
-            true_ft = (loc.elevation or 0) * 3.28084
-            logger.info(
-                f"Divert path {runway.name}: altimeter "
-                f"{loc.indicated_ft if loc.indicated_ft is not None else '-'}ft, "
-                f"above sea level {true_ft:.0f}ft, runway {runway.elevation_ft}ft, "
-                f"{check.distance:.1f}nm, path {check.path:.0f}ft above, "
-                f"{check.where}"
-            )
-
     def update_weather(self):
         # While diverting the arrival side shows the diversion airport
-        if self._divert_target:
-            icao, _, runway = self._divert_target
+        if self._tracker.target:
+            icao, _, runway = self._tracker.target
             self._show_arrival_weather(icao, self.metar(icao), runway.name)
         if not self._plan.current:
             return
@@ -1073,7 +643,7 @@ class UI:
             self.dep_time.set_text(f"{self._plan.current.ADEP} --:--")
             self.dep_weather.content = "N/A"
             self.dep_icons.set_text("")
-        if not self._divert_target:
+        if not self._tracker.target:
             self._show_arrival_weather(
                 self._plan.current.ADES,
                 self._plan.weather_des,
@@ -1125,9 +695,9 @@ class UI:
         """The arrival the arrival line, landing popup and charts show: the
         diversion's while diverting, which has no STAR, else arrival()"""
         plan = self.arrival()
-        if not plan or not self._divert_target:
+        if not plan or not self._tracker.target:
             return plan
-        icao, label, runway = self._divert_target
+        icao, label, runway = self._tracker.target
         return replace(
             plan,
             ADES=icao,
@@ -1136,7 +706,7 @@ class UI:
             DESRWY_LENGTH=runway.length_ft,
             STAR=None,
             STARTRANS=None,
-            APP=self._divert_approach,
+            APP=self._tracker.approach,
             APPTRANS=None,
             star_proc=None,
             app_proc=None,
@@ -1205,7 +775,7 @@ class UI:
         plan = self.shown_arrival()
         _, (arr_start, app, des_rwy, arr_end) = plan_detail(plan)
         # Diverting, the line names the diversion airport in the divert colour
-        if self._divert_target:
+        if self._tracker.target:
             arr_start = f"DIVERT {plan.ADES} ·"
             self._plan_arr.style(f"color: {DIVERT_COLOUR}")
         else:
@@ -1225,7 +795,7 @@ class UI:
         else:
             self._plan_des_rwy.style("color: inherit").classes(remove="font-bold")
         planned = self._plan.current
-        changed = not self._divert_target and arrival_fields(plan) != arrival_fields(planned)
+        changed = not self._tracker.target and arrival_fields(plan) != arrival_fields(planned)
         self._plan_arr_changed.set_visibility(changed)
         if changed:
             _, (start, app, rwy, _) = plan_detail(planned)
@@ -1239,7 +809,7 @@ class UI:
         await self._plan.load_plan(value)
         self._spinner.set_visibility(False)
         self.update_weather()
-        self.update_enroute()
+        self._progress.update_enroute()
 
         if not self._plan.current:
             return
