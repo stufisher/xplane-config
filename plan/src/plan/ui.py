@@ -696,32 +696,6 @@ class UI:
                                         "white-space: pre-line; font-size: 0.85rem"
                                     )
                                 self._plan_arr_changed.set_visibility(False)
-                            with ui.row().classes("w-full gap-x-1 gap-y-0"):
-                                ui.label("FUEL")
-                                # Fuel on board, red when short of the block
-                                self._fuel_fob = ui.label("FOB -")
-                                ui.label("·")
-                                # Block, or in flight the fuel expected at the
-                                # destination, red when short; a click shows
-                                # the tanks, the fuel plan and loading
-                                self._fuel_line = (
-                                    ui.label("BLOCK -")
-                                    .classes("cursor-pointer underline")
-                                    .on("click", self.show_fuel)
-                                )
-                                # The alternate on the fuel line, as it feeds the block
-                                ui.label("·")
-                                ui.label("ALTN")
-                                # A click picks another alternate
-                                self._altn_line = (
-                                    ui.label("-")
-                                    .classes("cursor-pointer underline")
-                                    .on("click", self.show_alternate)
-                                )
-                                with self._altn_line:
-                                    self._altn_tip = ui.tooltip("").style(
-                                        "white-space: pre-line; font-size: 0.85rem"
-                                    )
                         with ui.button_group().classes("shrink-0"):
                             mcdu_init_button = ui.button(
                                 icon="computer",
@@ -747,6 +721,35 @@ class UI:
                             )
                             ground_button.tooltip(
                                 "Ground services: chocks, power, doors, jetway, pushback"
+                            )
+                    # Fuel and the alternate across the full width, under the buttons
+                    with ui.row().classes("w-full gap-x-1 gap-y-0").style(
+                        "font-size: 0.85rem; flex: none"
+                    ):
+                        ui.label("FUEL")
+                        # Fuel on board, red when short of the block
+                        self._fuel_fob = ui.label("FOB -")
+                        ui.label("·")
+                        # Block, or in flight the fuel expected at the
+                        # destination, red when short; a click shows
+                        # the tanks, the fuel plan and loading
+                        self._fuel_line = (
+                            ui.label("BLOCK -")
+                            .classes("cursor-pointer underline")
+                            .on("click", self.show_fuel)
+                        )
+                        # The alternate on the fuel line, as it feeds the block
+                        ui.label("·")
+                        ui.label("ALTN")
+                        # A click picks another alternate
+                        self._altn_line = (
+                            ui.label("-")
+                            .classes("cursor-pointer underline")
+                            .on("click", self.show_alternate)
+                        )
+                        with self._altn_line:
+                            self._altn_tip = ui.tooltip("").style(
+                                "white-space: pre-line; font-size: 0.85rem"
                             )
                     with Row().classes("flex-nowrap items-center").style("flex: none"):
                         self._route = ui.input("Route", value="").classes("flex-1")
