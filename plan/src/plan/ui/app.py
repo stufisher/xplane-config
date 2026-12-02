@@ -12,6 +12,7 @@ from nicegui import Client, ui, app, run
 from ..core.plan import Plan
 from ..core.apt import APT
 from ..briefing.in_use import RouteInUse
+from ..briefing.lines import RouteLines
 from ..briefing.weather import WeatherBoxes
 from ..alternate.panel import AlternatePanel
 from ..planner.generate import Generator
@@ -20,14 +21,7 @@ from ..route.divert_view import DivertDialog
 from ..route.progress import RouteProgress
 from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
-from ..planner.generate_view import (
-    PlannerDialog,
-    CHANGE_COLOUR,
-    approach_colour,
-    approach_tip,
-    wind_tip,
-)
-from ..core.weather import metar_wind
+from ..planner.generate_view import PlannerDialog
 from ..core.grib import WindsAloft, latest_grib
 from ..core.places import download_missing
 from ..map.view import MapView
@@ -38,11 +32,6 @@ from ..touchdown.popup import LandingScore
 from ..fuel.panel import FuelPanel
 from ..ground.dialog import GroundDialog
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
-from .style import (
-    DIVERT_COLOUR,
-    OVERRIDE_COLOUR,
-)
-from .text import arrival_fields, plan_detail
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
 
 APPROACH_HELP = """
@@ -119,6 +108,17 @@ class UI:
         # Departure and arrival METARs
         self._weather = WeatherBoxes(
             self._plan, self._in_use, self.metar, lambda: self._tracker.target
+        )
+        # DEP and ARR lines
+        self._lines = RouteLines(
+            self._plan,
+            self._generator,
+            self._in_use,
+            self.metar,
+            lambda: self._tracker.target,
+            lambda: self._takeoff.show(),
+            lambda: self._charts.show(choose=False),
+            lambda: self._landing.show(),
         )
         # Charts popup
         self._charts = ChartPanel(
@@ -283,67 +283,7 @@ class UI:
                     with Row().classes("items-start").style("flex: none"):
                         # The text wraps beside the buttons rather than pushing
                         # them onto a line of their own
-                        with ui.column().classes("flex-1 min-w-0 gap-0").style(
-                            "font-size: 0.85rem;"
-                        ):
-                            # Bold marks the labels with a hover tooltip
-                            with ui.row().classes("w-full gap-x-1 gap-y-0"):
-                                self._plan_dep = ui.label("")
-                                # Red when the wind favours another runway; a
-                                # click shows the takeoff and lets another
-                                # runway and SID be chosen
-                                self._plan_dep_rwy = (
-                                    ui.label("")
-                                    .classes("cursor-pointer underline")
-                                    .on("click", self._takeoff.show)
-                                )
-                                with self._plan_dep_rwy:
-                                    # Every runway's wind
-                                    self._plan_dep_tip = ui.tooltip("").style(
-                                        "white-space: pre-line; font-size: 0.85rem"
-                                    )
-                                self._plan_dep_end = ui.label("")
-                                # Marks a departure changed in the takeoff popup
-                                self._plan_dep_changed = ui.label("↻").style(
-                                    f"color: {OVERRIDE_COLOUR}"
-                                )
-                                with self._plan_dep_changed:
-                                    self._plan_dep_changed_tip = ui.tooltip("").style(
-                                        "white-space: pre-line; font-size: 0.85rem"
-                                    )
-                                self._plan_dep_changed.set_visibility(False)
-                            with ui.row().classes("w-full gap-x-1 gap-y-0"):
-                                self._plan_arr = ui.label("")
-                                # A click opens the approach chart
-                                self._plan_app = (
-                                    ui.label("")
-                                    .classes("font-bold cursor-pointer underline")
-                                    .on("click", lambda: self._charts.show(choose=False))
-                                )
-                                with self._plan_app:
-                                    # Every runway's wind and approaches
-                                    self._plan_app_tip = ui.tooltip("").style(
-                                        "white-space: pre-line; font-size: 0.85rem"
-                                    )
-                                ui.label("·")
-                                # Red when the wind favours another runway; a
-                                # click shows the landing and lets another
-                                # runway and approach be chosen
-                                self._plan_des_rwy = (
-                                    ui.label("")
-                                    .classes("cursor-pointer underline")
-                                    .on("click", self._landing.show)
-                                )
-                                self._plan_arr_end = ui.label("")
-                                # Marks an arrival changed in the landing popup
-                                self._plan_arr_changed = ui.label("↻").style(
-                                    f"color: {OVERRIDE_COLOUR}"
-                                )
-                                with self._plan_arr_changed:
-                                    self._plan_arr_changed_tip = ui.tooltip("").style(
-                                        "white-space: pre-line; font-size: 0.85rem"
-                                    )
-                                self._plan_arr_changed.set_visibility(False)
+                        self._lines.build()
                         with ui.button_group().classes("shrink-0"):
                             mcdu_init_button = ui.button(
                                 icon="computer",
@@ -526,7 +466,7 @@ class UI:
         self._plan.live_weather = live
         self._weather.update()
         self._progress.update_enroute()
-        self.update_arrival()
+        self._lines.update()
 
     async def _background_task(self):
         if self._plan.live_weather:
@@ -534,7 +474,7 @@ class UI:
         self._weather.update()
         self._progress.update_enroute()
         self._tracker.update()
-        self.update_arrival()
+        self._lines.update()
         await self._alternate.refresh()
 
     async def open_divert(self):
@@ -546,7 +486,7 @@ class UI:
         self._weather.update()
         if not self._tracker.target:
             self._progress.update_enroute()
-        self.update_arrival()
+        self._lines.update()
 
     async def init_mcdu(self, element):
         with disable(element):
@@ -570,7 +510,7 @@ class UI:
             name, _, trans = (sid or "").partition(".")
             fields = {"DEPRWY": runway, "SID": name or None, "SIDTRANS": trans or None}
         await self._in_use.set_variant(fields)
-        self.update_arrival()
+        self._lines.update()
         self._weather.update()
         self._map.draw_route()
         await self._takeoff.show()
@@ -598,7 +538,7 @@ class UI:
                 "STARTRANS": trans or None,
             }
         await self._in_use.set_variant(fields)
-        self.update_arrival()
+        self._lines.update()
         self._weather.update()
         self._map.draw_route()
         self._landing.show()
@@ -614,76 +554,6 @@ class UI:
         minutes, seconds = divmod(remain, 60)
         self._time_label.set_text(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
 
-    def update_departure(self):
-        """Departure line: the runway red when the wind favours another, and
-        a mark when the departure was changed in the takeoff popup"""
-        plan = self._in_use.arrival()
-        if not plan:
-            return
-        (dep_start, dep_rwy, dep_end), _ = plan_detail(plan)
-        self._plan_dep.set_text(dep_start)
-        self._plan_dep_rwy.set_text(dep_rwy)
-        self._plan_dep_end.set_text(dep_end)
-        self._plan_dep_tip.set_text(
-            wind_tip(
-                self._generator.runway_approaches(plan.ADEP), metar_wind(self.metar(plan.ADEP))
-            )
-        )
-        if self._in_use.departure_change(plan):
-            self._plan_dep_rwy.style(f"color: {CHANGE_COLOUR}").classes("font-bold")
-        else:
-            self._plan_dep_rwy.style("color: inherit").classes(remove="font-bold")
-        planned = self._plan.current
-        changed = (plan.DEPRWY, plan.SID, plan.SIDTRANS) != (
-            planned.DEPRWY,
-            planned.SID,
-            planned.SIDTRANS,
-        )
-        self._plan_dep_changed.set_visibility(changed)
-        if changed:
-            (start, rwy, end), _ = plan_detail(planned)
-            self._plan_dep_changed_tip.set_text(
-                f"Changed for the weather, in plan only\nPlanned: {start} {rwy} {end}"
-            )
-
-    def update_arrival(self):
-        """Arrival line: approach coloured by its type, from ILS (green) to
-        manual (red), the runway red when the wind now favours another, and a
-        mark when the arrival was changed in the landing popup"""
-        if not self._plan.current:
-            return
-        self.update_departure()
-        plan = self._in_use.shown()
-        _, (arr_start, app, des_rwy, arr_end) = plan_detail(plan)
-        # Diverting, the line names the diversion airport in the divert colour
-        if self._tracker.target:
-            arr_start = f"DIVERT {plan.ADES} ·"
-            self._plan_arr.style(f"color: {DIVERT_COLOUR}")
-        else:
-            self._plan_arr.style("color: inherit")
-        wind = metar_wind(self.metar(plan.ADES))
-        approach = self._generator.approach_class(plan.ADES, plan.APP)
-        self._plan_arr.set_text(arr_start)
-        self._plan_app.set_text(f"{app} {approach.kind}" if plan.APP else approach.kind)
-        self._plan_app.style(f"color: {approach_colour(approach.tier)}")
-        self._plan_app_tip.set_text(
-            approach_tip(self._generator.runway_approaches(plan.ADES), wind)
-        )
-        self._plan_des_rwy.set_text(des_rwy)
-        self._plan_arr_end.set_text(arr_end)
-        if self._in_use.runway_change(plan):
-            self._plan_des_rwy.style(f"color: {CHANGE_COLOUR}").classes("font-bold")
-        else:
-            self._plan_des_rwy.style("color: inherit").classes(remove="font-bold")
-        planned = self._plan.current
-        changed = not self._tracker.target and arrival_fields(plan) != arrival_fields(planned)
-        self._plan_arr_changed.set_visibility(changed)
-        if changed:
-            _, (start, app, rwy, _) = plan_detail(planned)
-            self._plan_arr_changed_tip.set_text(
-                f"Changed for the weather, in plan only\nPlanned: {start} {app} · {rwy}"
-            )
-
     async def select_plan(self, value):
         self._takeoff.reset_wet()
         self._spinner.set_visibility(True)
@@ -695,7 +565,7 @@ class UI:
         if not self._plan.current:
             return
 
-        self.update_arrival()
+        self._lines.update()
         await self._alternate.update()
 
         self._cruise_alt.value = self._plan.cruise
