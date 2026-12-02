@@ -49,3 +49,12 @@ def track_text(track_mag, wind, variation, airspeed_kt):
     heading = wind_heading(track_mag, wind, variation, airspeed_kt)
     hdg = f" (H{heading:03.0f}°)" if heading is not None else ""
     return f"{track_mag:03.0f}°{hdg}"
+
+
+def arrival_fields(plan):
+    return (plan.DESRWY, plan.APP, plan.APPTRANS, plan.STAR, plan.STARTRANS)
+
+
+def route_fields(plan):
+    """The departure and arrival choices a plan copy can change"""
+    return (plan.DEPRWY, plan.SID, plan.SIDTRANS) + arrival_fields(plan)

@@ -39,12 +39,9 @@ from ..planner.enroute import (
 from ..planner.generate_view import (
     PlannerDialog,
     CHANGE_COLOUR,
-    approach_text,
     approach_colour,
-    planned_landing,
     approach_tip,
     wind_tip,
-    runway_change_text,
     severity_colour,
 )
 from ..core.weather import HAZARD_ICONS, challenge, is_wet, metar_wind
@@ -54,7 +51,7 @@ from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
 from ..map.view import MapView
 from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
-from ..landing.landing_view import landing_svg
+from ..landing.dialog import LandingDialog
 from ..touchdown.popup import LandingScore
 from ..fuel.panel import FuelPanel
 from ..ground.dialog import GroundDialog
@@ -63,7 +60,7 @@ from .style import (
     DIVERT_COLOUR,
     OVERRIDE_COLOUR,
 )
-from .text import plan_detail, track_text, weather_text
+from .text import arrival_fields, plan_detail, route_fields, track_text, weather_text
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
 
 APPROACH_HELP = """
@@ -104,15 +101,6 @@ httpx_logger.setLevel(logging.WARNING)
 
 
 
-
-
-def _arrival_fields(plan):
-    return (plan.DESRWY, plan.APP, plan.APPTRANS, plan.STAR, plan.STARTRANS)
-
-
-def _route_fields(plan):
-    """The departure and arrival choices a plan copy can change"""
-    return (plan.DEPRWY, plan.SID, plan.SIDTRANS) + _arrival_fields(plan)
 
 
 class UI:
@@ -157,6 +145,18 @@ class UI:
             self._generator,
             self.metar,
             lambda: self._divert_target[0] if self._divert_target else None,
+        )
+        # Landing popup for the arrival runway
+        self._landing = LandingDialog(
+            self._plan,
+            self._generator,
+            self.metar,
+            self.shown_arrival,
+            lambda: self._divert_target is not None,
+            self._runway_change,
+            self._use_arrival,
+            self._use_divert_runway,
+            lambda: self._landing_score.last,
         )
         # ALTN on the fuel line and its popup
         self._alternate = AlternatePanel(
@@ -333,7 +333,7 @@ class UI:
                                 self._plan_des_rwy = (
                                     ui.label("")
                                     .classes("cursor-pointer underline")
-                                    .on("click", self.show_landing)
+                                    .on("click", self._landing.show)
                                 )
                                 self._plan_arr_end = ui.label("")
                                 # Marks an arrival changed in the landing popup
@@ -464,13 +464,7 @@ class UI:
             ui.markdown(APPROACH_HELP)
         self._takeoff.build()
         self._charts.build()
-        with ui.dialog() as self._landing_dialog:
-            # Scrolls rather than clipping when the app window is short
-            self._landing_card = (
-                ui.card()
-                .classes("gap-1 no-wrap")
-                .style("max-height: calc(100vh - 48px); overflow-y: auto")
-            )
+        self._landing.build()
         self._divert_dialog = DivertDialog(
             self._divert,
             self._generator,
@@ -956,154 +950,6 @@ class UI:
             await self._takeoff.update_mcdu_perf()
             await self._plan.mcdu_fpln()
 
-    def show_landing(self):
-        """Landing at the current weight, in the landing config the LDG FLAP 3
-        switch selects, on the runway chosen at the top; it starts on the
-        arrival in use and Use makes the choice that arrival"""
-        plan = self.shown_arrival()
-        if not plan or not plan.DESRWY:
-            return
-        diverting = self._divert_target is not None
-        change = self._runway_change(plan)
-        runways = self._generator.runway_approaches(plan.ADES)
-
-        def approach_options(rwy):
-            return {
-                name: approach_text(name, cls) for name, cls in runways.get(rwy, []) if name
-            } or {None: "Visual"}
-
-        def star_key(name, trans):
-            return f"{name}.{trans}" if name and trans else name or ""
-
-        def star_options(rwy):
-            """STARs to rwy, with the planned one kept and "" for none"""
-            keys = [star_key(n, t) for n, t in self._generator.star_choices(plan.ADES, rwy)]
-            current = star_key(plan.STAR, plan.STARTRANS)
-            if rwy == plan.DESRWY and current and current not in keys:
-                keys.insert(0, current)
-            return {"": "No STAR", **{k: k for k in keys}}
-
-        def default_star(rwy):
-            """The STAR joining the planned route to rwy"""
-            planned = self._plan.current
-            if rwy == plan.DESRWY:
-                return star_key(plan.STAR, plan.STARTRANS)
-            return star_key(
-                *self._generator.star_for(
-                    planned.ADES,
-                    planned.DESRWY,
-                    rwy,
-                    planned.STAR,
-                    planned.STARTRANS,
-                    [w.name for w in planned.waypoints],
-                )
-            )
-
-        self._landing_card.clear()
-        with self._landing_card:
-            title = ui.label("").classes("text-base")
-            if change:
-                ui.label(
-                    runway_change_text(plan, change, metar_wind(self.metar(plan.ADES)))
-                ).classes("text-xs").style(f"white-space: pre-line; color: {CHANGE_COLOUR}")
-            with ui.row().classes("w-full items-center no-wrap"):
-                runway_select = ui.select(
-                    {rwy: rwy for rwy in runways} or {plan.DESRWY: plan.DESRWY},
-                    value=plan.DESRWY,
-                    label="Runway",
-                ).props("dense")
-                options = approach_options(plan.DESRWY)
-                approach_select = (
-                    ui.select(
-                        options,
-                        value=plan.APP if plan.APP in options else next(iter(options)),
-                        label="Approach",
-                    )
-                    .props("dense")
-                    .style("min-width: 180px")
-                )
-            stars = star_options(plan.DESRWY)
-            star_select = (
-                ui.select(stars, value=star_key(plan.STAR, plan.STARTRANS), label="STAR")
-                .props("dense")
-                .style("min-width: 180px")
-            )
-            # A diversion is flown on vectors, without a STAR
-            star_select.set_visibility(not diverting)
-            with ui.column().classes("gap-0 shrink-0"):
-                # Built by landing_svg from numbers and escaped text; inline, so
-                # a change replaces the markup without reloading an image
-                ldg_svg = ui.html("", sanitize=False).style("width: 400px")
-                ldg_missing = ui.label("")
-                ldg_missing.set_visibility(False)
-
-            def draw():
-                """The landing on the selected runway"""
-                runway = runway_select.value
-                title.set_text(f"{plan.ADES} {runway} landing")
-                planned = planned_landing(
-                    self._generator,
-                    plan.ADES,
-                    runway,
-                    self.metar(plan.ADES),
-                    self._plan.weight_kg or a20n.mlw,
-                    self._plan.landing_conf,
-                    self._plan.landing_vls,
-                )
-                if planned is None:
-                    ldg_missing.set_text(f"{runway} is not in the sim's apt.dat")
-                    ldg_missing.set_visibility(True)
-                    ldg_svg.set_visibility(False)
-                    return
-                ldg_flap_3 = self._plan.landing_conf == "3"
-                ldg_svg.set_content(landing_svg(planned, ldg_flap_3, self._landing_score.last))
-                ldg_svg.set_visibility(True)
-                ldg_missing.set_visibility(False)
-
-            def runway_picked():
-                rwy = runway_select.value
-                options = approach_options(rwy)
-                approach_select.set_options(options, value=next(iter(options)))
-                stars = star_options(rwy)
-                star = default_star(rwy)
-                star_select.set_options(stars, value=star if star in stars else "")
-                draw()
-
-            def take_proposal():
-                runway_select.value = change.runway
-                options = approach_options(change.runway)
-                approach_select.set_options(
-                    options,
-                    value=change.approach if change.approach in options else next(iter(options)),
-                )
-
-            runway_select.on_value_change(runway_picked)
-            with ui.row().classes("gap-1"):
-                if change:
-                    ui.button("Proposed", on_click=take_proposal).props("outline dense")
-                if diverting:
-                    ui.button(
-                        "Use",
-                        on_click=lambda: self._use_divert_runway(
-                            runway_select.value, approach_select.value
-                        ),
-                    ).props("dense")
-                else:
-                    ui.button(
-                        "Use",
-                        on_click=lambda: self._use_arrival(
-                            runway_select.value, approach_select.value, star_select.value
-                        ),
-                    ).props("dense")
-                    reset = ui.button(
-                        "Reset to plan", on_click=lambda: self._use_arrival(None, None, None)
-                    )
-                    reset.props("flat dense")
-                    reset.set_enabled(_arrival_fields(plan) != _arrival_fields(self._plan.current))
-                ui.button("Close", on_click=self._landing_dialog.close).props("flat dense")
-            draw()
-        self._landing_dialog.open()
-
     def _use_divert_runway(self, runway, approach):
         """Divert to another runway at the same airport, its vectors planned
         afresh"""
@@ -1113,7 +959,7 @@ class UI:
             ui.notify(f"{icao} {runway} is not in the sim's apt.dat", type="warning")
             return
         self.start_divert(icao, label, end, approach)
-        self.show_landing()
+        self._landing.show()
 
     async def _use_departure(self, runway, sid):
         """Show the departure with runway and sid (NAME or NAME.TRANS, "" for
@@ -1138,7 +984,7 @@ class UI:
         if all(getattr(base, k) == v for k, v in fields.items()):
             return
         variant = await self._plan.with_fields(base, **fields)
-        if _route_fields(variant) == _route_fields(planned):
+        if route_fields(variant) == route_fields(planned):
             self._arrival_overrides.pop(planned.file_path, None)
         else:
             self._arrival_overrides[planned.file_path] = variant
@@ -1169,7 +1015,7 @@ class UI:
         self.update_arrival()
         self.update_weather()
         self._map.draw_route()
-        self.show_landing()
+        self._landing.show()
 
     def update_divert_path(self, log=False):
         """Height against the glide path under the legs once on final,
@@ -1379,7 +1225,7 @@ class UI:
         else:
             self._plan_des_rwy.style("color: inherit").classes(remove="font-bold")
         planned = self._plan.current
-        changed = not self._divert_target and _arrival_fields(plan) != _arrival_fields(planned)
+        changed = not self._divert_target and arrival_fields(plan) != arrival_fields(planned)
         self._plan_arr_changed.set_visibility(changed)
         if changed:
             _, (start, app, rwy, _) = plan_detail(planned)
