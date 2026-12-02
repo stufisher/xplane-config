@@ -11,7 +11,27 @@ FLAP_LEVER_DREF = "AirbusFBW/FlapRequestPos,0"
 ENG_ANTI_ICE_DREFS = ["AirbusFBW/ENG1AISwitch,0", "AirbusFBW/ENG2AISwitch,0"]
 # FCU selected altitude, ft, as the FCU panel reads it
 FCU_ALT_DREF = "sim/cockpit2/autopilot/altitude_dial_ft,0"
-SUBSCRIPTIONS = [PITCH_TRIM_DREF, FLAP_LEVER_DREF, *ENG_ANTI_ICE_DREFS, FCU_ALT_DREF]
+# PFD S and F speeds, kt; the PFD shows S in CONF 1 and F in CONF 2 and 3
+S_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VS_value,0"
+F_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VF_value,0"
+# Indicated airspeed, kt, the captain's PFD; groundspeed differs by the wind
+IAS_DREF = "sim/cockpit2/gauges/indicators/airspeed_kts_pilot,0"
+SUBSCRIPTIONS = [
+    PITCH_TRIM_DREF,
+    FLAP_LEVER_DREF,
+    *ENG_ANTI_ICE_DREFS,
+    FCU_ALT_DREF,
+    S_SPEED_DREF,
+    F_SPEED_DREF,
+    IAS_DREF,
+]
+# The plan values shown from the sim alone: (label, dataref, when the PFD
+# shows it, whether the IAS must be at or above it)
+SIM_SPEEDS = {
+    # Flaps retract at or above S
+    "s_speed": ("S speed", S_SPEED_DREF, "CONF 1", True),
+    "f_speed": ("F speed", F_SPEED_DREF, "CONF 2 and 3", False),
+}
 # FCU altitude and the SID's "at" altitude further apart than this, ft, don't match
 ALT_TOLERANCE_FT = 100
 
@@ -112,6 +132,18 @@ def check_anti_ice(metar, eng_anti_ice: bool | None) -> Check:
     return Check(f"No icing conditions in the METAR{oat} · ENG A/I {switch}", True)
 
 
+def show_speed(
+    label: str, kt: float | None, shown_in: str, ias: float | None, minimum: bool
+) -> Check:
+    """A PFD speed with the current IAS; when minimum, green once the IAS is
+    at or above it, else for reference only"""
+    ias_part = "IAS -" if ias is None else f"IAS {ias:.0f}kt"
+    if not kt:
+        return Check(f"{label} - (PFD shows it in {shown_in}) · {ias_part}", None)
+    ok = ias >= kt if minimum and ias is not None else None
+    return Check(f"{label} {kt:.0f}kt · {ias_part}", ok)
+
+
 def eng_anti_ice(plan) -> bool | None:
     """Whether both engines' anti ice is on, None until the sim sends it"""
     values = [plan.dref_value(d) for d in ENG_ANTI_ICE_DREFS]
@@ -132,6 +164,11 @@ def plan_check(name: str | None, plan) -> Check | None:
         route = plan.current
         sid = route.sid_proc if route else None
         return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
+    if name in SIM_SPEEDS:
+        label, dref, shown_in, minimum = SIM_SPEEDS[name]
+        return show_speed(
+            label, plan.dref_value(dref), shown_in, plan.dref_value(IAS_DREF), minimum
+        )
     if name in ("departure_icing", "arrival_icing"):
         route = plan.current
         icao = None if not route else (route.ADEP if name == "departure_icing" else route.ADES)
