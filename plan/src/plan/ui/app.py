@@ -13,9 +13,8 @@ from nicegui import Client, ui, app, background_tasks, events, run
 
 from ..core.plan import Plan
 from ..core.apt import APT
-from ..core.fms import FMSPlan, Waypoint, latlon_to_fms
-from ..alternate.model import Alternate, alternates
-from ..fuel.model import alternate_fl
+from ..core.fms import FMSPlan, latlon_to_fms
+from ..alternate.panel import AlternatePanel
 from ..planner.generate import Generator, block_minutes, nm, reciprocal_runway, runway_heading
 from ..route.divert import (
     ON_PATH_FT,
@@ -186,8 +185,6 @@ PAN_ZOOM_JS = """
 })();
 """
 
-# The alternates are found again this often, for weather changes, s
-ALTERNATES_REFRESH_S = 300
 
 
 def _arrival_fields(plan):
@@ -243,21 +240,22 @@ class UI:
             self.metar,
             lambda: self._divert_target[0] if self._divert_target else None,
         )
+        # ALTN on the fuel line and its popup
+        self._alternate = AlternatePanel(
+            self._plan,
+            self._generator,
+            self._divert,
+            self.metar,
+            self.winds_aloft,
+            lambda: self._fuel.update(),
+        )
         # FUEL line and the fuel popup
         self._fuel = FuelPanel(
             self._plan,
             lambda: self._cruise_alt.value,
-            self.alternate,
-            self._alternate_tailwind,
+            self._alternate.alternate,
+            self._alternate.tailwind,
         )
-        # Suitable alternates for a destination, nearest first, the ICAO they
-        # were found for, and the one picked in the alternate popup by plan
-        # file, none following the nearest
-        self._alternates: list[Alternate] = []
-        self._alternates_for = None
-        self._alternate_picks: dict[str, Alternate] = {}
-        # When the alternates were last found, monotonic s
-        self._alternates_at = 0.0
         # (ICAO, approach) -> its missed approach and holds as map waypoints,
         # None while being read
         self._missed_paths: dict[tuple[str, str], tuple | None] = {}
@@ -469,16 +467,7 @@ class UI:
                         # The alternate on the fuel line, as it feeds the block
                         ui.label("·")
                         ui.label("ALTN")
-                        # A click picks another alternate
-                        self._altn_line = (
-                            ui.label("-")
-                            .classes("cursor-pointer underline")
-                            .on("click", self.show_alternate)
-                        )
-                        with self._altn_line:
-                            self._altn_tip = ui.tooltip("").style(
-                                "white-space: pre-line; font-size: 0.85rem"
-                            )
+                        self._alternate.build()
                     with Row().classes("flex-nowrap items-center").style("flex: none"):
                         self._route = ui.input("Route", value="").classes("flex-1")
                         with ui.button_group().classes("shrink-0"):
@@ -727,9 +716,7 @@ class UI:
         self.update_enroute()
         self.update_divert()
         self.update_arrival()
-        # The weather decides which alternates are suitable
-        stale = time.monotonic() - self._alternates_at > ALTERNATES_REFRESH_S
-        await self.update_alternates(force=stale)
+        await self._alternate.refresh()
 
     async def open_divert(self):
         await self._divert_dialog.open()
@@ -1093,7 +1080,7 @@ class UI:
                 cruise_alt=self._cruise_alt.value,
                 cost=self._code_code.value,
                 plan=self.arrival(),
-                alternate=self.alternate().icao if self.alternate() else None,
+                alternate=self._alternate.alternate().icao if self._alternate.alternate() else None,
             )
             await self.update_mcdu_perf()
             await self._plan.mcdu_fpln()
@@ -1743,113 +1730,6 @@ class UI:
         self._last_location_update_time = now
         self.update_divert_path()
 
-    def alternate(self) -> Alternate | None:
-        """The alternate picked for the current plan, else the nearest
-        suitable one"""
-        plan = self._plan.current
-        if not plan:
-            return None
-        picked = self._alternate_picks.get(plan.file_path)
-        if picked:
-            return picked
-        return self._alternates[0] if self._alternates else None
-
-    def _alternate_tailwind(self, altn: Alternate) -> float:
-        """Average tailwind, kt, from the destination to altn at its cruise
-        level from winds aloft; 0 without them"""
-        winds = self.winds_aloft()
-        dest = self._generator.airports.get(self._plan.current.ADES)
-        there = self._generator.airports.get(altn.icao)
-        if not winds or not dest or not there:
-            return 0.0
-        altitude = alternate_fl(altn.distance_nm) * 100
-        path = [
-            Waypoint(1, self._plan.current.ADES, dest["latitude"], dest["longitude"], altitude=altitude),
-            Waypoint(1, altn.icao, there["latitude"], there["longitude"], altitude=altitude),
-        ]
-        wind = enroute_wind(route_points(path, step=5), winds)
-        return wind.component if wind else 0.0
-
-    async def update_alternates(self, force=False):
-        """Suitable alternates for the destination, found again when it
-        changes or force is set, as when the weather changes"""
-        plan = self._plan.current
-        if not plan:
-            return
-        if not force and self._alternates_for == plan.ADES:
-            return
-        self._alternates_for = plan.ADES
-        self._alternates_at = time.monotonic()
-        found = await run.io_bound(
-            alternates, self._divert, self._generator, plan.ADES, self.metar
-        )
-        if self._alternates_for == plan.ADES:
-            self._alternates = found
-        self.update_alternate_line()
-        self._fuel.update()
-
-    def update_alternate_line(self):
-        """ALTN line: the alternate, marked when picked by hand; the tooltip
-        gives its runway and autobrake at MLW"""
-        altn = self.alternate()
-        if altn is None:
-            self._altn_line.set_text("-")
-            self._altn_tip.set_text("No suitable alternate found")
-            return
-        picked = self._plan.current.file_path in self._alternate_picks
-        self._altn_line.set_text(altn.label)
-        # Picked by hand, in the colour of other changes made in plan
-        self._altn_line.style(f"color: {OVERRIDE_COLOUR if picked else 'inherit'}")
-        self._altn_tip.set_text(
-            f"{altn.full_label}\n{altn.runway} with {altn.brake} autobrake at MLW"
-            + ("\nPicked by hand" if picked else "")
-        )
-
-    def show_alternate(self):
-        """Pick the alternate from the suitable ones, or go back to the nearest"""
-        plan = self._plan.current
-        if not plan or not self._alternates:
-            ui.notify("No suitable alternates found", type="warning")
-            return
-        options = {
-            a.icao: f"{a.full_label} · {a.runway} {a.brake}" for a in self._alternates
-        }
-        current = self.alternate()
-
-        def changed():
-            self.update_alternate_line()
-            self._fuel.update()
-
-        def use():
-            picked = next(a for a in self._alternates if a.icao == choice.value)
-            if picked is self._alternates[0]:
-                self._alternate_picks.pop(plan.file_path, None)
-            else:
-                self._alternate_picks[plan.file_path] = picked
-            dialog.close()
-            changed()
-
-        def nearest():
-            self._alternate_picks.pop(plan.file_path, None)
-            dialog.close()
-            changed()
-
-        with ui.dialog() as dialog, ui.card().classes("text-sm").style("min-width: 420px"):
-            ui.label(f"Alternate for {plan.ADES}").classes("text-h6")
-            choice = ui.select(options, value=current.icao if current else None).classes(
-                "w-full"
-            )
-            ui.label(
-                "Airline airports 20 nm or more away, with a runway that stops the "
-                "aircraft at MLW in their weather"
-            ).classes("text-xs")
-            with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Use", on_click=use).props("dense")
-                ui.button("Nearest", on_click=nearest).props("flat dense")
-                ui.button("Close", on_click=dialog.close).props("flat dense")
-        dialog.on("hide", dialog.delete)
-        dialog.open()
-
     def update_divert_path(self, log=False):
         """Height against the glide path under the legs once on final,
         coloured by how far off it is; log writes its inputs to the log"""
@@ -2079,7 +1959,7 @@ class UI:
             return
 
         self.update_arrival()
-        await self.update_alternates()
+        await self._alternate.update()
 
         self._cruise_alt.value = self._plan.cruise
 
