@@ -1,3 +1,5 @@
-from .app import main
+def main():
+    # Imported here so `python -m plan.ui.app` loads app.py only once
+    from .app import main
 
-__all__ = ["main"]
+    main()
