@@ -5,15 +5,14 @@ from dataclasses import replace
 import logging
 import os
 from pathlib import Path
-import time
 import uuid
 import webbrowser
 
-from nicegui import Client, ui, app, background_tasks, events, run
+from nicegui import Client, ui, app, run
 
 from ..core.plan import Plan
 from ..core.apt import APT
-from ..core.fms import FMSPlan, latlon_to_fms
+from ..core.fms import FMSPlan
 from ..alternate.panel import AlternatePanel
 from ..planner.generate import Generator, block_minutes, nm, reciprocal_runway, runway_heading
 from ..route.divert import (
@@ -35,7 +34,7 @@ from ..charts.chart import (
     read_approach,
     traffic_patterns,
 )
-from ..charts.chart_view import chart_svg, hold_paths, missed_path
+from ..charts.chart_view import chart_svg
 from ..charts.airport_diagram import read_diagram
 from ..charts.airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
 from ..charts.vfr import read_vfr
@@ -63,15 +62,8 @@ from ..planner.generate_view import (
 from ..core.weather import HAZARD_ICONS, challenge, is_wet, metar_wind
 from ..core.grib import WindsAloft, latest_grib
 from ..core.places import download_missing
-from ..map.route_map import (
-    ICON_DIAMOND,
-    ICON_PLANE,
-    ROTATED_MARKER_JS,
-    TOOLTIP_OPTIONS,
-    draw_route,
-    fit_route,
-    remove_layers,
-)
+from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
+from ..map.view import MapView
 from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
 from ..landing.landing_view import landing_svg
@@ -207,7 +199,7 @@ class UI:
         self._plan = Plan(
             self._apt,
             self.update_time,
-            self.update_location,
+            lambda: self._map.update_location(),
             paths,
             on_touchdown=lambda touchdown, track: self._landing_score.on_touchdown(
                 touchdown, track
@@ -254,9 +246,10 @@ class UI:
             self._alternate.alternate,
             self._alternate.tailwind,
         )
-        # (ICAO, approach) -> its missed approach and holds as map waypoints,
-        # None while being read
-        self._missed_paths: dict[tuple[str, str], tuple | None] = {}
+        # Map with the route and the aircraft
+        self._map = MapView(
+            self._plan, self.arrival, self._approach_chart, lambda: self.update_divert_path()
+        )
         self._divert_layers = []
         # Route length when the diversion started, for its progress bar
         self._divert_total = None
@@ -267,10 +260,7 @@ class UI:
         self._paths = paths
         self._winds_aloft = None
         self._background_running = True
-        self._map_layers = []
         self._log_handler = None
-        self._last_location_update_time = 0
-        self._map_center = None
         # Takeoff popup and its conditions
         self._takeoff = TakeoffDialog(
             self._plan,
@@ -353,23 +343,13 @@ class UI:
                                 on_click=self.restore_popups,
                             )
                             restore_popups_button.tooltip("Restore popups")
-                            self._map_click_to_scratchpad = ToggleButton(
-                                icon="add_location"
-                            )
-                            self._map_click_to_scratchpad.tooltip(
-                                "Enable map click to scratchpad"
-                            )
+                            self._map.build_click_toggle()
                             clear_scratchpad = ui.button(
                                 icon="backspace",
                                 on_click=lambda: self._plan._rest.clear_scratchpad(),
                             )
                             clear_scratchpad.tooltip("Clear scratchpad")
-                            self._map_center = ToggleButton(
-                                icon="my_location",
-                                state=True,
-                                on_click=lambda: self.update_location(),
-                            )
-                            self._map_center.tooltip("Center map on plane location")
+                            self._map.build_centre_toggle()
                     with Row().classes("items-start").style("flex: none"):
                         # The text wraps beside the buttons rather than pushing
                         # them onto a line of their own
@@ -548,37 +528,7 @@ class UI:
                     )
 
             with Card(grow=True):
-                loc = self._plan.location
-
-                self._map = ui.leaflet(
-                    center=(
-                        loc.latitude if loc.latitude is not None else 0,
-                        loc.longitude if loc.longitude is not None else 0,
-                    ),
-                    additional_resources=[
-                        ROTATED_MARKER_JS,
-                    ],
-                ).classes("flex-1")
-
-                aircraft_marker = self._map.marker(
-                    latlng=(
-                        loc.latitude if loc.latitude else 0,
-                        loc.longitude if loc.longitude else 0,
-                    ),
-                    options={
-                        "rotationOrigin": "center center",
-                        "rotationAngle": (
-                            (loc.psi - 45) if loc.psi is not None else 0
-                        ),
-                    },
-                )
-                self._aircraft_marker = aircraft_marker
-                self._map.on("map-click", self.on_map_click)
-                # The icon is not part of the marker's serialised state, so the map
-                # re-adds it as a default pin every time it initialises
-                self._map.on(
-                    "init", lambda: aircraft_marker.run_method(":setIcon", ICON_PLANE)
-                )
+                self._map.build()
         with ui.dialog() as self._help_dialog, ui.card():
             ui.markdown(APPROACH_HELP)
         self._takeoff.build()
@@ -856,14 +806,14 @@ class UI:
         """Dashed route and its turn points on the map, None to remove them"""
         for layer in self._divert_layers:
             try:
-                self._map.remove_layer(layer)
+                self._map.leaflet.remove_layer(layer)
             except Exception:
                 logger.debug("Could not remove divert layer")
         self._divert_layers = []
         if v is None:
             return
         self._divert_layers.append(
-            self._map.generic_layer(
+            self._map.leaflet.generic_layer(
                 name="polyline",
                 args=[
                     v.points,
@@ -872,7 +822,7 @@ class UI:
             )
         )
         for point, name in zip(v.points[1:], v.point_labels):
-            marker = self._map.marker(latlng=point)
+            marker = self._map.leaflet.marker(latlng=point)
             marker.run_method(":setIcon", ICON_DIAMOND("orange"))
             marker.run_method("bindTooltip", name, TOOLTIP_OPTIONS)
             self._divert_layers.append(marker)
@@ -1450,7 +1400,7 @@ class UI:
         await self._set_variant(fields)
         self.update_arrival()
         self.update_weather()
-        self.draw_route()
+        self._map.draw_route()
         await self._takeoff.show()
 
     async def _set_variant(self, fields):
@@ -1491,65 +1441,8 @@ class UI:
         await self._set_variant(fields)
         self.update_arrival()
         self.update_weather()
-        self.draw_route()
+        self._map.draw_route()
         self.show_landing()
-
-    def draw_route(self):
-        """The route on the map, with any arrival chosen in the landing popup
-        and its missed approach and holds"""
-        plan = self.arrival()
-        segments = list(plan.segments)
-        missed = self._missed_approach(plan)
-        if missed:
-            path, holds = missed
-            segments.append(("MISSED", path))
-            segments += [("MISSED", hold) for hold in holds]
-        remove_layers(self._map, self._map_layers)
-        self._map_layers = draw_route(self._map, segments)
-
-    def _missed_approach(self, plan):
-        """(missed approach, holds) as map waypoints for the approach, read
-        from the navdata once in the background and the route drawn again
-        when they arrive; None until then or without an approach"""
-        if not plan.APP:
-            return None
-        key = (plan.ADES, plan.APP)
-        if key not in self._missed_paths:
-            self._missed_paths[key] = None
-
-            async def fetch():
-                chart = await self._approach_chart(*key)
-                self._missed_paths[key] = (
-                    (missed_path(chart), hold_paths(chart)) if chart else ([], [])
-                )
-                self.draw_route()
-
-            background_tasks.create(fetch())
-        return self._missed_paths[key]
-
-    def fit_route(self):
-        """Zoom the map to the whole route and stop following the aircraft,
-        which the centre button turns back on"""
-        if not fit_route(self._map, self.arrival().segments):
-            return
-        if self._map_center.value:
-            self._map_center.toggle()
-
-    def update_location(self):
-        if not self._map_center:
-            return
-        now = time.time()
-        if now - self._last_location_update_time < 1:
-            return
-        loc = self._plan.location
-        if loc.latitude is None:
-            return
-        if self._map_center.value:
-            self._map.set_center((loc.latitude, loc.longitude))
-        self._aircraft_marker.move(loc.latitude, loc.longitude)
-        self._aircraft_marker.run_method("setRotationAngle", loc.psi - 45)
-        self._last_location_update_time = now
-        self.update_divert_path()
 
     def update_divert_path(self, log=False):
         """Height against the glide path under the legs once on final,
@@ -1783,8 +1676,8 @@ class UI:
 
         self._cruise_alt.value = self._plan.cruise
 
-        self.draw_route()
-        self.fit_route()
+        self._map.draw_route()
+        self._map.fit_route()
 
         route = []
         for waypoint in self._plan.current.waypoints:
@@ -1804,11 +1697,6 @@ class UI:
 
     async def restore_popups(self):
         await self._plan._rest.execute_command("toliss_airbus/reinstatePopups")
-
-    async def on_map_click(self, e: events.GenericEventArguments):
-        if self._map_click_to_scratchpad.value:
-            sp = latlon_to_fms(e.args["latlng"]["lat"], e.args["latlng"]["lng"])
-            await self._plan._rest.write_scratchpad(sp)
 
     async def shutdown(self):
         if self._log_handler:
