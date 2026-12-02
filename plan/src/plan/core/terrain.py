@@ -7,6 +7,8 @@ import io
 import logging
 import math
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import numpy as np
@@ -20,6 +22,8 @@ TILE_SIZE = 256
 MIN_ZOOM, MAX_ZOOM = 6, 12
 # More tiles than this for one view and the zoom is dropped a level
 MAX_TILES = 36
+# Tiles fetched at once
+DOWNLOADS = 8
 M_TO_FT = 3.28084
 # Relief is kept light so the chart's ink stays readable: 1.0 is paper
 LIGHTEST, DARKEST = 1.0, 0.72
@@ -66,8 +70,12 @@ def _tile(z, x, y) -> np.ndarray | None:
             logger.warning(f"No terrain tile {z}/{x}/{y}: {e}")
             return None
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
+        # Written aside then renamed, so a draw running alongside never reads
+        # a part-written tile
+        partial = f"{path}.{os.getpid()}.{threading.get_ident()}"
+        with open(partial, "wb") as f:
             f.write(response.content)
+        os.replace(partial, path)
     try:
         rgb = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
     except OSError:
@@ -146,15 +154,16 @@ def _mosaic(zoom, tiles) -> np.ndarray | None:
     when none could be had"""
     x0, y0, x1, y1 = tiles
     mosaic = np.zeros(((y1 - y0 + 1) * TILE_SIZE, (x1 - x0 + 1) * TILE_SIZE))
+    places = [(tx, ty) for tx in range(x0, x1 + 1) for ty in range(y0, y1 + 1)]
+    with ThreadPoolExecutor(DOWNLOADS) as pool:
+        found = pool.map(lambda place: _tile(zoom, *place), places)
     have_any = False
-    for tx in range(x0, x1 + 1):
-        for ty in range(y0, y1 + 1):
-            tile = _tile(zoom, tx, ty)
-            if tile is None:
-                continue
-            have_any = True
-            r, c = (ty - y0) * TILE_SIZE, (tx - x0) * TILE_SIZE
-            mosaic[r : r + TILE_SIZE, c : c + TILE_SIZE] = tile
+    for (tx, ty), tile in zip(places, found):
+        if tile is None:
+            continue
+        have_any = True
+        r, c = (ty - y0) * TILE_SIZE, (tx - x0) * TILE_SIZE
+        mosaic[r : r + TILE_SIZE, c : c + TILE_SIZE] = tile
     return mosaic if have_any else None
 
 
