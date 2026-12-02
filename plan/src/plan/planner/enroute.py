@@ -5,8 +5,8 @@ import math
 from types import SimpleNamespace
 
 from .generate import GRADIENT, course, nm
-from .grib import WindsAloft
-from .weather import Challenge, challenge
+from ..core.grib import WindsAloft
+from ..core.weather import Challenge, challenge
 
 # Spacing of the points the route is sampled at, nm
 STEP_NM = 20

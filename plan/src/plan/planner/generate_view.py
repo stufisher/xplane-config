@@ -6,12 +6,12 @@ from types import SimpleNamespace
 
 from nicegui import run, ui
 
-from .divert import Brake, RunwayEnd, Speeds, landing, landing_distances_ft, runway_ends
+from ..route.divert import Brake, RunwayEnd, Speeds, landing, landing_distances_ft, runway_ends
 from .enroute import enroute_hazard, enroute_text, enroute_wind, route_points
 from .generate import Generator, block_minutes, runway_heading, runway_score
-from .route_map import RouteMap
-from .to.airframe import a20n
-from .weather import challenge, is_wet, metar_temp, metar_wind
+from ..map.route_map import RouteMap
+from ..takeoff.airframe import a20n
+from ..core.weather import challenge, is_wet, metar_temp, metar_wind
 
 logger = logging.getLogger(__name__)
 

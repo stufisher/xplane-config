@@ -6,9 +6,9 @@ import math
 import mmap
 import os
 
-from .apt import find_airport_rows
-from .fms import dms2deg, get_waypoint
-from .xplane import XPlanePaths
+from ..core.apt import find_airport_rows
+from ..core.fms import dms2deg, get_waypoint
+from ..core.xplane import XPlanePaths
 
 # Approach ident letter -> the type a chart title names
 APPROACH_TYPES = {

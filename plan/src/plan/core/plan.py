@@ -11,9 +11,9 @@ from .udp import UDP
 from .grib import LiveWinds
 from .weather import LiveWeather, Weather
 from .xplane import XPlanePaths
-from .to.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
-from .touchdown import Touchdown, TouchdownMonitor
-from .fuel import Tank, layout, tanks_from_sim
+from ..takeoff.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
+from ..touchdown.touchdown import Touchdown, TouchdownMonitor
+from ..fuel.model import Tank, layout, tanks_from_sim
 
 logger = logging.getLogger(__name__)
 

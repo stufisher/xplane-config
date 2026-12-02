@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from nicegui import run, ui
 
 from .divert import Divert, RunwayEnd, autobrake
-from .generate_view import (
+from ..planner.generate_view import (
     BRAKE_COLOURS,
     approach_colour,
     approach_text,
@@ -14,8 +14,8 @@ from .generate_view import (
     runway_wind,
     severity_colour,
 )
-from .route_map import RouteMap
-from .weather import challenge, is_wet, metar_temp, metar_wind
+from ..map.route_map import RouteMap
+from ..core.weather import challenge, is_wet, metar_temp, metar_wind
 
 M_TO_FT = 3.28084
 MS_TO_KT = 1.943844

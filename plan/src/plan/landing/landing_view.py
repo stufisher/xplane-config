@@ -2,9 +2,9 @@
 
 from html import escape
 
-from .generate_view import BRAKE_COLOURS, PlannedLanding
-from .touchdown import TDZ_FT, Touchdown
-from .to.view import (
+from ..planner.generate_view import BRAKE_COLOURS, PlannedLanding
+from ..touchdown.touchdown import TDZ_FT, Touchdown
+from ..takeoff.view import (
     INK,
     MUTED,
     RWY_CENTER,

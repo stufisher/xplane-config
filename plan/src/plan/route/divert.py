@@ -4,8 +4,8 @@ onto the final approach of the chosen runway."""
 from dataclasses import dataclass, field
 import math
 
-from .apt import heading_and_length
-from .generate import Generator, course, nm
+from ..core.apt import heading_and_length
+from ..planner.generate import Generator, course, nm
 
 # Final approach length, nm: the intercept point is this far from the threshold
 FINAL_NM = 10

@@ -15,10 +15,10 @@ import threading
 
 from airports.airport_data import airports as AIRPORTS
 
-from .apt import heading_and_length, parse_airport_data
-from .fms import dms2deg, runway_matches
-from .places import Places, download_missing
-from .xplane import DEFAULT_XPLANE_DIR, XPlanePaths
+from ..core.apt import heading_and_length, parse_airport_data
+from ..core.fms import dms2deg, runway_matches
+from ..core.places import Places, download_missing
+from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
 # Runway choice without wind or history faces the prevailing wind over Europe
 PREVAILING_WIND = 250

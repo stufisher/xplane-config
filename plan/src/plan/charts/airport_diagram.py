@@ -4,8 +4,8 @@ gates and the tower, for the airport chart."""
 from dataclasses import dataclass, field
 import mmap
 
-from .apt import find_airport_rows
-from .xplane import XPlanePaths
+from ..core.apt import find_airport_rows
+from ..core.xplane import XPlanePaths
 
 # Pavement and line node rows: a plain or Bezier node, the closing node of a
 # ring, or the end node of an open line

@@ -5,8 +5,8 @@ from html import escape
 import math
 
 from .chart import TCH_FT, ApproachChart, ChartLeg, along_final, dme_text, missed_text
-from .fms import Waypoint
-from .terrain import relief
+from ..core.fms import Waypoint
+from ..core.terrain import relief
 
 INK = "#000000"
 PAPER = "#ffffff"

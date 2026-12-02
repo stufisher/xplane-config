@@ -1,7 +1,7 @@
 """SVG top view of the A320 with each fuel tank filled to its contents"""
 
-from .fuel import Tank, tank_names
-from .to.view import INK, MUTED, SURFACE, _text
+from .model import Tank, tank_names
+from ..takeoff.view import INK, MUTED, SURFACE, _text
 
 # Drawn to scale from the A320's published size: 37.57 m long, 35.8 m span
 # with sharklets, 3.95 m fuselage, 12.45 m tailplane. The wing planform,

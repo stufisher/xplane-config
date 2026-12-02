@@ -4,9 +4,9 @@ in the current weather"""
 
 from dataclasses import dataclass
 
-from .divert import Divert, landing
-from .to.airframe import a20n
-from .weather import is_wet, metar_temp, metar_wind
+from ..route.divert import Divert, landing
+from ..takeoff.airframe import a20n
+from ..core.weather import is_wet, metar_temp, metar_wind
 
 # Closer than this an alternate needs no alternate fuel in FlyByWire's
 # prediction, so nothing nearer is offered, nm

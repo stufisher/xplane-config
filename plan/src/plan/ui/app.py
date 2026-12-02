@@ -12,13 +12,13 @@ import webbrowser
 
 from nicegui import Client, ui, app, background_tasks, events, run
 
-from ..plan import Plan
-from ..apt import APT
-from ..fms import FMSPlan, Waypoint, latlon_to_fms
-from ..alternate import Alternate, alternates
-from ..fuel import alternate_fl
-from ..generate import Generator, block_minutes, nm, reciprocal_runway, runway_heading
-from ..divert import (
+from ..core.plan import Plan
+from ..core.apt import APT
+from ..core.fms import FMSPlan, Waypoint, latlon_to_fms
+from ..alternate.model import Alternate, alternates
+from ..fuel.model import alternate_fl
+from ..planner.generate import Generator, block_minutes, nm, reciprocal_runway, runway_heading
+from ..route.divert import (
     ON_PATH_FT,
     WELL_OFF_PATH_FT,
     Divert,
@@ -29,20 +29,20 @@ from ..divert import (
     speeds,
     vectors,
 )
-from ..divert_view import DivertDialog, ils_text
-from ..chart import (
+from ..route.divert_view import DivertDialog, ils_text
+from ..charts.chart import (
     approach_label,
     approach_names,
     chart_airports,
     read_approach,
     traffic_patterns,
 )
-from ..chart_view import chart_svg, hold_paths, missed_path
-from ..airport_diagram import read_diagram
-from ..airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
-from ..vfr import read_vfr
-from ..vfr_view import vfr_svg
-from ..enroute import (
+from ..charts.chart_view import chart_svg, hold_paths, missed_path
+from ..charts.airport_diagram import read_diagram
+from ..charts.airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
+from ..charts.vfr import read_vfr
+from ..charts.vfr_view import vfr_svg
+from ..planner.enroute import (
     enroute_hazards,
     enroute_text,
     enroute_wind,
@@ -51,7 +51,7 @@ from ..enroute import (
     route_length,
     route_points,
 )
-from ..generate_view import (
+from ..planner.generate_view import (
     PlannerDialog,
     CHANGE_COLOUR,
     approach_text,
@@ -63,10 +63,10 @@ from ..generate_view import (
     runway_change_text,
     severity_colour,
 )
-from ..weather import HAZARD_ICONS, challenge, icing_reason, is_wet, metar_wind, wet_reason
-from ..grib import WindsAloft, latest_grib
-from ..places import download_missing
-from ..route_map import (
+from ..core.weather import HAZARD_ICONS, challenge, icing_reason, is_wet, metar_wind, wet_reason
+from ..core.grib import WindsAloft, latest_grib
+from ..core.places import download_missing
+from ..map.route_map import (
     ICON_DIAMOND,
     ICON_PLANE,
     ROTATED_MARKER_JS,
@@ -75,13 +75,13 @@ from ..route_map import (
     fit_route,
     remove_layers,
 )
-from ..to.airframe import a20n
-from ..to.view import takeoff_svg
-from ..landing_view import landing_svg
-from ..touchdown import Touchdown, compare, locate, share_grade
-from ..fuel import TAXI_T, FuelPlan, fuel_plan, layout
-from ..fuel_view import WIDTH as TANKS_WIDTH, tanks_svg
-from ..xplane import DEFAULT_XPLANE_DIR, XPlanePaths
+from ..takeoff.airframe import a20n
+from ..takeoff.view import takeoff_svg
+from ..landing.landing_view import landing_svg
+from ..touchdown.touchdown import Touchdown, compare, locate, share_grade
+from ..fuel.model import TAXI_T, FuelPlan, fuel_plan, layout
+from ..fuel.svg import WIDTH as TANKS_WIDTH, tanks_svg
+from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 from .style import (
     BETTER_COLOUR,
     DIVERT_COLOUR,

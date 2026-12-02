@@ -7,10 +7,10 @@ import logging
 
 from nicegui import run as ng_run
 
-from ..rest import REST
-from ..udp import UDP
-from ..apt import APT
-from ..weather import Weather
+from ..core.rest import REST
+from ..core.udp import UDP
+from ..core.apt import APT
+from ..core.weather import Weather
 from .flex import FlexMath, calculate_trim, TakeoffInstance, VSpeeds
 from .airframe import a20n
 

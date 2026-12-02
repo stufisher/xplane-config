@@ -6,7 +6,7 @@ import math
 import os
 import threading
 
-from .xplane import XPlanePaths
+from ..core.xplane import XPlanePaths
 
 # Airspace classes drawn, most restrictive last so it sits on top
 DRAWN_CLASSES = ("A", "B", "C", "D", "CTR", "Q", "R", "P")
@@ -204,7 +204,7 @@ def read_vfr(
     airports-py doesn't know the airport. The circuit side is apt.dat's
     traffic pattern for the runway, else left-hand, marked assumed."""
     from .chart import airport_details, traffic_patterns
-    from .generate import reciprocal_runway
+    from ..planner.generate import reciprocal_runway
     from .vfr_view import VfrChart
 
     info = generator.airports.get(icao)
