@@ -11,7 +11,7 @@ import time
 import uuid
 import webbrowser
 
-from nicegui import Client, ui, app, events, run
+from nicegui import Client, ui, app, background_tasks, events, run
 from nicegui.element import Element
 
 from .plan import Plan
@@ -39,7 +39,7 @@ from .chart import (
     read_approach,
     traffic_patterns,
 )
-from .chart_view import chart_svg
+from .chart_view import chart_svg, hold_paths, missed_path
 from .airport_diagram import read_diagram
 from .airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
 from .vfr import read_vfr
@@ -489,6 +489,9 @@ class UI:
         self._alternate_picks: dict[str, Alternate] = {}
         # When the alternates were last found, monotonic s
         self._alternates_at = 0.0
+        # (ICAO, approach) -> its missed approach and holds as map waypoints,
+        # None while being read
+        self._missed_paths: dict[tuple[str, str], tuple | None] = {}
         self._divert_layers = []
         # Route length when the diversion started, for its progress bar
         self._divert_total = None
@@ -1974,9 +1977,37 @@ class UI:
         self.show_landing()
 
     def draw_route(self):
-        """The route on the map, with any arrival chosen in the landing popup"""
+        """The route on the map, with any arrival chosen in the landing popup
+        and its missed approach and holds"""
+        plan = self.arrival()
+        segments = list(plan.segments)
+        missed = self._missed_approach(plan)
+        if missed:
+            path, holds = missed
+            segments.append(("MISSED", path))
+            segments += [("MISSED", hold) for hold in holds]
         remove_layers(self._map, self._map_layers)
-        self._map_layers = draw_route(self._map, self.arrival().segments)
+        self._map_layers = draw_route(self._map, segments)
+
+    def _missed_approach(self, plan):
+        """(missed approach, holds) as map waypoints for the approach, read
+        from the navdata once in the background and the route drawn again
+        when they arrive; None until then or without an approach"""
+        if not plan.APP:
+            return None
+        key = (plan.ADES, plan.APP)
+        if key not in self._missed_paths:
+            self._missed_paths[key] = None
+
+            async def fetch():
+                chart = await self._approach_chart(*key)
+                self._missed_paths[key] = (
+                    (missed_path(chart), hold_paths(chart)) if chart else ([], [])
+                )
+                self.draw_route()
+
+            background_tasks.create(fetch())
+        return self._missed_paths[key]
 
     def fit_route(self):
         """Zoom the map to the whole route and stop following the aircraft,

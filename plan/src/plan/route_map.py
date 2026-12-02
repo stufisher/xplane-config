@@ -26,15 +26,19 @@ TOOLTIP_OPTIONS = {
     "className": "leaflet-tooltip-nicegui",
 }
 SEGMENT_COLOURS = {
-    "SID": "cyan",
+    # Darker than the STAR's purple
+    "SID": "indigo",
     "ENRT": "green",
     "STAR": "purple",
     "APP": "magenta",
     # Flown by hand from the end of the approach to the threshold
     "VIS": "yellow",
+    # The missed approach from the threshold
+    "MISSED": "cyan",
 }
-# Segments drawn dashed, as they are not flown by the FMS
-DASHED_SEGMENTS = {"VIS": "6 6"}
+# Segments drawn dashed: the visual leg isn't flown by the FMS, and the
+# missed approach is only flown when the landing is abandoned
+DASHED_SEGMENTS = {"VIS": "6 6", "MISSED": "4 6"}
 # Zoom for a route of a single point, which has no extent to fit
 SINGLE_POINT_ZOOM = 8
 
