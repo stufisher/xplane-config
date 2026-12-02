@@ -1,0 +1,27 @@
+.leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-control-attribution, .leaflet-layer {
+    filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(90%);
+}
+@font-face {
+    font-family: "DSEG7";
+    src: url('/assets/DSEG7ClassicMini-Regular.ttf') format('truetype');
+    font-weight: normal;
+    font-style: normal;
+}
+.nicegui-markdown p {
+    margin-top: 0;
+}
+/* Narrower toolbar buttons */
+.q-btn-group > .q-btn {
+    padding-left: 10px;
+    padding-right: 10px;
+}
+.leaflet-tooltip.leaflet-tooltip-right {
+    background: none;
+    border: none;
+    padding: 0 6px;
+    color: pink;
+    margin-left: 0;
+}
+.leaflet-tooltip-right:before {
+    border: none !important;
+}

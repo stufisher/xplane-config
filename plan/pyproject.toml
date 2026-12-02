@@ -19,3 +19,7 @@ dependencies = [
 [project.scripts]
 plan-ui = "plan.ui:main"
 plan-gen = "plan.generate:main"
+
+[tool.setuptools.package-data]
+"*" = ["*.css", "*.js"]
+plan = ["assets/*.ttf", "assets/icon/*.png"]

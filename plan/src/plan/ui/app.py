@@ -3,24 +3,22 @@ import asyncio
 import base64
 from html import escape
 from dataclasses import replace
-from contextlib import contextmanager
 import logging
-import math
 import os
+from pathlib import Path
 import time
 import uuid
 import webbrowser
 
 from nicegui import Client, ui, app, background_tasks, events, run
-from nicegui.element import Element
 
-from .plan import Plan
-from .apt import APT
-from .fms import FMSPlan, Waypoint, latlon_to_fms
-from .alternate import Alternate, alternates
-from .fuel import alternate_fl
-from .generate import Generator, block_minutes, nm, reciprocal_runway, runway_heading
-from .divert import (
+from ..plan import Plan
+from ..apt import APT
+from ..fms import FMSPlan, Waypoint, latlon_to_fms
+from ..alternate import Alternate, alternates
+from ..fuel import alternate_fl
+from ..generate import Generator, block_minutes, nm, reciprocal_runway, runway_heading
+from ..divert import (
     ON_PATH_FT,
     WELL_OFF_PATH_FT,
     Divert,
@@ -31,20 +29,20 @@ from .divert import (
     speeds,
     vectors,
 )
-from .divert_view import DivertDialog, ils_text
-from .chart import (
+from ..divert_view import DivertDialog, ils_text
+from ..chart import (
     approach_label,
     approach_names,
     chart_airports,
     read_approach,
     traffic_patterns,
 )
-from .chart_view import chart_svg, hold_paths, missed_path
-from .airport_diagram import read_diagram
-from .airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
-from .vfr import read_vfr
-from .vfr_view import vfr_svg
-from .enroute import (
+from ..chart_view import chart_svg, hold_paths, missed_path
+from ..airport_diagram import read_diagram
+from ..airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
+from ..vfr import read_vfr
+from ..vfr_view import vfr_svg
+from ..enroute import (
     enroute_hazards,
     enroute_text,
     enroute_wind,
@@ -53,7 +51,7 @@ from .enroute import (
     route_length,
     route_points,
 )
-from .generate_view import (
+from ..generate_view import (
     PlannerDialog,
     CHANGE_COLOUR,
     approach_text,
@@ -65,10 +63,10 @@ from .generate_view import (
     runway_change_text,
     severity_colour,
 )
-from .weather import HAZARD_ICONS, challenge, icing_reason, is_wet, metar_wind, wet_reason
-from .grib import WindsAloft, latest_grib
-from .places import download_missing
-from .route_map import (
+from ..weather import HAZARD_ICONS, challenge, icing_reason, is_wet, metar_wind, wet_reason
+from ..grib import WindsAloft, latest_grib
+from ..places import download_missing
+from ..route_map import (
     ICON_DIAMOND,
     ICON_PLANE,
     ROTATED_MARKER_JS,
@@ -77,13 +75,24 @@ from .route_map import (
     fit_route,
     remove_layers,
 )
-from .to.airframe import a20n
-from .to.view import takeoff_svg
-from .landing_view import landing_svg
-from .touchdown import Touchdown, compare, locate, share_grade
-from .fuel import TAXI_T, FuelPlan, fuel_plan, layout
-from .fuel_view import WIDTH as TANKS_WIDTH, tanks_svg
-from .xplane import DEFAULT_XPLANE_DIR, XPlanePaths
+from ..to.airframe import a20n
+from ..to.view import takeoff_svg
+from ..landing_view import landing_svg
+from ..touchdown import Touchdown, compare, locate, share_grade
+from ..fuel import TAXI_T, FuelPlan, fuel_plan, layout
+from ..fuel_view import WIDTH as TANKS_WIDTH, tanks_svg
+from ..xplane import DEFAULT_XPLANE_DIR, XPlanePaths
+from .style import (
+    BETTER_COLOUR,
+    DIVERT_COLOUR,
+    FUEL_SHORT_COLOUR,
+    NOTE_COLOUR,
+    OVERRIDE_COLOUR,
+    WORSE_COLOUR,
+    coloured,
+)
+from .text import plan_detail, track_text, weather_text
+from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
 
 APPROACH_HELP = """
 **Flying a 3° approach**
@@ -120,47 +129,6 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 httpx_logger = logging.getLogger("httpx")
 httpx_logger.setLevel(logging.WARNING)
-
-
-def weather_text(metar) -> str:
-    """Format a METAR for display; temp and press are absent from some reports."""
-    parts = [
-        metar.temp.string("C") if metar.temp else None,
-        metar.wind(),
-        metar.visibility(),
-        metar.press.string("mb") if metar.press else None,
-        metar.present_weather(),
-    ]
-    return ", ".join(part for part in parts if part)
-
-
-def plan_detail(plan) -> tuple[tuple[str, str, str], tuple[str, str, str, str]]:
-    """Departure line split around the runway name and the arrival line split
-    around the approach and runway, so each can carry a tooltip; each in the
-    order it is flown, a transition as NAME.TRANS"""
-
-    def named(name, trans):
-        if not name:
-            return "-"
-        return f"{name}.{trans}" if trans else name
-
-    dep = ("DEP", plan.DEPRWY or "-", f"· {named(plan.SID, plan.SIDTRANS)}")
-    arr = (
-        f"ARR {named(plan.STAR, plan.STARTRANS)} ·",
-        named(plan.APP, plan.APPTRANS),
-        plan.DESRWY or "-",
-        "",
-    )
-    return dep, arr
-
-
-@contextmanager
-def disable(button: ui.button):
-    button.disable()
-    try:
-        yield
-    finally:
-        button.enable()
 
 
 # Zoom and pan for an SVG in the element HOST_ID by changing its viewBox:
@@ -223,11 +191,6 @@ PAN_ZOOM_JS = """
 })();
 """
 
-# Takeoff notes: wet set from the METAR, icing conditions
-NOTE_COLOUR = "#ffc107"
-# Fuel on board short of the block, or expected at the destination short of
-# alternate and final reserve
-FUEL_SHORT_COLOUR = "#f44336"
 # The alternates are found again this often, for weather changes, s
 ALTERNATES_REFRESH_S = 300
 # Fuel within this of the target needs no loading, kg
@@ -242,25 +205,8 @@ FUEL_SETTLE_S = 1.5
 MAX_PAX = 188
 MAX_FWD_HOLD_KG = 3402
 MAX_AFT_HOLD_KG = 6033
-# Diversion text, as the diversion box shows it
-DIVERT_COLOUR = "orange"
-# Arrival changed in the landing popup, apart from the plan file
-OVERRIDE_COLOUR = "#29b6f6"
-
-
-# Arrow colours against the previous landing: better and worse
-BETTER_COLOUR = "#4caf50"
-WORSE_COLOUR = "#f44336"
-
-
-# Colours of a landing part's own grade
 # Seconds the landing popup stays up after touchdown
 LANDING_POPUP_S = 30
-PART_COLOURS = {"good": "#4caf50", "fair": "#ffc107", "bad": "#f44336"}
-
-
-def coloured(text, grade):
-    return f'<span style="color: {PART_COLOURS[grade]}">{text}</span>' if grade else text
 
 
 def _change_arrow(change) -> str:
@@ -377,65 +323,6 @@ def _route_fields(plan):
     return (plan.DEPRWY, plan.SID, plan.SIDTRANS) + _arrival_fields(plan)
 
 
-class LogElementHandler(logging.Handler):
-    """A logging handler that emits messages to a log element."""
-
-    def __init__(self, element: ui.log, level: int = logging.NOTSET) -> None:
-        self.element = element
-        super().__init__(level)
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            msg = self.format(record)
-            level_styles = {
-                "ERROR": "text-red",
-                "WARNING": "text-orange",
-                "INFO": "text-gray",
-            }
-            self.element.push(msg, classes=level_styles.get(record.levelname, "INFO"))
-        except Exception:
-            self.handleError(record)
-
-
-class Row(Element):
-    def __init__(self) -> None:
-        super().__init__(tag="div")
-        self.classes("flex flex-1 gap-(--nicegui-default-gap)")
-
-
-class Col(Element):
-    def __init__(self, gap=1) -> None:
-        super().__init__(tag="div")
-        self.classes(f"flex-col flex flex-1 gap-{gap*3}")
-
-
-class Card(ui.card):
-    def __init__(self, grow=False, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.style("align-items: normal")
-        self.classes("items-baseline gap-1" + (" flex-1" if grow else ""))
-
-
-class ToggleButton(ui.button):
-    def __init__(self, *args, state=False, **kwargs) -> None:
-        self._state = state
-        super().__init__(*args, **kwargs)
-        self.on("click", self.toggle)
-
-    @property
-    def value(self):
-        return self._state
-
-    def toggle(self) -> None:
-        self._state = not self._state
-        self.update()
-
-    def update(self) -> None:
-        with self.props.suspend_updates():
-            self.props(f'color={"secondary" if self._state else "primary"}')
-        super().update()
-
-
 class UI:
     def __init__(
         self,
@@ -519,42 +406,8 @@ class UI:
 
     def page(self):
         ui.page_title("X-Plane")
-        if 1:
-            dark = ui.dark_mode()
-            dark.enable()
-            ui.add_css(
-                ".leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-control-attribution, .leaflet-layer { filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(90%); }"
-            )
-
-        ui.add_css(
-            """
-            @font-face{
-                font-family: "DSEG7";
-                src: url('/assets/DSEG7ClassicMini-Regular.ttf') format('truetype');
-                font-weight: normal;
-                font-style: normal;
-            }
-            .nicegui-markdown p {
-                margin-top: 0;
-            }
-            /* Narrower toolbar buttons */
-            .q-btn-group > .q-btn {
-                padding-left: 10px;
-                padding-right: 10px;
-            }
-            .leaflet-tooltip.leaflet-tooltip-right {
-                background: none;
-                border: none;
-                padding: 0 6px;
-                color: pink;
-                margin-left: 0;
-            }
-
-            .leaflet-tooltip-right:before {
-                border: none !important;
-            }
-        """
-        )
+        ui.dark_mode().enable()
+        ui.add_css(Path(__file__).parent / "style.css")
         ui.query(".nicegui-content").classes("flex-row")
 
         with Row():
@@ -2983,24 +2836,6 @@ class UI:
         await self._plan.shutdown()
 
 
-def wind_heading(track_mag, wind, variation, airspeed_kt):
-    """Heading to hold a magnetic track in a (direction true, speed kt) wind,
-    None without a wind or speed"""
-    if not wind or wind[0] is None or not airspeed_kt or airspeed_kt < 50:
-        return None
-    wind_mag = wind[0] + variation
-    ratio = wind[1] * math.sin(math.radians(wind_mag - track_mag)) / airspeed_kt
-    return (track_mag + math.degrees(math.asin(max(-1.0, min(1.0, ratio))))) % 360
-
-
-def track_text(track_mag, wind, variation, airspeed_kt):
-    """e.g. "TRK 136° (H 129°)": the track to fly in TRK mode, and the
-    heading for it in HDG mode"""
-    heading = wind_heading(track_mag, wind, variation, airspeed_kt)
-    hdg = f" (H{heading:03.0f}°)" if heading is not None else ""
-    return f"{track_mag:03.0f}°{hdg}"
-
-
 def window_size(value: str) -> str:
     """WIDTHxHEIGHT as Chrome's --window-size wants it, WIDTH,HEIGHT"""
     try:
@@ -3090,7 +2925,7 @@ def main(reload=False, show=True):
     webbrowser.register(
         "kiosk", None, webbrowser.BackgroundBrowser(cmd), preferred=True
     )
-    app.add_static_files("/assets", os.path.dirname(__file__) + "/../../assets")
+    app.add_static_files("/assets", Path(__file__).parent.parent / "assets")
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally
