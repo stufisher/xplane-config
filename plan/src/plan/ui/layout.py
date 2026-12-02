@@ -92,7 +92,7 @@ def plan_card(app: "UI", open_help: Callable):
     """Plan choice and toolbar, then the MCDU INIT inputs"""
     with Card():
         plan_select, spinner = plan_bar(app, open_help)
-        flight_no, cost_index, cruise_alt = flight_inputs()
+        flight_no, cost_index, cruise_alt = flight_inputs(app)
     return plan_select, spinner, flight_no, cost_index, cruise_alt
 
 
@@ -127,8 +127,8 @@ def plan_bar(app: "UI", open_help: Callable):
     return plan_select, spinner
 
 
-def flight_inputs():
-    # The three share the row's width equally
+def flight_inputs(app: "UI"):
+    # The three share the row's width equally, the checklist button after them
     with bar():
         flight_no = ui.input(
             "Flight No.", value="A123", placeholder="Flight No."
@@ -142,6 +142,9 @@ def flight_inputs():
             placeholder="Cruise Alt",
             prefix="FL",
         ).classes("flex-1 min-w-0")
+        with ui.button_group().classes("shrink-0"):
+            checklist_button = ui.button(icon="checklist", on_click=app._checklist.show)
+            checklist_button.tooltip("Checklist")
     return flight_no, cost_index, cruise_alt
 
 

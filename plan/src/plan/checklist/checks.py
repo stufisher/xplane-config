@@ -1,0 +1,102 @@
+from dataclasses import dataclass
+
+from ..core.weather import icing_reason, metar_temp
+
+# Datarefs the checks read, as "name,precision" subscription keys
+# ToLiss THS position, degrees
+PITCH_TRIM_DREF = "AirbusFBW/PitchTrimPosition,2"
+# Flap lever detent, 0 up to 4 FULL
+FLAP_LEVER_DREF = "AirbusFBW/FlapRequestPos,0"
+# Engine anti ice switches, on when not 0
+ENG_ANTI_ICE_DREFS = ["AirbusFBW/ENG1AISwitch,0", "AirbusFBW/ENG2AISwitch,0"]
+SUBSCRIPTIONS = [PITCH_TRIM_DREF, FLAP_LEVER_DREF, *ENG_ANTI_ICE_DREFS]
+
+# Sim trim and takeoff trim further apart than this, degrees, don't match
+TRIM_TOLERANCE_DEG = 0.1
+# Sign of AirbusFBW/PitchTrimPosition for nose-up trim
+SIM_TRIM_UP_SIGN = 1
+
+
+@dataclass(frozen=True)
+class Check:
+    text: str
+    # True when the sim matches the plan, False when not, None when either
+    # value is missing
+    ok: bool | None
+
+
+def parse_trim(trim: str) -> float:
+    """Degrees from the takeoff calc's trim, nose-up positive: 0.8UP is 0.8"""
+    value = float(trim[:-2])
+    return value if trim.endswith("UP") else -value
+
+
+def trim_text(degrees: float) -> str:
+    return f"{abs(degrees):.1f}{'DN' if degrees < 0 else 'UP'}"
+
+
+def check_trim(takeoff_trim: str | None, sim_trim: float | None) -> Check:
+    """The takeoff calc's trim against the sim's THS position"""
+    sim = None if sim_trim is None else SIM_TRIM_UP_SIGN * sim_trim
+    sim_part = "sim -" if sim is None else f"sim {trim_text(sim)}"
+    if not takeoff_trim:
+        return Check(f"T.O calc - · {sim_part}", None)
+    if sim is None:
+        return Check(f"T.O calc {takeoff_trim} · {sim_part}", None)
+    ok = abs(parse_trim(takeoff_trim) - sim) <= TRIM_TOLERANCE_DEG + 1e-6
+    return Check(f"T.O calc {takeoff_trim} · {sim_part}", ok)
+
+
+def flaps_text(detent: int) -> str:
+    """Flap lever detent as the takeoff calc names it; 1 is 1+F on the ground"""
+    return {0: "0", 1: "1+F", 4: "FULL"}.get(detent, str(detent))
+
+
+def check_flaps(takeoff_flaps: int | None, lever: float | None) -> Check:
+    """The takeoff calc's flap setting against the sim's flap lever"""
+    sim_part = "sim -" if lever is None else f"sim {flaps_text(int(lever))}"
+    if takeoff_flaps is None:
+        return Check(f"T.O calc - · {sim_part}", None)
+    text = f"T.O calc {flaps_text(takeoff_flaps)} · {sim_part}"
+    if lever is None:
+        return Check(text, None)
+    return Check(text, int(lever) == takeoff_flaps)
+
+
+def check_anti_ice(metar, eng_anti_ice: bool | None) -> Check:
+    """Engine anti ice against icing conditions in the METAR: OAT at or below
+    the icing limit with visible moisture"""
+    if metar is None:
+        return Check("No METAR", None)
+    icing = icing_reason(metar)
+    switch = "-" if eng_anti_ice is None else ("ON" if eng_anti_ice else "OFF")
+    if icing:
+        ok = None if eng_anti_ice is None else eng_anti_ice
+        return Check(f"Icing conditions ({icing}) · ENG A/I {switch}", ok)
+    temp = metar_temp(metar)
+    oat = "" if temp is None else f" (OAT {temp:.0f}°C)"
+    return Check(f"No icing conditions in the METAR{oat} · ENG A/I {switch}", True)
+
+
+def eng_anti_ice(plan) -> bool | None:
+    """Whether both engines' anti ice is on, None until the sim sends it"""
+    values = [plan.dref_value(d) for d in ENG_ANTI_ICE_DREFS]
+    if any(v is None for v in values):
+        return None
+    return all(values)
+
+
+def plan_check(name: str | None, plan) -> Check | None:
+    """The item's plan value against the sim, for the plan values checked so far"""
+    if name == "trim":
+        takeoff = plan.takeoff
+        return check_trim(takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF))
+    if name == "flaps":
+        takeoff = plan.takeoff
+        return check_flaps(takeoff.flaps if takeoff else None, plan.dref_value(FLAP_LEVER_DREF))
+    if name in ("departure_icing", "arrival_icing"):
+        route = plan.current
+        icao = None if not route else (route.ADEP if name == "departure_icing" else route.ADES)
+        metar = plan.weather.metar(icao) if icao else None
+        return check_anti_ice(metar, eng_anti_ice(plan))
+    return None

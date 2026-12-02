@@ -35,6 +35,8 @@ class FlexVSpeeds(VSpeeds):
     windVariable: bool
     # Pitch trim for the MCDU, filled in by the caller
     trim: str | None = None
+    # Takeoff flap setting the speeds are for, 1 to 3, filled in by the caller
+    flaps: int | None = None
 
 
 class TOCalculator:

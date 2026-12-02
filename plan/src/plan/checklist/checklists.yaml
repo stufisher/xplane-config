@@ -1,0 +1,408 @@
+# Flight checklists, in flight order.
+#
+# Each checklist has a name, the flight phase it belongs to, and items.
+# Each item has:
+#   item:   what to check
+#   result: the expected state
+#   sense:  optional dataref condition that ticks the item: one condition
+#           { dref, eq|ne|lt|le|gt|ge } or all:/any: lists of them
+#   plan:   optional plan value shown against the sim (checks.py): trim,
+#           flaps, departure_icing and arrival_icing are built; speeds, departure, departure_qnh, initial_alt,
+#           arrival, arrival_qnh, autobrake and landing_flaps are to come
+#   note:   optional hint shown under the item
+#   when:   optional condition, same form as sense, for the item to be needed.
+#           Also allowed on a checklist. Skipped (NOT REQUIRED) when it
+#           doesn't hold and nothing in it is ticked yet; a skip lasts until
+#           reset
+#
+# Items are ticked by hand until sensing is built.
+# Sensed values come from the ToLiss dataref dump and the user's panel
+# firmware and deck mappings.
+
+- name: INITIALISATION
+  phase: preflight
+  items:
+    - item: FLIGHT PLAN
+      result: SELECTED
+    - item: AIRCRAFT
+      result: SPAWNED AT RWY / GATE
+    - item: SEAT BELTS
+      result: "ON"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[11]", eq: 1 }
+    - item: ADIRS
+      result: NAV
+      sense:
+        all:
+          - { dref: "AirbusFBW/ADIRUSwitchArray[0]", eq: 1 }
+          - { dref: "AirbusFBW/ADIRUSwitchArray[1]", eq: 1 }
+          - { dref: "AirbusFBW/ADIRUSwitchArray[2]", eq: 1 }
+    - item: FUEL & PAYLOAD
+      result: LOADED
+      note: Before the T.O calc, which uses the sim's weight and CG
+    - item: MCDU
+      result: INITIALISED
+    - item: T.O SPEEDS & FLEX
+      result: V1 / VR / V2 / FLEX SET
+      plan: speeds
+    - item: PITCH TRIM (PERF)
+      result: SET
+      plan: trim
+    - item: FLIGHT PLAN WITH ATC
+      result: FILED, CRZ ALT CHECKED
+    - item: DEPARTURE ATIS
+      result: RECEIVED, QNH & RWY NOTED
+      plan: departure_qnh
+    - item: CLEARANCE
+      result: RECEIVED
+    - item: T.O RWY & SID
+      result: AS CLEARED, MCDU UPDATED
+      plan: departure
+      note: Recalculate T.O data if the runway changed
+    - item: BARO REF
+      result: SET
+      plan: departure_qnh
+
+- name: BEFORE START
+  phase: before_start
+  items:
+    - item: WINDOWS
+      result: CLOSED
+    # Only with the engines off: N2 at or below 60% (the deck's AVAIL threshold)
+    - item: APU MASTER SW
+      result: "ON"
+      sense: { dref: "AirbusFBW/APUMaster", ne: 0 }
+      when: &engines_off
+        any:
+          - { dref: "AirbusFBW/ENGN2Speed[0]", le: 60 }
+          - { dref: "AirbusFBW/ENGN2Speed[1]", le: 60 }
+    - item: APU START
+      result: AVAIL
+      sense: { dref: "AirbusFBW/APUAvail", ne: 0 }
+      when: *engines_off
+    - item: APU BLEED
+      result: "ON"
+      sense: { dref: "AirbusFBW/APUBleedSwitch", ne: 0 }
+      note: Air for the engine start
+      when: *engines_off
+    - item: EXTERNAL POWER
+      result: "OFF"
+      sense: { dref: "AirbusFBW/EnableExternalPower", eq: 0 }
+      note: Ground services popup
+    - item: CHOCKS
+      result: REMOVED
+      sense: { dref: "AirbusFBW/Chocks", eq: 0 }
+      note: Ground services popup
+    - item: BEACON
+      result: "ON"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[0]", eq: 1 }
+    - item: PUSHBACK
+      result: REQUESTED
+    - item: PARKING BRAKE
+      result: RELEASED FOR PUSH, SET AFTER
+      note: Ticked by hand, the brake is set both before and after the push
+
+# ENGModeSwitch: 0 CRANK, 1 NORM, 2 IGN/START
+- name: ENGINE START
+  phase: engine_start
+  when: *engines_off
+  items:
+    - item: ENG MODE
+      result: IGN / START
+      sense: { dref: "AirbusFBW/ENGModeSwitch", eq: 2 }
+    - item: ENGINES 1 & 2
+      result: STARTED
+    - item: ENG MODE
+      result: NORM
+      sense: { dref: "AirbusFBW/ENGModeSwitch", eq: 1 }
+    - item: APU BLEED
+      result: "OFF"
+      sense: { dref: "AirbusFBW/APUBleedSwitch", eq: 0 }
+      note: Just after engine start, so exhaust isn't drawn into the cabin
+    - item: TAXI
+      result: REQUESTED
+
+- name: TAXI
+  phase: taxi
+  items:
+    - item: NOSE LIGHT
+      result: TAXI
+      sense: { dref: "AirbusFBW/OHPLightSwitches[3]", eq: 1 }
+    - item: FLAPS
+      result: SET
+      plan: flaps
+    - item: PITCH TRIM
+      result: SET
+      plan: trim
+    - item: RUDDER TRIM
+      result: NEUTRAL
+    - item: FLIGHT CONTROLS
+      result: CHECKED (F/CTL)
+    - item: GROUND SPOILERS
+      result: ARMED
+      sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", eq: -0.5 }
+    - item: AUTO BRAKE
+      result: MAX
+      sense: { dref: "AirbusFBW/AutoBrkMax", eq: 1 }
+    # WXPowerSwitch: 0 SYS 1, 1 OFF, 2 SYS 2; WXSwitchMode 1 is WX+T
+    - item: WEATHER RADAR & PWS
+      result: "ON, WX+T, PWS ON"
+      sense:
+        all:
+          - { dref: "AirbusFBW/WXPowerSwitch", ne: 1 }
+          - { dref: "AirbusFBW/WXSwitchMode", eq: 1 }
+          - { dref: "AirbusFBW/WXSwitchPWS", eq: 1 }
+    - item: ANTI ICE
+      result: AS RQRD
+      plan: departure_icing
+    - item: ECAM MEMO
+      result: T.O NO BLUE
+
+- name: LINE-UP
+  phase: lineup
+  items:
+    - item: T.O RWY
+      result: CONFIRMED
+      plan: departure
+    - item: BARO
+      result: SET
+      plan: departure_qnh
+    - item: FCU ALTITUDE
+      result: INITIAL ALT SET
+      plan: initial_alt
+    # XPDRPower: 0 STBY, 1 ALT, 2 XPDR, 3 TA, 4 TA/RA, as the FCU panel sets it
+    - item: TCAS
+      result: TA/RA
+      sense: { dref: "AirbusFBW/XPDRPower", eq: 4 }
+    - item: LANDING LIGHTS
+      result: "ON"
+      sense:
+        all:
+          - { dref: "AirbusFBW/OHPLightSwitches[4]", eq: 2 }
+          - { dref: "AirbusFBW/OHPLightSwitches[5]", eq: 2 }
+    - item: NOSE LIGHT
+      result: T.O
+      sense: { dref: "AirbusFBW/OHPLightSwitches[3]", eq: 2 }
+    - item: STROBE
+      result: "ON"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[7]", eq: 2 }
+    - item: RWY TURN OFF LIGHTS
+      result: "ON"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[6]", eq: 1 }
+      note: On the nose gear, they go out with gear up
+    - item: PARKING BRAKE
+      result: "OFF"
+      sense: { dref: "sim/flightmodel/controls/parkbrake", lt: 0.5 }
+
+- name: TAKEOFF
+  phase: takeoff
+  items:
+    - item: THRUST
+      result: 50%, THEN FLX / TOGA
+    - item: ROTATE
+      result: AT VR
+      plan: speeds
+    - item: POSITIVE CLIMB
+      result: GEAR UP
+    - item: THRUST LEVERS
+      result: CL, A/THR ACTIVE
+    - item: AUTOPILOT
+      result: ENGAGED
+      sense:
+        any:
+          - { dref: "AirbusFBW/AP1Engage", eq: 1 }
+          - { dref: "AirbusFBW/AP2Engage", eq: 1 }
+    - item: SPD / HDG / ALT
+      result: MANAGED
+      sense:
+        all:
+          - { dref: "AirbusFBW/SPDmanaged", eq: 1 }
+          - { dref: "AirbusFBW/HDGmanaged", eq: 1 }
+          - { dref: "AirbusFBW/ALTmanaged", eq: 1 }
+
+- name: CLIMB
+  phase: climb
+  items:
+    - item: FLAPS
+      result: UP AT S SPEED
+      sense: { dref: "AirbusFBW/FlapRequestPos", eq: 0 }
+    - item: GROUND SPOILERS
+      result: DISARMED
+      sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", ge: 0 }
+    - item: NEXT ALTITUDE
+      result: CHECKED (MCDU)
+    - item: SEAT BELTS
+      result: OFF ABOVE 10,000 FT
+      sense: { dref: "AirbusFBW/OHPLightSwitches[11]", eq: 0 }
+    - item: LANDING LIGHTS
+      result: OFF ABOVE 10,000 FT
+      sense:
+        all:
+          - { dref: "AirbusFBW/OHPLightSwitches[4]", le: 1 }
+          - { dref: "AirbusFBW/OHPLightSwitches[5]", le: 1 }
+    - item: BARO
+      result: STD AT TRANSITION
+      sense: { dref: "AirbusFBW/BaroStdCapt", eq: 1 }
+
+- name: BEFORE DESCENT
+  phase: cruise
+  items:
+    - item: ARRIVAL ATIS
+      result: RECEIVED, QNH & RWY NOTED
+      plan: arrival_qnh
+      note: Update the landing runway if ATIS gives a different one
+    - item: LDG RWY, STAR & APPR
+      result: SET IN MCDU
+      plan: arrival
+      note: Update the MCDU if ATC gave a different runway
+    - item: AUTO BRAKE
+      result: AS PLANNED
+      plan: autobrake
+    - item: MINIMUMS
+      result: SET (MCDU PERF APPR)
+
+- name: APPROACH
+  phase: approach
+  items:
+    - item: LANDING LIGHTS
+      result: ON BELOW 10,000 FT
+      sense:
+        all:
+          - { dref: "AirbusFBW/OHPLightSwitches[4]", eq: 2 }
+          - { dref: "AirbusFBW/OHPLightSwitches[5]", eq: 2 }
+    - item: BARO REF
+      result: QNH SET
+      plan: arrival_qnh
+      sense: { dref: "AirbusFBW/BaroStdCapt", eq: 0 }
+    - item: SEAT BELTS
+      result: "ON"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[11]", eq: 1 }
+    - item: ANTI ICE
+      result: AS RQRD
+      plan: arrival_icing
+    - item: LS & ND
+      result: LS ON, ROSE
+    - item: APPR MODE
+      result: ARMED
+    - item: RUNWAY IN SIGHT
+      result: REPORTED TO ATC
+    - item: FLAPS
+      result: "1, THEN 2 AT G/S"
+
+- name: LANDING
+  phase: landing
+  items:
+    # Gear indicators: 2 is down and locked, as the FCU panel draws them
+    - item: LANDING GEAR
+      result: DOWN, 3 GREENS
+      sense:
+        all:
+          - { dref: "AirbusFBW/GearLever", ne: 0 }
+          - { dref: "AirbusFBW/NoseGearInd", eq: 2 }
+          - { dref: "AirbusFBW/LeftGearInd", eq: 2 }
+          - { dref: "AirbusFBW/RightGearInd", eq: 2 }
+    - item: AUTO BRAKE
+      result: AS PLANNED
+      plan: autobrake
+    - item: GROUND SPOILERS
+      result: ARMED
+      sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", eq: -0.5 }
+    - item: FLAPS
+      result: FULL / 3
+      plan: landing_flaps
+    - item: NOSE LIGHT
+      result: T.O
+      sense: { dref: "AirbusFBW/OHPLightSwitches[3]", eq: 2 }
+    - item: RWY TURN OFF LIGHTS
+      result: "ON"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[6]", eq: 1 }
+    - item: ECAM MEMO
+      result: LDG NO BLUE
+    - item: AUTOPILOT
+      result: "OFF BY ~300 FT (MANUAL LANDING)"
+
+- name: AFTER LANDING
+  phase: after_landing
+  items:
+    - item: REVERSERS
+      result: AS RQRD
+    - item: GROUND SPOILERS
+      result: DISARMED
+      sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", ge: 0 }
+    - item: FLAPS
+      result: UP
+      sense: { dref: "AirbusFBW/FlapRequestPos", eq: 0 }
+    - item: LANDING LIGHTS
+      result: OFF
+      sense:
+        all:
+          - { dref: "AirbusFBW/OHPLightSwitches[4]", le: 1 }
+          - { dref: "AirbusFBW/OHPLightSwitches[5]", le: 1 }
+    - item: NOSE LIGHT
+      result: TAXI
+      sense: { dref: "AirbusFBW/OHPLightSwitches[3]", eq: 1 }
+    - item: RWY TURN OFF LIGHTS
+      result: "OFF"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[6]", eq: 0 }
+      note: After vacating the runway
+    - item: STROBE
+      result: AUTO
+      sense: { dref: "AirbusFBW/OHPLightSwitches[7]", eq: 1 }
+    - item: TCAS
+      result: XPDR (OR STBY)
+      sense: { dref: "AirbusFBW/XPDRPower", le: 2 }
+    - item: WEATHER RADAR & PWS
+      result: "OFF"
+      sense:
+        all:
+          - { dref: "AirbusFBW/WXPowerSwitch", eq: 1 }
+          - { dref: "AirbusFBW/WXSwitchPWS", eq: 0 }
+    - item: APU MASTER SW
+      result: "ON"
+      sense: { dref: "AirbusFBW/APUMaster", ne: 0 }
+    - item: APU START
+      result: AVAIL
+      sense: { dref: "AirbusFBW/APUAvail", ne: 0 }
+      note: So the engines can be shut down at the gate
+    - item: TAXI TO GATE
+      result: REQUESTED
+
+- name: PARKING
+  phase: parking
+  items:
+    - item: PARKING BRAKE
+      result: SET
+      sense: { dref: "sim/flightmodel/controls/parkbrake", ge: 0.5 }
+    - item: APU BLEED
+      result: "ON"
+      sense: { dref: "AirbusFBW/APUBleedSwitch", ne: 0 }
+    - item: ENGINES
+      result: "OFF"
+    - item: CHOCKS
+      result: IN
+      sense: { dref: "AirbusFBW/Chocks", eq: 1 }
+      note: Ground services popup
+    - item: EXTERNAL POWER
+      result: "ON"
+      sense: { dref: "AirbusFBW/EnableExternalPower", eq: 1 }
+      note: Ground services popup
+    - item: TRANSPONDER
+      result: STBY
+      sense: { dref: "AirbusFBW/XPDRPower", eq: 0 }
+    - item: BEACON
+      result: "OFF"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[0]", eq: 0 }
+    - item: NOSE LIGHT
+      result: "OFF"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[3]", eq: 0 }
+    - item: WING LIGHTS
+      result: "OFF"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[1]", eq: 0 }
+    - item: SEAT BELTS
+      result: "OFF"
+      sense: { dref: "AirbusFBW/OHPLightSwitches[11]", eq: 0 }
+    - item: FUEL PUMPS
+      result: "OFF"
+    - item: APU MASTER SW
+      result: "OFF"
+      sense: { dref: "AirbusFBW/APUMaster", eq: 0 }
+      note: Once external power is on, if staying on ground power
