@@ -12,8 +12,8 @@ ENG_ANTI_ICE_DREFS = ["AirbusFBW/ENG1AISwitch,0", "AirbusFBW/ENG2AISwitch,0"]
 # FCU selected altitude, ft, as the FCU panel reads it
 FCU_ALT_DREF = "sim/cockpit2/autopilot/altitude_dial_ft,0"
 SUBSCRIPTIONS = [PITCH_TRIM_DREF, FLAP_LEVER_DREF, *ENG_ANTI_ICE_DREFS, FCU_ALT_DREF]
-# An FCU altitude below this, ft, is taken as not yet set
-MIN_INITIAL_ALT_FT = 1000
+# FCU altitude and the SID's "at" altitude further apart than this, ft, don't match
+ALT_TOLERANCE_FT = 100
 
 # Sim trim and takeoff trim further apart than this, degrees, don't match
 TRIM_TOLERANCE_DEG = 0.1
@@ -67,15 +67,34 @@ def check_flaps(takeoff_flaps: int | None, lever: float | None) -> Check:
     return Check(text, int(lever) == takeoff_flaps)
 
 
-def check_initial_alt(cruise_fl: int | None, fcu_ft: float | None) -> Check:
-    """The FCU altitude against the plan's cruise level: the initial altitude
-    is ATC's, so it only needs to be set and not above cruise"""
+def sid_initial_alt(legs) -> tuple[str, str, int] | None:
+    """(kind, where, ft) of the SID's initial altitude: its first "at"
+    altitude, else its highest "at or above"; None when it has neither"""
+    at = next((leg for leg in legs if leg.alt_kind == "@"), None)
+    if at:
+        return "@", at.fix or at.path, at.alt1
+    above = [leg for leg in legs if leg.alt_kind == "+"]
+    if above:
+        leg = max(above, key=lambda leg: leg.alt1)
+        return "+", leg.fix or leg.path, leg.alt1
+    return None
+
+
+def check_initial_alt(sid, fcu_ft: float | None) -> Check:
+    """The FCU altitude against the SID's initial altitude; a SID without one
+    leaves it to ATC"""
     fcu_part = "FCU -" if fcu_ft is None else f"FCU {fcu_ft:.0f}ft"
-    cruise_part = "cruise -" if not cruise_fl else f"cruise FL{cruise_fl}"
-    text = f"{fcu_part} · {cruise_part}"
-    if fcu_ft is None or not cruise_fl:
-        return Check(text, None)
-    return Check(text, MIN_INITIAL_ALT_FT <= fcu_ft <= cruise_fl * 100)
+    if sid is None:
+        return Check(f"No SID · {fcu_part}", None)
+    initial = sid_initial_alt(sid.legs)
+    if initial is None:
+        return Check(f"{sid.name} has no altitude, per ATC · {fcu_part}", None)
+    kind, where, ft = initial
+    if kind == "@":
+        text = f"{sid.name} {where} {ft}ft · {fcu_part}"
+        return Check(text, None if fcu_ft is None else abs(fcu_ft - ft) <= ALT_TOLERANCE_FT)
+    text = f"{sid.name} {where} at or above {ft}ft · {fcu_part}"
+    return Check(text, None if fcu_ft is None else fcu_ft >= ft)
 
 
 def check_anti_ice(metar, eng_anti_ice: bool | None) -> Check:
@@ -110,7 +129,9 @@ def plan_check(name: str | None, plan) -> Check | None:
         takeoff = plan.takeoff
         return check_flaps(takeoff.flaps if takeoff else None, plan.dref_value(FLAP_LEVER_DREF))
     if name == "initial_alt":
-        return check_initial_alt(plan.cruise, plan.dref_value(FCU_ALT_DREF))
+        route = plan.current
+        sid = route.sid_proc if route else None
+        return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
     if name in ("departure_icing", "arrival_icing"):
         route = plan.current
         icao = None if not route else (route.ADEP if name == "departure_icing" else route.ADES)
