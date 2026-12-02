@@ -8,8 +8,7 @@ from .apt import APT
 from .fms import FMS
 from .rest import REST
 from .udp import UDP
-from .grib import LiveWinds
-from .weather import LiveWeather, Weather
+from .weather import WeatherSource
 from .xplane import XPlanePaths
 from ..takeoff.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
 from ..touchdown.touchdown import Touchdown, TouchdownMonitor
@@ -203,16 +202,11 @@ class Plan:
         )
         # Subscribed datarefs come over UDP, or the REST websocket
         self._drefs = self._rest if rest_drefs else self.udp
-        self._weather = Weather(paths.real_weather)
-        self._live_weather = LiveWeather()
-        self._live_winds = LiveWinds()
-        # Live METARs replace the sim's real weather for display and planning;
-        # takeoff performance keeps the sim's, which is what the aircraft flies in
-        self.live_weather = False
+        self.weather = WeatherSource(paths.real_weather)
         self._plan = None
         # Offline, a typical aircraft's weight and CG stand in for the sim's
         self._values = OfflineValues(self._drefs) if is_offline else self._drefs
-        self._to = TOCalculator(self._values, apt, self._weather)
+        self._to = TOCalculator(self._values, apt, self.weather.sim)
         # Latest takeoff calculation, None until PERF has been calculated
         self.takeoff: FlexVSpeeds | None = None
 
@@ -401,37 +395,30 @@ class Plan:
     def weather_des(self):
         if not self._plan:
             return
-        return self._metars.get_forecast(self._plan.ADES)
+        return self.weather.forecast(self._plan.ADES)
 
     @property
-    def _metars(self):
-        return self._live_weather if self.live_weather else self._weather
+    def live_weather(self) -> bool:
+        return self.weather.live
+
+    @live_weather.setter
+    def live_weather(self, live: bool):
+        self.weather.live = live
 
     def refresh_live_weather(self, force: bool = False) -> bool:
-        """Fetch live METARs and winds when due; False when there are no
-        METARs to use"""
-        self._live_weather.refresh(force)
-        self._live_winds.refresh(force)
-        return self._live_weather.ready
-
-    @property
-    def live_winds(self):
-        """WindsAloft from NOMADS while live weather is on, else None"""
-        return self._live_winds.winds if self.live_weather else None
+        return self.weather.refresh(force)
 
     def forecast(self, icao: str):
-        """Latest METAR for any airport, None when there is none"""
-        return self._metars.get_forecast(icao)
+        return self.weather.forecast(icao)
 
     def metar_stations(self):
-        """ICAO codes with METARs"""
-        return self._metars.stations()
+        return self.weather.stations()
 
     @property
     def weather_dep(self):
         if not self._plan:
             return
-        return self._metars.get_forecast(self._plan.ADEP)
+        return self.weather.forecast(self._plan.ADEP)
 
     async def mcdu_init(
         self, cost=10, flt_number="A123", cruise_alt=350, plan=None, alternate=None

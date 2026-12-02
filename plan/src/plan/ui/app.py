@@ -22,7 +22,6 @@ from ..route.progress import RouteProgress
 from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
 from ..planner.generate_view import PlannerDialog
-from ..core.grib import WindsAloft, latest_grib
 from ..core.places import download_missing
 from ..map.view import MapView
 from ..takeoff.airframe import a20n
@@ -101,20 +100,20 @@ class UI:
         self._in_use = RouteInUse(
             self._plan,
             self._generator,
-            self.metar,
+            self._plan.weather.metar,
             lambda: self._tracker.target,
             lambda: self._tracker.approach,
         )
         # Departure and arrival METARs
         self._weather = WeatherBoxes(
-            self._plan, self._in_use, self.metar, lambda: self._tracker.target
+            self._plan, self._in_use, self._plan.weather.metar, lambda: self._tracker.target
         )
         # DEP and ARR lines
         self._lines = RouteLines(
             self._plan,
             self._generator,
             self._in_use,
-            self.metar,
+            self._plan.weather.metar,
             lambda: self._tracker.target,
             lambda: self._takeoff.show(),
             lambda: self._charts.show(choose=False),
@@ -122,20 +121,20 @@ class UI:
         )
         # Charts popup
         self._charts = ChartPanel(
-            self._plan, paths, self._generator, self._divert, self.metar, self._in_use.shown
+            self._plan, paths, self._generator, self._divert, self._plan.weather.metar, self._in_use.shown
         )
         # The last landing, its line and score popup
         self._landing_score = LandingScore(
             self._plan,
             self._generator,
-            self.metar,
+            self._plan.weather.metar,
             lambda: self._tracker.target[0] if self._tracker.target else None,
         )
         # Landing popup for the arrival runway
         self._landing = LandingDialog(
             self._plan,
             self._generator,
-            self.metar,
+            self._plan.weather.metar,
             self._in_use.shown,
             lambda: self._tracker.target is not None,
             self._in_use.runway_change,
@@ -148,8 +147,8 @@ class UI:
             self._plan,
             self._generator,
             self._divert,
-            self.metar,
-            self.winds_aloft,
+            self._plan.weather.metar,
+            self._plan.weather.winds_aloft,
             lambda: self._fuel.update(),
         )
         # FUEL line and the fuel popup
@@ -167,9 +166,9 @@ class UI:
         self._progress = RouteProgress(
             self._plan,
             self._fuel,
-            self.metar,
+            self._plan.weather.metar,
             self.metar_stations,
-            self.winds_aloft,
+            self._plan.weather.winds_aloft,
             lambda: self._tracker.target is not None,
         )
         # Vectors to a diversion runway
@@ -179,20 +178,18 @@ class UI:
             self._divert,
             self._map,
             self._progress,
-            self.metar,
-            self.winds_aloft,
+            self._plan.weather.metar,
+            self._plan.weather.winds_aloft,
             self._route_changed,
             lambda: self._landing.show(),
         )
-        self._paths = paths
-        self._winds_aloft = None
         self._background_running = True
         self._log_handler = None
         # Takeoff popup and its conditions
         self._takeoff = TakeoffDialog(
             self._plan,
             self._generator,
-            self.metar,
+            self._plan.weather.metar,
             self._in_use.arrival,
             self._in_use.departure_change,
             self._use_departure,
@@ -363,7 +360,7 @@ class UI:
             self._divert,
             self._generator,
             location=lambda: self._plan.location,
-            metar=self.metar,
+            metar=self._plan.weather.metar,
             speeds=lambda wind, runway: speeds(
                 a20n,
                 self._plan.weight_kg or a20n.mlw,
@@ -379,8 +376,8 @@ class UI:
             load_plan=self._plan.get_plan,
             preview_plan=self._plan.plan_from_text,
             location=self.aircraft_position,
-            metar=self.metar,
-            winds=self.winds_aloft,
+            metar=self._plan.weather.metar,
+            winds=self._plan.weather.winds_aloft,
             stations=self.metar_stations,
             on_select=self.show_plan,
             on_generated=self.plan_generated,
@@ -407,30 +404,6 @@ class UI:
         if loc.latitude is None:
             return None
         return loc.latitude, loc.longitude
-
-    def metar(self, icao: str):
-        """Latest METAR, live or from the sim's real weather, None without one"""
-        try:
-            return self._plan.forecast(icao)
-        except Exception:
-            logger.debug(f"No weather for {icao}")
-            return None
-
-    def winds_aloft(self):
-        """Live GFS winds while live weather is on, else those from the newest
-        real weather GRIB, reloaded when it changes"""
-        if self._plan.live_winds:
-            return self._plan.live_winds
-        path = latest_grib(self._paths.real_weather)
-        if path is None:
-            return None
-        if self._winds_aloft is None or self._winds_aloft.path != path:
-            try:
-                self._winds_aloft = WindsAloft(path)
-            except (OSError, ValueError, IndexError):
-                logger.warning(f"Could not read winds from {path}")
-                return None
-        return self._winds_aloft
 
     def metar_stations(self):
         """ICAO -> (lat, lon) of every airport with a METAR"""

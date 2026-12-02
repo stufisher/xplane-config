@@ -13,6 +13,7 @@ import time
 import httpx
 from metar import Metar
 
+from .grib import LiveWinds, WindsAloft, latest_grib
 from .xplane import XPlanePaths
 
 logger = logging.getLogger(__name__)
@@ -168,6 +169,66 @@ class LiveWeather:
 
 # Precipitation that leaves a runway wet or worse
 WET_PRECIP = ("RA", "DZ", "SN", "SG", "PL", "GR", "GS", "UP")
+
+
+
+class WeatherSource:
+    """METARs and winds aloft from the sim's real weather, or live ones while
+    live weather is on"""
+
+    def __init__(self, real_weather: str):
+        self._real_weather = real_weather
+        # The sim's METARs, which takeoff performance always uses as they are
+        # what the aircraft flies in
+        self.sim = Weather(real_weather)
+        self._live_metars = LiveWeather()
+        self._live_winds = LiveWinds()
+        self._sim_winds = None
+        # Live METARs replace the sim's real weather for display and planning
+        self.live = False
+
+    @property
+    def _metars(self):
+        return self._live_metars if self.live else self.sim
+
+    def refresh(self, force: bool = False) -> bool:
+        """Fetch live METARs and winds when due; False when there are no
+        METARs to use"""
+        self._live_metars.refresh(force)
+        self._live_winds.refresh(force)
+        return self._live_metars.ready
+
+    def forecast(self, icao: str):
+        """Latest METAR for any airport, None when there is none"""
+        return self._metars.get_forecast(icao)
+
+    def metar(self, icao: str):
+        """Latest METAR, live or from the sim's real weather, None without one"""
+        try:
+            return self.forecast(icao)
+        except Exception:
+            logger.debug(f"No weather for {icao}")
+            return None
+
+    def stations(self):
+        """ICAO codes with METARs"""
+        return self._metars.stations()
+
+    def winds_aloft(self):
+        """Live GFS winds while live weather is on, else those from the newest
+        real weather GRIB, reloaded when it changes"""
+        if self.live and self._live_winds.winds:
+            return self._live_winds.winds
+        path = latest_grib(self._real_weather)
+        if path is None:
+            return None
+        if self._sim_winds is None or self._sim_winds.path != path:
+            try:
+                self._sim_winds = WindsAloft(path)
+            except (OSError, ValueError, IndexError):
+                logger.warning(f"Could not read winds from {path}")
+                return None
+        return self._sim_winds
 
 
 def is_wet(metar) -> bool:
