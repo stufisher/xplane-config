@@ -26,8 +26,8 @@ AUTOBRAKE_DREFS = {
     "MED": "AirbusFBW/AutoBrkMed,0",
     "MAX": "AirbusFBW/AutoBrkMax,0",
 }
-# Captain's baro setting, inHg, and STD, not 0 when on, as the FCU QNH OLED
-# reads them
+# Captain's EFIS baro setting, inHg, and STD, not 0 when on, as the QNH OLED
+# in fcu_mk2.yaml reads them
 BARO_DREF = "sim/cockpit/misc/barometer_setting,2"
 BARO_STD_DREF = "AirbusFBW/BaroStdCapt,0"
 INHG_TO_HPA = 33.864
@@ -76,6 +76,8 @@ class Check:
     ok: bool | None
     # Not as planned but safe, e.g. more autobrake than needed
     warning: bool = False
+    # Unsafe, e.g. less autobrake than the runway needs
+    alert: bool = False
 
 
 def parse_trim(trim: str) -> float:
@@ -189,9 +191,9 @@ def check_qnh(metar, baro_inhg: float | None, std: bool | None, std_ok: bool) ->
     the arrival QNH is noted in cruise"""
     qnh = metar_qnh(metar)
     if std:
-        baro_part = "FCU STD"
+        baro_part = "EFIS STD"
     else:
-        baro_part = "FCU -" if baro_inhg is None else f"FCU {baro_inhg * INHG_TO_HPA:.0f}"
+        baro_part = "EFIS -" if baro_inhg is None else f"EFIS {baro_inhg * INHG_TO_HPA:.0f}"
     if metar is None:
         return Check(f"No METAR · {baro_part}", None)
     if qnh is None:
@@ -277,14 +279,14 @@ def check_autobrake(planned, sim: str | None) -> Check:
     brake, length = planned.brake, planned.runway.length_ft
     if not brake.mode:
         text = f"Planned SHORT: {brake.needed_ft:,.0f}ft needed of {length:,}ft · {sim_part}"
-        return Check(text, False)
+        return Check(text, False, alert=True)
     text = f"Planned {brake.mode} ({brake.needed_ft:,.0f}ft of {length:,}ft) · {sim_part}"
     if sim is None:
         return Check(text, None)
     if sim == brake.mode:
         return Check(text, True)
     higher = AUTOBRAKE_ORDER.index(sim) > AUTOBRAKE_ORDER.index(brake.mode)
-    return Check(text, False, warning=higher)
+    return Check(text, False, warning=higher, alert=not higher)
 
 
 def arrival_landing(plan, generator):

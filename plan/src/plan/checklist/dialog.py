@@ -4,14 +4,26 @@ from ..core.plan import Plan
 from ..planner.generate import Generator
 from ..ui.style import NOTE_COLOUR
 from . import checks, phase
-from .checks import plan_check
+from .checks import Check, plan_check
 from .model import ChecklistState, dref_key, load, subscriptions
 
 TICKED = "#4caf50"
-SKIPPED = "grey"
-CHECK_COLOURS = {True: TICKED, False: NOTE_COLOUR, None: "grey"}
 # Not as planned but safe
 WARNING_COLOUR = "#ffeb3b"
+ALERT_COLOUR = "#f44336"
+
+
+def check_style(check: Check) -> tuple[str, str]:
+    """(colour, icon) of a plan check's pill, so colour isn't the only cue"""
+    if check.alert:
+        return ALERT_COLOUR, "cancel"
+    if check.warning:
+        return WARNING_COLOUR, "warning"
+    if check.ok is True:
+        return TICKED, "check_circle"
+    if check.ok is False:
+        return NOTE_COLOUR, "warning"
+    return "grey", "help"
 
 
 class ChecklistDialog:
@@ -30,6 +42,8 @@ class ChecklistDialog:
         # The open popup, so the button doesn't stack a second one, and its redraw
         self._dialog = None
         self._redraw = None
+        # Items the sim ticked since the last redraw, which flash once
+        self._flash: set[tuple[int, int]] = set()
 
     def reset(self):
         """Unticks everything, for a new flight"""
@@ -60,8 +74,11 @@ class ChecklistDialog:
         sensed = set(state.of_phase(state.phase))
         if self._dialog is not None:
             sensed.add(state.selected)
+        before = set(state.sensed)
         for c in sensed:
             changed |= state.update_sensed(c, self._value)
+        if self._dialog is not None:
+            self._flash |= state.sensed - before
         if changed and self._redraw:
             self._redraw()
 
@@ -70,16 +87,19 @@ class ChecklistDialog:
             return
         state = self._state
         checklists = state.checklists
-        # Labels comparing an item's plan value with the sim, by item
-        check_labels = {}
+        # Pills comparing an item's plan value with the sim, by item:
+        # (pill, icon, label)
+        check_pills = {}
 
         def update_checks():
-            for (index, i), label in check_labels.items():
+            for (index, i), (pill, icon, label) in check_pills.items():
                 check = plan_check(checklists[index].items[i].plan, self._plan, self._generator)
                 if label.text != check.text:
                     label.set_text(check.text)
-                colour = WARNING_COLOUR if check.warning else CHECK_COLOURS[check.ok]
-                label.style(f"color: {colour}")
+                colour, name = check_style(check)
+                if icon.name != name:
+                    icon.set_name(name)
+                pill.style(f"color: {colour}")
 
         def page_label(index):
             checklist = checklists[index]
@@ -93,6 +113,8 @@ class ChecklistDialog:
             )
             previous.set_enabled(state.selected > 0)
             following.set_enabled(state.selected < len(checklists) - 1)
+            progress.set_value(state.done(state.selected) / len(checklists[state.selected].items))
+            phases.refresh()
             items.refresh()
             update_checks()
 
@@ -112,56 +134,100 @@ class ChecklistDialog:
             redraw()
 
         @ui.refreshable
+        def phases():
+            """One segment per flight phase: passed green, current cyan"""
+            now = phase.PHASES.index(state.phase)
+            with ui.row().classes("w-full no-wrap gap-1 items-center"):
+                for p, name in enumerate(phase.PHASES):
+                    kind = "passed" if p < now else "current" if p == now else ""
+                    with ui.element("div").classes(f"phase-seg {kind}"):
+                        ui.tooltip(name.replace("_", " ").upper())
+            ui.label(state.phase.replace("_", " ").upper()).classes(
+                "text-xs self-end"
+            ).style("color: #00e5ff")
+
+        @ui.refreshable
         def items():
             index = state.selected
             checklist = checklists[index]
-            check_labels.clear()
+            check_pills.clear()
+            # The first item still to do, boxed
+            following_item = next(
+                (
+                    i
+                    for i in range(len(checklist.items))
+                    if not state.is_ticked(index, i) and not state.is_skipped(index, i)
+                ),
+                None,
+            )
             for i, item in enumerate(checklist.items):
                 ticked = state.is_ticked(index, i)
                 sensed = state.is_sensed(index, i)
                 skipped = state.is_skipped(index, i) and not ticked
-                colour = TICKED if ticked else SKIPPED if skipped else "inherit"
+                kind = "done" if ticked else "skipped" if skipped else ""
+                if i == following_item:
+                    kind += " next"
+                if (index, i) in self._flash:
+                    kind += " flash"
                 with (
                     ui.row()
-                    .classes("w-full items-center no-wrap gap-3 cursor-pointer py-2 px-1")
-                    .style(f"color: {colour}")
+                    .classes(f"w-full items-center no-wrap gap-3 cursor-pointer py-2 px-1 {kind}")
                     .on("click", lambda _, i=i: toggle(index, i))
                 ):
                     icon = "check_box" if ticked else "remove" if skipped else "check_box_outline_blank"
                     ui.icon(icon)
                     with ui.column().classes("gap-0 grow"):
-                        with ui.row().classes("w-full no-wrap"):
-                            ui.label(item.item).classes("font-bold grow")
-                            ui.label("NOT REQUIRED" if skipped else item.result)
+                        with ui.row().classes("w-full no-wrap gap-0"):
+                            ui.label(item.item).classes("font-bold")
+                            ui.element("div").classes("leader")
+                            ui.label("NOT REQUIRED" if skipped else item.result).classes("result")
                             if sensed:
-                                ui.label("SIM").classes("text-xs text-grey self-center").tooltip(
-                                    "Ticked from the sim"
-                                )
+                                ui.icon("sensors", size="xs").classes(
+                                    "self-center q-ml-xs"
+                                ).tooltip("Ticked from the sim")
+                            elif ticked:
+                                ui.icon("touch_app", size="xs").classes(
+                                    "self-center q-ml-xs"
+                                ).tooltip("Ticked by hand")
                         if plan_check(item.plan, self._plan, self._generator):
-                            check_labels[(index, i)] = ui.label("").classes("text-xs")
+                            with ui.row().classes("pill text-xs no-wrap") as pill:
+                                pill_icon = ui.icon("help", size="xs")
+                                pill_label = ui.label("")
+                            check_pills[(index, i)] = (pill, pill_icon, pill_label)
                         if item.note:
                             ui.label(item.note).classes("text-xs text-grey")
+            self._flash.clear()
+            if state.complete(index):
+                ui.label(f"{checklist.name} CHECKLIST COMPLETE").classes(
+                    "complete w-full text-center q-mt-md"
+                )
             with ui.row().classes("w-full justify-end"):
-                ui.button("Reset list", on_click=lambda: reset(index)).props("flat dense")
+                ui.button("Reset list", on_click=lambda: reset(index)).props(
+                    "flat dense color=grey-5"
+                )
 
         with (
             ui.dialog().props("seamless position=right") as dialog,
             # Fixed height so the popup doesn't resize between checklists; the
             # items scroll inside it
-            ui.card().classes("text-sm no-wrap").style("width: 460px; height: min(720px, 90vh)"),
+            ui.card()
+            .classes("ecam text-sm no-wrap")
+            .style("width: 480px; height: min(720px, 90vh)"),
         ):
             with ui.row().classes("w-full items-center"):
-                ui.label("Checklist").classes("text-h6 grow")
+                ui.label("CHECKLIST").classes("text-h6 grow")
                 ui.button("Reset all", on_click=lambda: reset()).props(
-                    "flat dense"
+                    "flat dense color=grey-5"
                 ).tooltip("Untick every checklist")
-                ui.button(icon="close", on_click=dialog.close).props("flat dense")
+                ui.button(icon="close", on_click=dialog.close).props("flat dense color=grey-5")
+            with ui.column().classes("w-full gap-0"):
+                phases()
             # Previous and next step through the checklists in flight order;
             # the picker jumps to any of them
             with ui.row().classes("w-full items-center no-wrap gap-1"):
                 previous = ui.button(
                     icon="chevron_left", on_click=lambda: go(state.selected - 1)
-                ).props("flat dense")
+                ).props("flat dense color=grey-5")
                 picker = ui.select(
                     {index: page_label(index) for index in range(len(checklists))},
                     value=state.selected,
@@ -169,7 +235,12 @@ class ChecklistDialog:
                 ).props("dense outlined").classes("grow")
                 following = ui.button(
                     icon="chevron_right", on_click=lambda: go(state.selected + 1)
-                ).props("flat dense")
+                ).props("flat dense color=grey-5")
+            progress = ui.linear_progress(
+                state.done(state.selected) / len(checklists[state.selected].items),
+                show_value=False,
+                size="3px",
+            ).props("color=green track-color=grey-9 instant-feedback")
             with ui.column().classes("w-full gap-0 no-wrap").style(
                 "flex: 1 1 0; min-height: 0; overflow-y: auto"
             ):

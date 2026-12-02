@@ -199,14 +199,14 @@
   phase: takeoff
   items:
     - item: THRUST
-      result: 50%, THEN FLX / TOGA
+      result: 50%, THEN FLEX / TOGA
     - item: ROTATE
       result: AT VR
       plan: vr
     - item: POSITIVE CLIMB
       result: GEAR UP
     - item: THRUST LEVERS
-      result: CL, A/THR ACTIVE
+      result: CLB, A/THR ACTIVE
     - item: AUTOPILOT
       result: ENGAGED
       sense:

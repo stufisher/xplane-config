@@ -82,6 +82,7 @@ def page_setup():
     ui.page_title("X-Plane")
     ui.dark_mode().enable()
     ui.add_css(Path(__file__).parent / "style.css")
+    ui.add_css(Path(__file__).parent.parent / "checklist" / "checklist.css")
     charts = Path(__file__).parent.parent / "charts"
     ui.add_css(charts / "pan_zoom.css")
     ui.add_head_html(f"<script>{(charts / 'pan_zoom.js').read_text()}</script>")
