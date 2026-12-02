@@ -1,0 +1,17 @@
+/* Chart host, fitted to the window so the card needn't scroll and the wheel
+   zooms rather than scrolls */
+.pan-zoom {
+    width: min(760px, 92vw);
+    height: min(760px, calc(100vh - 150px));
+    overflow: hidden;
+}
+/* Dragging pans the chart rather than selecting its text */
+.pan-zoom svg {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.pan-zoom svg.dragging {
+    cursor: grabbing;
+}
