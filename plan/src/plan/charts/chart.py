@@ -7,6 +7,7 @@ import mmap
 import os
 
 from ..core.apt import find_airport_rows
+from ..core.cifp import Leg, parse_int, procedure_legs
 from ..core.fms import dms2deg, get_waypoint
 from ..core.xplane import XPlanePaths
 
@@ -26,16 +27,6 @@ APPROACH_TYPES = {
     "N": "NDB",
     "Q": "NDB/DME",
 }
-# Waypoint description code, 4th character: the fix's role in the approach
-FIX_ROLES = {
-    "A": "IAF",
-    "B": "IF",
-    "C": "IAF",
-    "D": "IAF",
-    "I": "IF",
-    "F": "FAF",
-    "M": "MAPt",
-}
 # apt.dat frequency rows, in kHz
 FREQUENCY_ROWS = {
     "1050": "ATIS",
@@ -50,50 +41,7 @@ FREQUENCY_ROWS = {
 TCH_FT = 50
 
 
-@dataclass
-class ChartLeg:
-    # "A" for an approach transition, else the final approach's route type
-    route: str
-    transition: str
-    # Fix the leg ends at, "" for legs such as VM that fly a heading
-    fix: str
-    # ICAO region of the fix, which tells apart fixes sharing a name
-    region: str
-    # "VOR", "NDB", "RWY" or "FIX"
-    fix_kind: str
-    # "IAF", "IF", "FAF", "MAPt" or ""
-    role: str
-    # Leg type, e.g. IF, TF, CF, FA, HF, VM
-    path: str
-    # "L", "R" or ""
-    turn: str
-    navaid: str
-    navaid_region: str
-    # DME distance of the fix from the recommended navaid, nm, None when not given
-    dme: float | None
-    # Magnetic course, degrees
-    course: float | None
-    # nm, or minutes for a hold given as a time
-    distance: float | None
-    distance_is_time: bool
-    # "+" at or above, "-" at or below, "@" at, "B" between alt2 and alt1
-    alt_kind: str
-    alt1: int | None
-    alt2: int | None
-    # Glide slope intercept altitude, ft
-    glideslope_alt: int | None
-    speed: int | None
-    # Glide path angle, degrees, positive
-    angle: float | None
-    missed: bool
-    lat: float | None = None
-    lon: float | None = None
-    # The recommended navaid's position, read for DME arcs, which centre on it
-    navaid_lat: float | None = None
-    navaid_lon: float | None = None
-
-
-def dme_text(leg: "ChartLeg") -> str:
+def dme_text(leg: "Leg") -> str:
     """e.g. "D6.4 IDD", the fix's DME reading as charts give it; "" without one"""
     return f"D{leg.dme:.1f} {leg.navaid}" if leg.dme else ""
 
@@ -118,9 +66,9 @@ class ApproachChart:
     threshold_elevation: int | None
     airport_elevation: int | None
     # Transition name -> legs flown before the final approach
-    transitions: dict[str, list[ChartLeg]]
-    final: list[ChartLeg]
-    missed: list[ChartLeg]
+    transitions: dict[str, list[Leg]]
+    final: list[Leg]
+    missed: list[Leg]
     localizer: Localizer | None
     # (service, MHz, name) from apt.dat
     frequencies: list[tuple[str, float, str]] = field(default_factory=list)
@@ -139,79 +87,6 @@ class ApproachChart:
         if self.localizer and self.localizer.glideslope:
             return self.localizer.glideslope
         return 3.0
-
-
-def _int(text: str) -> int | None:
-    text = text.strip()
-    if not text:
-        return None
-    try:
-        return int(text)
-    except ValueError:
-        # Flight levels, e.g. FL100
-        return int(text[2:]) * 100 if text.startswith("FL") else None
-
-
-def _altitude(desc: str, alt1: int | None, alt2: int | None):
-    """(kind, alt1, alt2, glide slope intercept) from an ARINC 424 altitude
-    descriptor; G-J carry a glide slope intercept altitude in alt2"""
-    desc = desc.strip()
-    if alt1 is None:
-        return "", None, None, None
-    if desc == "+":
-        return "+", alt1, None, None
-    if desc == "-":
-        return "-", alt1, None, None
-    if desc == "B":
-        return "B", alt1, alt2, None
-    if desc in ("G", "I"):
-        return "@", alt1, None, alt2
-    if desc in ("H", "J"):
-        return "+", alt1, None, alt2
-    return "@", alt1, None, None
-
-
-def _fix_kind(section: str, subsection: str) -> str:
-    if section == "D":
-        return "NDB" if subsection == "B" else "VOR"
-    if section == "P" and subsection == "N":
-        return "NDB"
-    if section == "P" and subsection == "G":
-        return "RWY"
-    return "FIX"
-
-
-def _leg(p: list[str]) -> ChartLeg:
-    """ChartLeg from the fields of an APPCH row"""
-    description = p[8].ljust(4)
-    course = p[20].strip()
-    distance = p[21].strip()
-    is_time = distance.startswith("T")
-    angle = p[28].strip()
-    kind, alt1, alt2, gs = _altitude(p[22], _int(p[23]), _int(p[24]))
-    return ChartLeg(
-        route=p[1].strip(),
-        transition=p[3].strip(),
-        fix=p[4].strip(),
-        region=p[5].strip(),
-        fix_kind=_fix_kind(p[6].strip(), p[7].strip()),
-        role=FIX_ROLES.get(description[3], ""),
-        path=p[11].strip(),
-        turn=p[9].strip(),
-        navaid=p[13].strip(),
-        navaid_region=p[14].strip(),
-        dme=int(p[19]) / 10 if p[19].strip().isdigit() and int(p[19]) and p[13].strip() else None,
-        course=int(course[:4]) / 10 if course[:4].isdigit() else None,
-        distance=int(distance.lstrip("T")) / 10 if distance.lstrip("T").isdigit() else None,
-        distance_is_time=is_time,
-        alt_kind=kind,
-        alt1=alt1,
-        alt2=alt2,
-        glideslope_alt=gs,
-        speed=_int(p[27]),
-        angle=abs(int(angle)) / 100 if angle.lstrip("-").isdigit() else None,
-        missed=description[2] == "M",
-    )
 
 
 def title_for(approach: str, runway: str) -> str:
@@ -249,8 +124,8 @@ def airport_details(apt_path: str, icao: str):
             metadata[parts[1]] = parts[2].strip()
     return (
         frequencies,
-        _int(metadata.get("transition_alt", "")),
-        _int(metadata.get("transition_level", "")),
+        parse_int(metadata.get("transition_alt", "")),
+        parse_int(metadata.get("transition_level", "")),
     )
 
 
@@ -286,7 +161,6 @@ def read_approach(
     it. localizers maps runway (26, 09L) -> Ils, far_ends runway name (RW26)
     -> (lat, lon) of the opposite end."""
     path = os.path.join(paths.cifp, f"{icao}.dat")
-    legs: list[ChartLeg] = []
     runways: dict[str, tuple[tuple[float, float], int | None]] = {}
     try:
         with open(path) as f:
@@ -298,12 +172,11 @@ def read_approach(
                     if len(coords) >= 2 and coords[0].strip():
                         runways[p[0].strip()] = (
                             (dms2deg(coords[0]), dms2deg(coords[1])),
-                            _int(p[3]),
+                            parse_int(p[3]),
                         )
-                elif kind == "APPCH" and len(p) > 28 and p[2].strip() == approach:
-                    legs.append(_leg(p))
     except OSError:
         return None
+    legs = procedure_legs(paths.cifp, icao, "APPCH", approach)
     if not legs:
         return None
 
@@ -336,7 +209,7 @@ def read_approach(
         if found:
             leg.navaid_lat, leg.navaid_lon = found.latitude, found.longitude
 
-    transitions: dict[str, list[ChartLeg]] = {}
+    transitions: dict[str, list[Leg]] = {}
     final, missed = [], []
     for leg in legs:
         if leg.route == "A":
@@ -516,7 +389,7 @@ def missed_text(chart: ApproachChart) -> str:
     return text[:1].upper() + text[1:] if text else "Not in navdata"
 
 
-def _alt_words(leg: ChartLeg) -> str:
+def _alt_words(leg: Leg) -> str:
     if leg.alt1 is None:
         return ""
     if leg.alt_kind == "+":
@@ -528,7 +401,7 @@ def _alt_words(leg: ChartLeg) -> str:
     return str(leg.alt1)
 
 
-def along_final(chart: ApproachChart) -> list[tuple[ChartLeg, float]]:
+def along_final(chart: ApproachChart) -> list[tuple[Leg, float]]:
     """Final approach fixes with their distance to the threshold, nm, from the
     furthest in; distances follow the fixes' positions"""
     fixes = [leg for leg in chart.final if leg.lat is not None]
