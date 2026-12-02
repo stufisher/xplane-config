@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from ..core.weather import icing_reason, metar_temp
+from ..core.weather import icing_reason, metar_qnh, metar_temp
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
 
@@ -24,6 +24,14 @@ AUTOBRAKE_DREFS = {
     "MED": "AirbusFBW/AutoBrkMed,0",
     "MAX": "AirbusFBW/AutoBrkMax,0",
 }
+# Captain's baro setting, inHg, and STD, not 0 when on, as the FCU QNH OLED
+# reads them
+BARO_DREF = "sim/cockpit/misc/barometer_setting,2"
+BARO_STD_DREF = "AirbusFBW/BaroStdCapt,0"
+INHG_TO_HPA = 33.864
+# Baro and METAR QNH further apart than this, hPa, don't match; the METAR
+# can lag ATIS
+QNH_TOLERANCE_HPA = 1
 SUBSCRIPTIONS = [
     PITCH_TRIM_DREF,
     FLAP_LEVER_DREF,
@@ -33,6 +41,8 @@ SUBSCRIPTIONS = [
     F_SPEED_DREF,
     IAS_DREF,
     *AUTOBRAKE_DREFS.values(),
+    BARO_DREF,
+    BARO_STD_DREF,
 ]
 # Autobrake modes, least braking first
 AUTOBRAKE_ORDER = ["", "LO", "MED", "MAX"]
@@ -157,6 +167,27 @@ def show_speed(
     return Check(f"{label} {kt:.0f}kt · {ias_part}", ok)
 
 
+def check_qnh(metar, baro_inhg: float | None, std: bool | None, std_ok: bool) -> Check:
+    """The METAR QNH against the captain's baro. STD is grey when std_ok, as
+    the arrival QNH is noted in cruise"""
+    qnh = metar_qnh(metar)
+    if std:
+        baro_part = "FCU STD"
+    else:
+        baro_part = "FCU -" if baro_inhg is None else f"FCU {baro_inhg * INHG_TO_HPA:.0f}"
+    if metar is None:
+        return Check(f"No METAR · {baro_part}", None)
+    if qnh is None:
+        return Check(f"METAR has no QNH · {baro_part}", None)
+    text = f"METAR Q{qnh:.0f} · {baro_part}"
+    if std:
+        return Check(text, None if std_ok else False)
+    if baro_inhg is None or std is None:
+        return Check(text, None)
+    # Compared as shown, in whole hPa
+    return Check(text, abs(round(baro_inhg * INHG_TO_HPA) - round(qnh)) <= QNH_TOLERANCE_HPA)
+
+
 def sim_autobrake(plan) -> str | None:
     """The armed autobrake, "" with none, None until the sim sends it"""
     values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
@@ -225,6 +256,17 @@ def plan_check(name: str | None, plan, generator=None) -> Check | None:
         route = plan.current
         sid = route.sid_proc if route else None
         return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
+    if name in ("departure_qnh", "arrival_qnh"):
+        route = plan.current
+        icao = None if not route else (route.ADEP if name == "departure_qnh" else route.ADES)
+        metar = plan.weather.metar(icao) if icao else None
+        std = plan.dref_value(BARO_STD_DREF)
+        return check_qnh(
+            metar,
+            plan.dref_value(BARO_DREF),
+            None if std is None else bool(std),
+            std_ok=name == "arrival_qnh",
+        )
     if name == "autobrake":
         return check_autobrake(arrival_landing(plan, generator), sim_autobrake(plan))
     if name in SIM_SPEEDS:
