@@ -31,6 +31,7 @@ from ..touchdown.popup import LandingScore
 from ..fuel.panel import FuelPanel
 from ..ground.dialog import GroundDialog
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
+from .layout import Controls
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
 
 APPROACH_HELP = """
@@ -154,7 +155,7 @@ class UI:
         # FUEL line and the fuel popup
         self._fuel = FuelPanel(
             self._plan,
-            lambda: self._cruise_alt.value,
+            lambda: self._controls.cruise_alt.value if self._controls else None,
             self._alternate.alternate,
             self._alternate.tailwind,
         )
@@ -193,9 +194,10 @@ class UI:
             self._in_use.arrival,
             self._in_use.departure_change,
             self._use_departure,
-            lambda busy: self._spinner.set_visibility(busy),
+            lambda busy: self._controls and self._controls.spinner.set_visibility(busy),
         )
-        self._time_label = None
+        # Widgets UI reads, set once the page is built
+        self._controls: Controls | None = None
 
     async def startup(self):
         await self._plan._init()
@@ -213,7 +215,7 @@ class UI:
             with Col():
                 with Card():
                     with Row().classes("flex-nowrap items-center").style("flex: none"):
-                        self._plan_select = (
+                        plan_select = (
                             ui.select(
                                 [],
                                 on_change=lambda e: self.select_plan(e.value),
@@ -221,8 +223,8 @@ class UI:
                             )
                             .classes("flex-1 w-50")
                         )
-                        self._spinner = ui.spinner(size="lg")
-                        self._spinner.set_visibility(False)
+                        spinner = ui.spinner(size="lg")
+                        spinner.set_visibility(False)
                         with ui.button_group():
                             plan_refresh_button = ui.button(
                                 icon="refresh",
@@ -243,13 +245,13 @@ class UI:
                             help_button.tooltip("Flying a 3° approach")
                     # The three share the row's width equally
                     with Row().classes("flex-nowrap items-center").style("flex: none"):
-                        self._flight_no = ui.input(
+                        flight_no = ui.input(
                             "Flight No.", value="A123", placeholder="Flight No."
                         ).classes("flex-1 min-w-0")
-                        self._code_code = ui.input(
+                        cost_index = ui.input(
                             "Cost", value="20", placeholder="Cost Code"
                         ).classes("flex-1 min-w-0")
-                        self._cruise_alt = ui.input(
+                        cruise_alt = ui.input(
                             "Cruise Alt.",
                             value="",
                             placeholder="Cruise Alt",
@@ -259,7 +261,7 @@ class UI:
                     # Rows keep their natural height rather than sharing the
                     # card's stretched height
                     with Row().style("flex: none"):
-                        self._time_label = (
+                        clock = (
                             ui.label("--:--:--")
                             .style("font-family: DSEG7; font-size: 1.5rem")
                             .classes("flex-1")
@@ -318,20 +320,20 @@ class UI:
                         ui.label("ALTN")
                         self._alternate.build()
                     with Row().classes("flex-nowrap items-center").style("flex: none"):
-                        self._route = ui.input("Route", value="").classes("flex-1")
+                        route = ui.input("Route", value="").classes("flex-1")
                         with ui.button_group().classes("shrink-0"):
                             copy_route_button = ui.button(
                                 icon="content_paste",
-                                on_click=lambda: ui.clipboard.write(self._route.value),
+                                on_click=lambda: ui.clipboard.write(route.value),
                             )
                             copy_route_button.tooltip("Copy route to clipboard")
-                            self._live_weather = ToggleButton(icon="public")
-                            self._live_weather.tooltip(
+                            live_weather = ToggleButton(icon="public")
+                            live_weather.tooltip(
                                 "Live METARs from aviationweather.gov and winds "
                                 "from NOAA instead of X-Plane's real weather"
                             )
                             # After ToggleButton's own handler, so value is the new state
-                            self._live_weather.on("click", self.toggle_live_weather)
+                            live_weather.on("click", self.toggle_live_weather)
                             charts_button = ui.button(
                                 icon="map", on_click=lambda: self._charts.show(choose=True)
                             )
@@ -351,6 +353,16 @@ class UI:
 
             with Card(grow=True):
                 self._map.build()
+        self._controls = Controls(
+            plan_select=plan_select,
+            spinner=spinner,
+            clock=clock,
+            flight_no=flight_no,
+            cost_index=cost_index,
+            cruise_alt=cruise_alt,
+            route=route,
+            live_weather=live_weather,
+        )
         with ui.dialog() as self._help_dialog, ui.card():
             ui.markdown(APPROACH_HELP)
         self._takeoff.build()
@@ -397,7 +409,7 @@ class UI:
                 f"{plan.destination_board} ({plan.ADES})"
             )
 
-        self._plan_select.set_options(opts, value=list(opts.keys())[0])
+        self._controls.plan_select.set_options(opts, value=list(opts.keys())[0])
 
     def aircraft_position(self):
         loc = self._plan.location
@@ -418,23 +430,23 @@ class UI:
         await self._planner.open()
 
     def show_plan(self, path: str):
-        self._plan_select.value = path
+        self._controls.plan_select.value = path
 
     def plan_generated(self, path: str):
         self.update_plans()
         self.show_plan(path)
 
     async def toggle_live_weather(self):
-        live = self._live_weather.value
+        live = self._controls.live_weather.value
         if live:
-            self._live_weather.props("loading")
+            self._controls.live_weather.props("loading")
             try:
                 ready = await run.io_bound(self._plan.refresh_live_weather, True)
             finally:
-                self._live_weather.props(remove="loading")
+                self._controls.live_weather.props(remove="loading")
             if not ready:
                 ui.notify("Could not fetch live METARs", type="warning")
-                self._live_weather.toggle()
+                self._controls.live_weather.toggle()
                 return
         self._plan.live_weather = live
         self._weather.update()
@@ -464,9 +476,9 @@ class UI:
     async def init_mcdu(self, element):
         with disable(element):
             await self._plan.mcdu_init(
-                flt_number=self._flight_no.value,
-                cruise_alt=self._cruise_alt.value,
-                cost=self._code_code.value,
+                flt_number=self._controls.flight_no.value,
+                cruise_alt=self._controls.cruise_alt.value,
+                cost=self._controls.cost_index.value,
                 plan=self._in_use.arrival(),
                 alternate=self._alternate.alternate().icao if self._alternate.alternate() else None,
             )
@@ -517,21 +529,21 @@ class UI:
         self._landing.show()
 
     def update_time(self):
-        if not self._time_label:
+        if not self._controls:
             return
         zulu_seconds = self._plan.time
         if zulu_seconds is None:
-            self._time_label.set_text("--:--:--")
+            self._controls.clock.set_text("--:--:--")
             return
         hours, remain = divmod(int(zulu_seconds), 3600)
         minutes, seconds = divmod(remain, 60)
-        self._time_label.set_text(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
+        self._controls.clock.set_text(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
 
     async def select_plan(self, value):
         self._takeoff.reset_wet()
-        self._spinner.set_visibility(True)
+        self._controls.spinner.set_visibility(True)
         await self._plan.load_plan(value)
-        self._spinner.set_visibility(False)
+        self._controls.spinner.set_visibility(False)
         self._weather.update()
         self._progress.update_enroute()
 
@@ -541,7 +553,7 @@ class UI:
         self._lines.update()
         await self._alternate.update()
 
-        self._cruise_alt.value = self._plan.cruise
+        self._controls.cruise_alt.value = self._plan.cruise
 
         self._map.draw_route()
         self._map.fit_route()
@@ -549,7 +561,7 @@ class UI:
         route = []
         for waypoint in self._plan.current.waypoints:
             route.append(waypoint.name)
-        self._route.value = " ".join(route)
+        self._controls.route.value = " ".join(route)
 
     async def move_aircraft_to_runway(self):
         runway = self._plan.current.DEPRWY
