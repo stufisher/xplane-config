@@ -1,7 +1,6 @@
 import argparse
 import asyncio
 import base64
-from dataclasses import replace
 import logging
 import os
 from pathlib import Path
@@ -12,7 +11,7 @@ from nicegui import Client, ui, app, run
 
 from ..core.plan import Plan
 from ..core.apt import APT
-from ..core.fms import FMSPlan
+from ..briefing.in_use import RouteInUse
 from ..alternate.panel import AlternatePanel
 from ..planner.generate import Generator, runway_heading
 from ..route.divert import Divert, speeds
@@ -43,7 +42,7 @@ from .style import (
     DIVERT_COLOUR,
     OVERRIDE_COLOUR,
 )
-from .text import arrival_fields, plan_detail, route_fields, weather_text
+from .text import arrival_fields, plan_detail, weather_text
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
 
 APPROACH_HELP = """
@@ -109,12 +108,17 @@ class UI:
         )
         self._generator = Generator(paths)
         self._divert = Divert(self._generator)
-        # Plan path -> the plan with the arrival chosen in the landing popup
-        # and its procedures; shown in the UI only, the plan file keeps its own
-        self._arrival_overrides: dict[str, FMSPlan] = {}
+        # The plan with any departure or arrival chosen in a popup
+        self._in_use = RouteInUse(
+            self._plan,
+            self._generator,
+            self.metar,
+            lambda: self._tracker.target,
+            lambda: self._tracker.approach,
+        )
         # Charts popup
         self._charts = ChartPanel(
-            self._plan, paths, self._generator, self._divert, self.metar, self.shown_arrival
+            self._plan, paths, self._generator, self._divert, self.metar, self._in_use.shown
         )
         # The last landing, its line and score popup
         self._landing_score = LandingScore(
@@ -128,9 +132,9 @@ class UI:
             self._plan,
             self._generator,
             self.metar,
-            self.shown_arrival,
+            self._in_use.shown,
             lambda: self._tracker.target is not None,
-            self._runway_change,
+            self._in_use.runway_change,
             self._use_arrival,
             lambda runway, approach: self._tracker.use_runway(runway, approach),
             lambda: self._landing_score.last,
@@ -153,7 +157,7 @@ class UI:
         )
         # Map with the route and the aircraft
         self._map = MapView(
-            self._plan, self.arrival, self._charts.approach_chart, lambda: self._tracker.update_path()
+            self._plan, self._in_use.arrival, self._charts.approach_chart, lambda: self._tracker.update_path()
         )
         # Enroute weather line and the route progress bar
         self._progress = RouteProgress(
@@ -185,8 +189,8 @@ class UI:
             self._plan,
             self._generator,
             self.metar,
-            self.arrival,
-            self._departure_change,
+            self._in_use.arrival,
+            self._in_use.departure_change,
             self._use_departure,
             lambda busy: self._spinner.set_visibility(busy),
         )
@@ -560,7 +564,7 @@ class UI:
                 flt_number=self._flight_no.value,
                 cruise_alt=self._cruise_alt.value,
                 cost=self._code_code.value,
-                plan=self.arrival(),
+                plan=self._in_use.arrival(),
                 alternate=self._alternate.alternate().icao if self._alternate.alternate() else None,
             )
             await self._takeoff.update_mcdu_perf()
@@ -575,24 +579,11 @@ class UI:
         else:
             name, _, trans = (sid or "").partition(".")
             fields = {"DEPRWY": runway, "SID": name or None, "SIDTRANS": trans or None}
-        await self._set_variant(fields)
+        await self._in_use.set_variant(fields)
         self.update_arrival()
         self.update_weather()
         self._map.draw_route()
         await self._takeoff.show()
-
-    async def _set_variant(self, fields):
-        """Apply fields to the departure and arrival in use, kept for the
-        session; back to the plan itself once nothing differs from it"""
-        planned = self._plan.current
-        base = self.arrival()
-        if all(getattr(base, k) == v for k, v in fields.items()):
-            return
-        variant = await self._plan.with_fields(base, **fields)
-        if route_fields(variant) == route_fields(planned):
-            self._arrival_overrides.pop(planned.file_path, None)
-        else:
-            self._arrival_overrides[planned.file_path] = variant
 
     async def _use_arrival(self, runway, approach, star):
         """Show the arrival with runway, approach and star (NAME or
@@ -616,7 +607,7 @@ class UI:
                 "STAR": name or None,
                 "STARTRANS": trans or None,
             }
-        await self._set_variant(fields)
+        await self._in_use.set_variant(fields)
         self.update_arrival()
         self.update_weather()
         self._map.draw_route()
@@ -647,7 +638,7 @@ class UI:
             self._show_arrival_weather(
                 self._plan.current.ADES,
                 self._plan.weather_des,
-                self.arrival().DESRWY,
+                self._in_use.arrival().DESRWY,
             )
 
     def _show_arrival_weather(self, icao, metar, runway):
@@ -685,58 +676,10 @@ class UI:
         minutes, seconds = divmod(remain, 60)
         self._time_label.set_text(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
 
-    def arrival(self):
-        """The current plan, or its copy with the arrival chosen in the
-        landing popup"""
-        plan = self._plan.current
-        return self._arrival_overrides.get(plan.file_path, plan) if plan else None
-
-    def shown_arrival(self):
-        """The arrival the arrival line, landing popup and charts show: the
-        diversion's while diverting, which has no STAR, else arrival()"""
-        plan = self.arrival()
-        if not plan or not self._tracker.target:
-            return plan
-        icao, label, runway = self._tracker.target
-        return replace(
-            plan,
-            ADES=icao,
-            destination_board=label,
-            DESRWY=runway.name,
-            DESRWY_LENGTH=runway.length_ft,
-            STAR=None,
-            STARTRANS=None,
-            APP=self._tracker.approach,
-            APPTRANS=None,
-            star_proc=None,
-            app_proc=None,
-            visual_threshold=None,
-            waypoints=[],
-        )
-
-    def _runway_change(self, plan):
-        """RunwayChange the destination wind now favours, None when the
-        arrival runway suits it"""
-        return self._generator.runway_change(
-            plan.ADES,
-            plan.DESRWY,
-            plan.STAR,
-            plan.STARTRANS,
-            metar_wind(self.metar(plan.ADES)),
-            [w.name for w in plan.waypoints],
-        )
-
-    def _departure_change(self, plan):
-        """DepartureChange the departure wind now favours, None when the
-        departure runway suits it"""
-        return self._generator.departure_change(
-            plan.ADEP, plan.DEPRWY, plan.SID, plan.SIDTRANS, metar_wind(self.metar(plan.ADEP))
-        )
-
     def update_departure(self):
         """Departure line: the runway red when the wind favours another, and
         a mark when the departure was changed in the takeoff popup"""
-        plan = self.arrival()
+        plan = self._in_use.arrival()
         if not plan:
             return
         (dep_start, dep_rwy, dep_end), _ = plan_detail(plan)
@@ -748,7 +691,7 @@ class UI:
                 self._generator.runway_approaches(plan.ADEP), metar_wind(self.metar(plan.ADEP))
             )
         )
-        if self._departure_change(plan):
+        if self._in_use.departure_change(plan):
             self._plan_dep_rwy.style(f"color: {CHANGE_COLOUR}").classes("font-bold")
         else:
             self._plan_dep_rwy.style("color: inherit").classes(remove="font-bold")
@@ -772,7 +715,7 @@ class UI:
         if not self._plan.current:
             return
         self.update_departure()
-        plan = self.shown_arrival()
+        plan = self._in_use.shown()
         _, (arr_start, app, des_rwy, arr_end) = plan_detail(plan)
         # Diverting, the line names the diversion airport in the divert colour
         if self._tracker.target:
@@ -790,7 +733,7 @@ class UI:
         )
         self._plan_des_rwy.set_text(des_rwy)
         self._plan_arr_end.set_text(arr_end)
-        if self._runway_change(plan):
+        if self._in_use.runway_change(plan):
             self._plan_des_rwy.style(f"color: {CHANGE_COLOUR}").classes("font-bold")
         else:
             self._plan_des_rwy.style("color: inherit").classes(remove="font-bold")
