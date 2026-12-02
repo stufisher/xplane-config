@@ -71,3 +71,8 @@ class ToggleButton(ui.button):
         with self.props.suspend_updates():
             self.props(f'color={"secondary" if self._state else "primary"}')
         super().update()
+
+
+def bar() -> Row:
+    """A row at its natural height, items centred on one line"""
+    return Row().classes("flex-nowrap items-center").style("flex: none")
