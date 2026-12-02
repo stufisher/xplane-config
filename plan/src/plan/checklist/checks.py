@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 
+from ..core.plan import ONGROUND_DREF
 from ..core.weather import icing_reason, metar_qnh, metar_temp
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
+from ..touchdown.touchdown import runway_at
 
 # Datarefs the checks read, as "name,precision" subscription keys
 # ToLiss THS position, degrees
@@ -32,6 +34,10 @@ INHG_TO_HPA = 33.864
 # Baro and METAR QNH further apart than this, hPa, don't match; the METAR
 # can lag ATIS
 QNH_TOLERANCE_HPA = 1
+# Position and true heading, which the plan already subscribes
+LAT_DREF = "sim/flightmodel/position/latitude,5"
+LON_DREF = "sim/flightmodel/position/longitude,5"
+HEADING_DREF = "sim/flightmodel/position/psi,1"
 SUBSCRIPTIONS = [
     PITCH_TRIM_DREF,
     FLAP_LEVER_DREF,
@@ -123,6 +129,17 @@ def sid_initial_alt(legs) -> tuple[str, str, int] | None:
     return None
 
 
+def check_landing_flaps(conf: str, lever: float | None) -> Check:
+    """The flap lever against the landing CONF: 3 with the GPWS LDG FLAP 3
+    switch on, else FULL"""
+    landing_lever = 3 if conf == "3" else 4
+    sim_part = "lever -" if lever is None else f"lever {'FULL' if int(lever) == 4 else int(lever)}"
+    text = f"Landing CONF {conf} (LDG FLAP 3 {'on' if conf == '3' else 'off'}) · {sim_part}"
+    if lever is None:
+        return Check(text, None)
+    return Check(text, int(lever) == landing_lever)
+
+
 def check_initial_alt(sid, fcu_ft: float | None) -> Check:
     """The FCU altitude against the SID's initial altitude; a SID without one
     leaves it to ATC"""
@@ -199,6 +216,32 @@ def takeoff_speeds(takeoff, name: str) -> Check:
     return Check(f"T.O calc V1 {takeoff.v1} · VR {takeoff.vr} · V2 {takeoff.v2} · {flex}", None)
 
 
+def check_departure(runway: str | None, sid: str | None, on_runway: str | None) -> Check:
+    """The planned departure runway and SID, against the runway the aircraft
+    is lined up on; grey until it's on one"""
+    if not runway:
+        return Check("No departure runway", None)
+    text = f"{runway} · {sid or 'no SID'}"
+    if on_runway is None:
+        return Check(text, None)
+    lined_up = f"lined up on RW{on_runway}"
+    return Check(f"{text} · {lined_up}", f"RW{on_runway}" == runway)
+
+
+def lined_up_runway(plan, generator) -> str | None:
+    """The departure airport runway (27L) the aircraft is on and heading
+    along, None in the air, elsewhere or until the sim sends its position"""
+    route = plan.current
+    if generator is None or not route or not plan.dref_value(ONGROUND_DREF):
+        return None
+    lat, lon = plan.dref_value(LAT_DREF), plan.dref_value(LON_DREF)
+    heading = plan.dref_value(HEADING_DREF)
+    if lat is None or lon is None or heading is None:
+        return None
+    found = runway_at(generator.runway_ends(route.ADEP), lat, lon, heading)
+    return found[0].name if found else None
+
+
 def sim_autobrake(plan) -> str | None:
     """The armed autobrake, "" with none, None until the sim sends it"""
     values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
@@ -260,6 +303,15 @@ def plan_check(name: str | None, plan, generator=None) -> Check | None:
     if name == "trim":
         takeoff = plan.takeoff
         return check_trim(takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF))
+    if name == "departure":
+        route = plan.current
+        return check_departure(
+            route.DEPRWY if route else None,
+            route.SID if route else None,
+            lined_up_runway(plan, generator),
+        )
+    if name == "landing_flaps":
+        return check_landing_flaps(plan.landing_conf, plan.dref_value(FLAP_LEVER_DREF))
     if name in ("speeds", "vr"):
         return takeoff_speeds(plan.takeoff, name)
     if name == "flaps":

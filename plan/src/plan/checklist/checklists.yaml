@@ -8,10 +8,10 @@
 #           { dref, eq|ne|lt|le|gt|ge } or all:/any: lists of them
 #   plan:   optional plan value shown against the sim (checks.py): trim,
 #           flaps, initial_alt, departure_icing, arrival_icing, autobrake,
-#           departure_qnh and arrival_qnh are built;
+#           departure_qnh, arrival_qnh, landing_flaps and departure are built;
 #           s_speed and f_speed show the PFD speed from the sim alone;
 #           speeds and vr show the T.O calc's alone;
-#           departure, arrival and landing_flaps are to come
+#           arrival is to come
 #   note:   optional hint shown under the item
 #   when:   optional condition, same form as sense, for the item to be needed.
 #           Also allowed on a checklist. Skipped (NOT REQUIRED) when it

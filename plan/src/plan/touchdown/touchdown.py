@@ -423,10 +423,10 @@ class TouchdownMonitor:
         return None
 
 
-def locate(touchdown: Touchdown, icao: str, ends, track_true: float) -> bool:
-    """Fill the runway and the distances from apt.dat runway ends (name ->
-    Runway) at icao, using the end the aircraft tracked along; False when the
-    touchdown was on none of them"""
+def runway_at(ends, lat: float, lon: float, track_true: float):
+    """(end, along m, across m) of the runway end (name -> Runway) the
+    aircraft is on and heading along, the nearest centreline first; None when
+    on none of them"""
     best = None
     for end in ends.values():
         other = next(
@@ -435,13 +435,21 @@ def locate(touchdown: Touchdown, icao: str, ends, track_true: float) -> bool:
         )
         if other is None:
             continue
-        along, across, heading = _offsets(end, other, touchdown.lat, touchdown.lon)
+        along, across, heading = _offsets(end, other, lat, lon)
         if abs((track_true - heading + 180) % 360 - 180) > MAX_TRACK_DIFF:
             continue
         if abs(across) > MAX_OFF_CENTRE_M:
             continue
         if best is None or abs(across) < abs(best[2]):
             best = (end, along, across)
+    return best
+
+
+def locate(touchdown: Touchdown, icao: str, ends, track_true: float) -> bool:
+    """Fill the runway and the distances from apt.dat runway ends (name ->
+    Runway) at icao, using the end the aircraft tracked along; False when the
+    touchdown was on none of them"""
+    best = runway_at(ends, touchdown.lat, touchdown.lon, track_true)
     if best is None:
         return False
     end, along, across = best
