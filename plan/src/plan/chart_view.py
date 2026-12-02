@@ -5,6 +5,7 @@ from html import escape
 import math
 
 from .chart import TCH_FT, ApproachChart, ChartLeg, along_final, dme_text, missed_text
+from .fms import Waypoint
 from .terrain import relief
 
 INK = "#000000"
@@ -1085,3 +1086,61 @@ def chart_svg(chart: ApproachChart, header: bool = True, terrain: bool = False) 
         f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}{_speed_table(chart)}{_key()}"
         "</svg>"
     )
+
+
+def missed_path(chart: ApproachChart) -> list[Waypoint]:
+    """The missed approach from the threshold as map waypoints: fixes by
+    name, and the ends of legs flown on a heading unmarked"""
+    path = [Waypoint(0, chart.runway, *chart.threshold)]
+    path[0].marker = False
+    for (lat, lon), leg, at_fix in _route(chart.missed, chart.threshold, _variation(chart)):
+        point = Waypoint(0, leg.fix if at_fix else "", lat, lon)
+        point.marker = bool(at_fix and leg.fix)
+        path.append(point)
+    return path
+
+
+# Points along each half circle of a hold drawn on the map
+HOLD_ARC_POINTS = 12
+
+
+def _bearing_from(a, b) -> float:
+    """True bearing, degrees, from a to b"""
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    y = math.sin(lo2 - lo1) * math.cos(la2)
+    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(lo2 - lo1)
+    return math.degrees(math.atan2(y, x)) % 360
+
+
+def _half_circle(start, end, turn) -> list[tuple[float, float]]:
+    """Points on the half circle from start to end, turning right unless
+    turn is "L" """
+    centre = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+    radius = _nm(centre, start)
+    begin = _bearing_from(centre, start)
+    step = (180 if turn != "L" else -180) / HOLD_ARC_POINTS
+    return [_destination(centre, begin + step * i, radius) for i in range(1, HOLD_ARC_POINTS + 1)]
+
+
+def hold_paths(chart: ApproachChart) -> list[list[Waypoint]]:
+    """Each hold on the final or missed approach as a closed racetrack of
+    unmarked map waypoints, inbound to its fix on the leg's course"""
+    variation = _variation(chart)
+    paths = []
+    for leg in chart.final + chart.missed:
+        if leg.path not in ("HF", "HM", "HA") or leg.lat is None or leg.course is None:
+            continue
+        fix, outbound_start, outbound_end, abeam = _hold_corners(leg, variation)
+        points = (
+            [outbound_start, fix]
+            + _half_circle(fix, abeam, leg.turn)
+            + [outbound_end]
+            + _half_circle(outbound_end, outbound_start, leg.turn)
+        )
+        path = []
+        for lat, lon in points:
+            point = Waypoint(0, "", lat, lon)
+            point.marker = False
+            path.append(point)
+        paths.append(path)
+    return paths
