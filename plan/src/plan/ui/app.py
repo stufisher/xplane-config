@@ -12,8 +12,9 @@ from nicegui import Client, ui, app, run
 from ..core.plan import Plan
 from ..core.apt import APT
 from ..briefing.in_use import RouteInUse
+from ..briefing.weather import WeatherBoxes
 from ..alternate.panel import AlternatePanel
-from ..planner.generate import Generator, runway_heading
+from ..planner.generate import Generator
 from ..route.divert import Divert, speeds
 from ..route.divert_view import DivertDialog
 from ..route.progress import RouteProgress
@@ -25,9 +26,8 @@ from ..planner.generate_view import (
     approach_colour,
     approach_tip,
     wind_tip,
-    severity_colour,
 )
-from ..core.weather import HAZARD_ICONS, challenge, is_wet, metar_wind
+from ..core.weather import metar_wind
 from ..core.grib import WindsAloft, latest_grib
 from ..core.places import download_missing
 from ..map.view import MapView
@@ -42,7 +42,7 @@ from .style import (
     DIVERT_COLOUR,
     OVERRIDE_COLOUR,
 )
-from .text import arrival_fields, plan_detail, weather_text
+from .text import arrival_fields, plan_detail
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
 
 APPROACH_HELP = """
@@ -115,6 +115,10 @@ class UI:
             self.metar,
             lambda: self._tracker.target,
             lambda: self._tracker.approach,
+        )
+        # Departure and arrival METARs
+        self._weather = WeatherBoxes(
+            self._plan, self._in_use, self.metar, lambda: self._tracker.target
         )
         # Charts popup
         self._charts = ChartPanel(
@@ -395,21 +399,7 @@ class UI:
                                 icon="map", on_click=lambda: self._charts.show(choose=True)
                             )
                             charts_button.tooltip("Charts: any airport's approach, VFR or airport chart")
-                    # Top aligned so a wrapping METAR doesn't push the other side down
-                    with Row().classes("items-start"):
-                        with Col(gap=0).classes("justify-start"):
-                            with Row().classes("items-center").style("flex: none"):
-                                ui.icon("flight_takeoff").classes("text-2xl")
-                                self.dep_time = ui.label("--:--")
-                                self.dep_icons = ui.label("").classes("ml-auto")
-                            self.dep_weather = ui.markdown("-4c mist 1016mb")
-
-                        with Col(gap=0).classes("justify-start"):
-                            with Row().classes("items-center").style("flex: none"):
-                                ui.icon("flight_land").classes("text-2xl")
-                                self.des_time = ui.label("--:--")
-                                self.des_icons = ui.label("").classes("ml-auto")
-                            self.des_weather = ui.markdown("6c hail 999mb")
+                    self._weather.build()
                     self._progress.build()
                     self._landing_score.build()
                     self._tracker.build()
@@ -534,14 +524,14 @@ class UI:
                 self._live_weather.toggle()
                 return
         self._plan.live_weather = live
-        self.update_weather()
+        self._weather.update()
         self._progress.update_enroute()
         self.update_arrival()
 
     async def _background_task(self):
         if self._plan.live_weather:
             await run.io_bound(self._plan.refresh_live_weather)
-        self.update_weather()
+        self._weather.update()
         self._progress.update_enroute()
         self._tracker.update()
         self.update_arrival()
@@ -553,7 +543,7 @@ class UI:
     def _route_changed(self):
         """Weather, the enroute line and the arrival after a diversion starts
         or stops"""
-        self.update_weather()
+        self._weather.update()
         if not self._tracker.target:
             self._progress.update_enroute()
         self.update_arrival()
@@ -581,7 +571,7 @@ class UI:
             fields = {"DEPRWY": runway, "SID": name or None, "SIDTRANS": trans or None}
         await self._in_use.set_variant(fields)
         self.update_arrival()
-        self.update_weather()
+        self._weather.update()
         self._map.draw_route()
         await self._takeoff.show()
 
@@ -609,61 +599,9 @@ class UI:
             }
         await self._in_use.set_variant(fields)
         self.update_arrival()
-        self.update_weather()
+        self._weather.update()
         self._map.draw_route()
         self._landing.show()
-
-    def update_weather(self):
-        # While diverting the arrival side shows the diversion airport
-        if self._tracker.target:
-            icao, _, runway = self._tracker.target
-            self._show_arrival_weather(icao, self.metar(icao), runway.name)
-        if not self._plan.current:
-            return
-        if self._plan.weather_dep:
-            self.dep_time.set_text(
-                f"{self._plan.current.ADEP} {self._plan.weather_dep.time:%H:%M}"
-            )
-            self._show_weather(
-                self.dep_weather,
-                self.dep_icons,
-                self._plan.weather_dep,
-                self._plan.current.DEPRWY,
-            )
-        else:
-            self.dep_time.set_text(f"{self._plan.current.ADEP} --:--")
-            self.dep_weather.content = "N/A"
-            self.dep_icons.set_text("")
-        if not self._tracker.target:
-            self._show_arrival_weather(
-                self._plan.current.ADES,
-                self._plan.weather_des,
-                self._in_use.arrival().DESRWY,
-            )
-
-    def _show_arrival_weather(self, icao, metar, runway):
-        if metar:
-            self.des_time.set_text(f"{icao} {metar.time:%H:%M}")
-            self._show_weather(self.des_weather, self.des_icons, metar, runway)
-        else:
-            self.des_time.set_text(f"{icao} --:--")
-            self.des_weather.content = "N/A"
-            self.des_icons.set_text("")
-            self.des_weather.style("color: inherit")
-
-    def _show_weather(self, element, icons, metar, runway):
-        """METAR text led by the hazard notes, coloured by how hard it is; the
-        hazard icons sit on the airport/time line"""
-        wx = challenge(metar, [runway_heading(runway)] if runway else [])
-        icon = wx.icon
-        # Wet runway, unless the rain icon already shows it
-        if is_wet(metar) and wx.icon != HAZARD_ICONS["rain"]:
-            icon = f"💧{icon}"
-        colour = f"color: {severity_colour(wx.score)}"
-        icons.set_text(icon)
-        icons.style(colour)
-        element.content = " · ".join(filter(None, [wx.notes, weather_text(metar)]))
-        element.style(colour)
 
     def update_time(self):
         if not self._time_label:
@@ -751,7 +689,7 @@ class UI:
         self._spinner.set_visibility(True)
         await self._plan.load_plan(value)
         self._spinner.set_visibility(False)
-        self.update_weather()
+        self._weather.update()
         self._progress.update_enroute()
 
         if not self._plan.current:
