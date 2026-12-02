@@ -91,7 +91,8 @@ class Message:
 
 def read_messages(path: str) -> list[Message]:
     """Headers of every message, with the packed data left undecoded"""
-    data = open(path, "rb").read()
+    with open(path, "rb") as file:
+        data = file.read()
     messages = []
     pos = data.find(b"GRIB")
     while pos >= 0:
