@@ -128,6 +128,8 @@ class ChecklistState:
     skipped: set[tuple[int, int]] = field(default_factory=set)
     # Checklist shown when the popup opens
     selected: int = 0
+    # Flight phase, the checklists' phase: values
+    phase: str = "preflight"
 
     def is_ticked(self, checklist: int, item: int) -> bool:
         key = (checklist, item)
@@ -146,6 +148,10 @@ class ChecklistState:
 
     def _items(self, checklist: int):
         return range(len(self.checklists[checklist].items))
+
+    def of_phase(self, phase: str) -> list[int]:
+        """The checklists for a flight phase"""
+        return [c for c, checklist in enumerate(self.checklists) if checklist.phase == phase]
 
     def started(self, checklist: int) -> bool:
         return any(self.is_ticked(checklist, i) for i in self._items(checklist))
@@ -196,6 +202,7 @@ class ChecklistState:
             self.overrides.clear()
             self.skipped.clear()
             self.selected = 0
+            self.phase = "preflight"
         else:
             self.sensed = {t for t in self.sensed if t[0] != checklist}
             self.overrides = {t: v for t, v in self.overrides.items() if t[0] != checklist}

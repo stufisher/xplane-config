@@ -142,7 +142,7 @@
       sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", eq: -0.5 }
     - item: AUTO BRAKE
       result: MAX
-      sense: { dref: "AirbusFBW/AutoBrkMax", eq: 1 }
+      sense: { dref: "AirbusFBW/AutoBrkMax", ge: 1 }
     # WXPowerSwitch: 0 SYS 1, 1 OFF, 2 SYS 2; WXSwitchMode 1 is WX+T
     - item: WEATHER RADAR & PWS
       result: "ON, WX+T, PWS ON"
@@ -209,15 +209,15 @@
       result: ENGAGED
       sense:
         any:
-          - { dref: "AirbusFBW/AP1Engage", eq: 1 }
-          - { dref: "AirbusFBW/AP2Engage", eq: 1 }
+          - { dref: "AirbusFBW/AP1Engage", ne: 0 }
+          - { dref: "AirbusFBW/AP2Engage", ne: 0 }
     - item: SPD / HDG / ALT
       result: MANAGED
       sense:
         all:
-          - { dref: "AirbusFBW/SPDmanaged", eq: 1 }
-          - { dref: "AirbusFBW/HDGmanaged", eq: 1 }
-          - { dref: "AirbusFBW/ALTmanaged", eq: 1 }
+          - { dref: "AirbusFBW/SPDmanaged", ne: 0 }
+          - { dref: "AirbusFBW/HDGmanaged", ne: 0 }
+          - { dref: "AirbusFBW/ALTmanaged", ne: 0 }
 
 - name: CLIMB
   phase: climb
@@ -241,7 +241,7 @@
           - { dref: "AirbusFBW/OHPLightSwitches[5]", le: 1 }
     - item: BARO
       result: STD AT TRANSITION
-      sense: { dref: "AirbusFBW/BaroStdCapt", eq: 1 }
+      sense: { dref: "AirbusFBW/BaroStdCapt", ne: 0 }
 
 - name: BEFORE DESCENT
   phase: cruise
@@ -379,11 +379,11 @@
       result: "OFF"
     - item: CHOCKS
       result: IN
-      sense: { dref: "AirbusFBW/Chocks", eq: 1 }
+      sense: { dref: "AirbusFBW/Chocks", ne: 0 }
       note: Ground services popup
     - item: EXTERNAL POWER
       result: "ON"
-      sense: { dref: "AirbusFBW/EnableExternalPower", eq: 1 }
+      sense: { dref: "AirbusFBW/EnableExternalPower", ne: 0 }
       note: Ground services popup
     - item: TRANSPONDER
       result: STBY

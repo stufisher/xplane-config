@@ -2,7 +2,8 @@ from nicegui import ui
 
 from ..core.plan import Plan
 from ..ui.style import NOTE_COLOUR
-from .checks import SUBSCRIPTIONS, plan_check
+from . import checks, phase
+from .checks import plan_check
 from .model import ChecklistState, dref_key, load, subscriptions
 
 TICKED = "#4caf50"
@@ -12,15 +13,19 @@ CHECK_COLOURS = {True: TICKED, False: NOTE_COLOUR, None: "grey"}
 
 class ChecklistDialog:
     """Checklist popup: one checklist at a time in flight order. Items on the
-    checklist shown tick themselves from the sim; a click ticks or unticks any
-    item and wins over the sim"""
+    current phase's checklist, and the one shown, tick themselves from the sim;
+    a click ticks or unticks any item and wins over the sim. The popup turns
+    to the phase's checklist as the flight moves on"""
 
     def __init__(self, plan: Plan):
         self._plan = plan
         self._state = ChecklistState(load())
-        plan.add_subscriptions(subscriptions(self._state.checklists) + SUBSCRIPTIONS)
-        # The open popup, so the button doesn't stack a second one
+        plan.add_subscriptions(
+            subscriptions(self._state.checklists) + checks.SUBSCRIPTIONS + phase.SUBSCRIPTIONS
+        )
+        # The open popup, so the button doesn't stack a second one, and its redraw
         self._dialog = None
+        self._redraw = None
 
     def reset(self):
         """Unticks everything, for a new flight"""
@@ -28,6 +33,33 @@ class ChecklistDialog:
 
     def _value(self, dref: str):
         return self._plan.dref_value(dref_key(dref))
+
+    def update(self):
+        """Follows the flight phase and ticks from the sim, open or not;
+        called every second"""
+        state = self._state
+        changed = state.update_skips(self._value)
+        current = state.phase
+        sample = phase.sample(self._plan.dref_value)
+        if sample:
+            current = phase.sim_phase(current, sample)
+        if current in phase.DONE_BY_CHECKLIST and all(
+            state.complete(c) for c in state.of_phase(current)
+        ):
+            current = phase.next_phase(current)
+        if current != state.phase:
+            state.phase = current
+            lists = state.of_phase(current)
+            if lists:
+                state.selected = lists[0]
+            changed = True
+        sensed = set(state.of_phase(state.phase))
+        if self._dialog is not None:
+            sensed.add(state.selected)
+        for c in sensed:
+            changed |= state.update_sensed(c, self._value)
+        if changed and self._redraw:
+            self._redraw()
 
     def show(self):
         if self._dialog is not None:
@@ -38,11 +70,6 @@ class ChecklistDialog:
         check_labels = {}
 
         def update_checks():
-            skipped = state.update_skips(self._value)
-            sensed = state.update_sensed(state.selected, self._value)
-            if skipped or sensed:
-                redraw()
-                return
             for (index, i), label in check_labels.items():
                 check = plan_check(checklists[index].items[i].plan, self._plan)
                 if label.text != check.text:
@@ -76,6 +103,7 @@ class ChecklistDialog:
 
         def reset(index=None):
             state.reset(index)
+            self.update()
             redraw()
 
         @ui.refreshable
@@ -141,15 +169,18 @@ class ChecklistDialog:
                 "flex: 1 1 0; min-height: 0; overflow-y: auto"
             ):
                 items()
-            ui.timer(1, update_checks)
+            ui.timer(1, lambda: (self.update(), update_checks()))
             previous.set_enabled(state.selected > 0)
             following.set_enabled(state.selected < len(checklists) - 1)
 
         def closed():
             self._dialog = None
+            self._redraw = None
             dialog.delete()
 
         dialog.on("hide", closed)
         self._dialog = dialog
+        self._redraw = redraw
+        self.update()
         update_checks()
         dialog.open()

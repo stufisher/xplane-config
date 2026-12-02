@@ -1,0 +1,122 @@
+from dataclasses import dataclass
+from typing import Callable
+
+from ..core.plan import AGL_DREF, ONGROUND_DREF, PUSHBACK_SUB
+
+# Flight phases in order, the checklists' phase: values
+PHASES = [
+    "preflight",
+    "before_start",
+    "engine_start",
+    "taxi",
+    "lineup",
+    "takeoff",
+    "climb",
+    "cruise",
+    "approach",
+    "landing",
+    "after_landing",
+    "parking",
+]
+# Ground phases with no clear sim signal for their end; they end when their
+# checklist is done
+DONE_BY_CHECKLIST = {"preflight", "before_start", "taxi"}
+
+GROUNDSPEED_DREF = "sim/flightmodel/position/groundspeed,1"
+AP_PHASE_DREF = "AirbusFBW/APPhase,0"
+N2_DREFS = ["AirbusFBW/ENGN2Speed[0],0", "AirbusFBW/ENGN2Speed[1],0"]
+ENG_MODE_DREF = "AirbusFBW/ENGModeSwitch,0"
+PARK_BRAKE_DREF = "sim/flightmodel/controls/parkbrake,2"
+SUBSCRIPTIONS = [AP_PHASE_DREF, *N2_DREFS, ENG_MODE_DREF, PARK_BRAKE_DREF]
+
+M_TO_FT = 3.28084
+MS_TO_KT = 1.94384
+# APPhase while in cruise
+AP_PHASE_CRUISE = 3
+# N2, %, above which an engine is running, the deck's AVAIL threshold
+RUNNING_N2 = 60
+# ENGModeSwitch at IGN/START
+ENG_MODE_IGN = 2
+# Groundspeed, kt, above which the aircraft is on its takeoff or landing roll
+ROLL_KT = 40
+# Groundspeed, kt, below which the aircraft is stopped
+STOPPED_KT = 1
+# Height above ground, ft, the climb starts at after takeoff
+CLIMB_AGL_FT = 1500
+# Height above ground, ft, the landing checklist starts at on approach
+LANDING_AGL_FT = 3000
+
+
+@dataclass(frozen=True)
+class Sample:
+    on_ground: bool
+    groundspeed_kt: float
+    agl_ft: float
+    ap_phase: int | None
+    engines_running: bool
+    starting: bool
+    park_brake: bool
+
+
+def sample(value: Callable[[str], float | None]) -> Sample | None:
+    """The sim's state for phase detection, None until the sim sends it"""
+    on_ground = value(ONGROUND_DREF)
+    groundspeed = value(GROUNDSPEED_DREF)
+    agl = value(AGL_DREF)
+    if on_ground is None or groundspeed is None or agl is None:
+        return None
+    n2 = [value(d) for d in N2_DREFS]
+    eng_mode = value(ENG_MODE_DREF)
+    park_brake = value(PARK_BRAKE_DREF)
+    ap_phase = value(AP_PHASE_DREF)
+    return Sample(
+        on_ground=bool(on_ground),
+        groundspeed_kt=groundspeed * MS_TO_KT,
+        agl_ft=agl * M_TO_FT,
+        ap_phase=None if ap_phase is None else int(ap_phase),
+        engines_running=all(v is not None and v > RUNNING_N2 for v in n2),
+        starting=eng_mode == ENG_MODE_IGN or bool(value(PUSHBACK_SUB)),
+        park_brake=park_brake is not None and park_brake >= 0.5,
+    )
+
+
+def _index(phase: str) -> int:
+    return PHASES.index(phase)
+
+
+def sim_phase(current: str, s: Sample) -> str:
+    """The phase after current from the sim's state. Phases only move on, so
+    the landing rollout isn't taken for a takeoff roll"""
+    now = _index(current)
+    # On the ground any time after the climb is a landing, also on a flight
+    # that never reached cruise
+    landed_or_landing = now >= _index("climb")
+    if not s.on_ground:
+        if now >= _index("cruise") and s.ap_phase != AP_PHASE_CRUISE:
+            target = "landing" if s.agl_ft < LANDING_AGL_FT else "approach"
+        elif s.ap_phase == AP_PHASE_CRUISE:
+            target = "cruise"
+        elif s.agl_ft > CLIMB_AGL_FT:
+            target = "climb"
+        else:
+            target = "takeoff"
+    elif landed_or_landing:
+        if s.groundspeed_kt >= ROLL_KT:
+            target = "landing"
+        elif now >= _index("after_landing") and s.park_brake and s.groundspeed_kt < STOPPED_KT:
+            target = "parking"
+        else:
+            target = "after_landing"
+    elif s.groundspeed_kt >= ROLL_KT:
+        target = "takeoff"
+    elif s.engines_running:
+        target = "taxi"
+    elif s.starting:
+        target = "engine_start"
+    else:
+        target = current
+    return PHASES[max(now, _index(target))]
+
+
+def next_phase(current: str) -> str:
+    return PHASES[min(_index(current) + 1, len(PHASES) - 1)]

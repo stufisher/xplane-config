@@ -215,6 +215,8 @@ class UI:
         ui.timer(10, lambda: self._background_task())
         ui.timer(1, self._charts.update_aircraft)
         ui.timer(5, self._fuel.update)
+        # Checklist follows the flight phase with its popup closed too
+        ui.timer(1, self._checklist.update)
 
     def update_plans(self):
         opts = {}
