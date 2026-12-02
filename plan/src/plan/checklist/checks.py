@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 
 from ..core.weather import icing_reason, metar_temp
+from ..planner.generate_view import planned_landing
+from ..takeoff.airframe import a20n
 
 # Datarefs the checks read, as "name,precision" subscription keys
 # ToLiss THS position, degrees
@@ -16,6 +18,12 @@ S_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VS_value,0"
 F_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VF_value,0"
 # Indicated airspeed, kt, the captain's PFD; groundspeed differs by the wind
 IAS_DREF = "sim/cockpit2/gauges/indicators/airspeed_kts_pilot,0"
+# Autobrake buttons, armed at 1 or more, as the autobrake panel reads them
+AUTOBRAKE_DREFS = {
+    "LO": "AirbusFBW/AutoBrkLo,0",
+    "MED": "AirbusFBW/AutoBrkMed,0",
+    "MAX": "AirbusFBW/AutoBrkMax,0",
+}
 SUBSCRIPTIONS = [
     PITCH_TRIM_DREF,
     FLAP_LEVER_DREF,
@@ -24,7 +32,10 @@ SUBSCRIPTIONS = [
     S_SPEED_DREF,
     F_SPEED_DREF,
     IAS_DREF,
+    *AUTOBRAKE_DREFS.values(),
 ]
+# Autobrake modes, least braking first
+AUTOBRAKE_ORDER = ["", "LO", "MED", "MAX"]
 # The plan values shown from the sim alone: (label, dataref, when the PFD
 # shows it, whether the IAS must be at or above it)
 SIM_SPEEDS = {
@@ -47,6 +58,8 @@ class Check:
     # True when the sim matches the plan, False when not, None when either
     # value is missing
     ok: bool | None
+    # Not as planned but safe, e.g. more autobrake than needed
+    warning: bool = False
 
 
 def parse_trim(trim: str) -> float:
@@ -144,6 +157,54 @@ def show_speed(
     return Check(f"{label} {kt:.0f}kt · {ias_part}", ok)
 
 
+def sim_autobrake(plan) -> str | None:
+    """The armed autobrake, "" with none, None until the sim sends it"""
+    values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
+    if any(v is None for v in values.values()):
+        return None
+    return next((mode for mode in reversed(AUTOBRAKE_ORDER[1:]) if values[mode] >= 1), "")
+
+
+def check_autobrake(planned, sim: str | None) -> Check:
+    """The landing calc's autobrake for the arrival runway against the armed
+    one. More braking than planned is a warning; less, or none, may not stop
+    on the runway"""
+    sim_part = "sim -" if sim is None else f"sim {sim or 'OFF'}"
+    if planned is None:
+        return Check(f"No landing calc · {sim_part}", None)
+    brake, length = planned.brake, planned.runway.length_ft
+    if not brake.mode:
+        text = f"Planned SHORT: {brake.needed_ft:,.0f}ft needed of {length:,}ft · {sim_part}"
+        return Check(text, False)
+    text = f"Planned {brake.mode} ({brake.needed_ft:,.0f}ft of {length:,}ft) · {sim_part}"
+    if sim is None:
+        return Check(text, None)
+    if sim == brake.mode:
+        return Check(text, True)
+    higher = AUTOBRAKE_ORDER.index(sim) > AUTOBRAKE_ORDER.index(brake.mode)
+    return Check(text, False, warning=higher)
+
+
+def arrival_landing(plan, generator):
+    """The landing calc on the planned arrival runway in the destination
+    METAR, None without a runway, METAR or apt.dat entry"""
+    route = plan.current
+    if generator is None or not route or not route.DESRWY:
+        return None
+    metar = plan.weather.metar(route.ADES)
+    if metar is None:
+        return None
+    return planned_landing(
+        generator,
+        route.ADES,
+        route.DESRWY,
+        metar,
+        plan.weight_kg or a20n.mlw,
+        plan.landing_conf,
+        plan.landing_vls,
+    )
+
+
 def eng_anti_ice(plan) -> bool | None:
     """Whether both engines' anti ice is on, None until the sim sends it"""
     values = [plan.dref_value(d) for d in ENG_ANTI_ICE_DREFS]
@@ -152,7 +213,7 @@ def eng_anti_ice(plan) -> bool | None:
     return all(values)
 
 
-def plan_check(name: str | None, plan) -> Check | None:
+def plan_check(name: str | None, plan, generator=None) -> Check | None:
     """The item's plan value against the sim, for the plan values checked so far"""
     if name == "trim":
         takeoff = plan.takeoff
@@ -164,6 +225,8 @@ def plan_check(name: str | None, plan) -> Check | None:
         route = plan.current
         sid = route.sid_proc if route else None
         return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
+    if name == "autobrake":
+        return check_autobrake(arrival_landing(plan, generator), sim_autobrake(plan))
     if name in SIM_SPEEDS:
         label, dref, shown_in, minimum = SIM_SPEEDS[name]
         return show_speed(

@@ -1,6 +1,7 @@
 from nicegui import ui
 
 from ..core.plan import Plan
+from ..planner.generate import Generator
 from ..ui.style import NOTE_COLOUR
 from . import checks, phase
 from .checks import plan_check
@@ -9,6 +10,8 @@ from .model import ChecklistState, dref_key, load, subscriptions
 TICKED = "#4caf50"
 SKIPPED = "grey"
 CHECK_COLOURS = {True: TICKED, False: NOTE_COLOUR, None: "grey"}
+# Not as planned but safe
+WARNING_COLOUR = "#ffeb3b"
 
 
 class ChecklistDialog:
@@ -17,8 +20,9 @@ class ChecklistDialog:
     a click ticks or unticks any item and wins over the sim. The popup turns
     to the phase's checklist as the flight moves on"""
 
-    def __init__(self, plan: Plan):
+    def __init__(self, plan: Plan, generator: Generator):
         self._plan = plan
+        self._generator = generator
         self._state = ChecklistState(load())
         plan.add_subscriptions(
             subscriptions(self._state.checklists) + checks.SUBSCRIPTIONS + phase.SUBSCRIPTIONS
@@ -71,10 +75,11 @@ class ChecklistDialog:
 
         def update_checks():
             for (index, i), label in check_labels.items():
-                check = plan_check(checklists[index].items[i].plan, self._plan)
+                check = plan_check(checklists[index].items[i].plan, self._plan, self._generator)
                 if label.text != check.text:
                     label.set_text(check.text)
-                label.style(f"color: {CHECK_COLOURS[check.ok]}")
+                colour = WARNING_COLOUR if check.warning else CHECK_COLOURS[check.ok]
+                label.style(f"color: {colour}")
 
         def page_label(index):
             checklist = checklists[index]
@@ -132,7 +137,7 @@ class ChecklistDialog:
                                 ui.label("SIM").classes("text-xs text-grey self-center").tooltip(
                                     "Ticked from the sim"
                                 )
-                        if plan_check(item.plan, self._plan):
+                        if plan_check(item.plan, self._plan, self._generator):
                             check_labels[(index, i)] = ui.label("").classes("text-xs")
                         if item.note:
                             ui.label(item.note).classes("text-xs text-grey")

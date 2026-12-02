@@ -7,9 +7,9 @@
 #   sense:  optional dataref condition that ticks the item: one condition
 #           { dref, eq|ne|lt|le|gt|ge } or all:/any: lists of them
 #   plan:   optional plan value shown against the sim (checks.py): trim,
-#           flaps, initial_alt, departure_icing and arrival_icing are built;
+#           flaps, initial_alt, departure_icing, arrival_icing and autobrake are built;
 #           s_speed and f_speed show the PFD speed from the sim alone;
-#           speeds, departure, departure_qnh, arrival, arrival_qnh, autobrake and landing_flaps are to come
+#           speeds, departure, departure_qnh, arrival, arrival_qnh and landing_flaps are to come
 #   note:   optional hint shown under the item
 #   when:   optional condition, same form as sense, for the item to be needed.
 #           Also allowed on a checklist. Skipped (NOT REQUIRED) when it
