@@ -228,6 +228,23 @@ def check_departure(runway: str | None, sid: str | None, on_runway: str | None) 
     return Check(f"{text} · {lined_up}", f"RW{on_runway}" == runway)
 
 
+def arrival_text(route) -> Check:
+    """The planned STAR, approach and landing runway in the order flown, a
+    transition as NAME.TRANS as in the plan header; for reference, as no
+    dataref reads back what the MCDU holds"""
+    if not route or not route.DESRWY:
+        return Check("No arrival runway", None)
+
+    def named(name, trans, missing):
+        if not name:
+            return missing
+        return f"{name}.{trans}" if trans else name
+
+    star = named(route.STAR, route.STARTRANS, "no STAR")
+    app = named(route.APP, route.APPTRANS, "visual")
+    return Check(f"{star} · {app} · {route.DESRWY}", None)
+
+
 def lined_up_runway(plan, generator) -> str | None:
     """The departure airport runway (27L) the aircraft is on and heading
     along, None in the air, elsewhere or until the sim sends its position"""
@@ -310,6 +327,8 @@ def plan_check(name: str | None, plan, generator=None) -> Check | None:
             route.SID if route else None,
             lined_up_runway(plan, generator),
         )
+    if name == "arrival":
+        return arrival_text(plan.current)
     if name == "landing_flaps":
         return check_landing_flaps(plan.landing_conf, plan.dref_value(FLAP_LEVER_DREF))
     if name in ("speeds", "vr"):
