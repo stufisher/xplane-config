@@ -188,6 +188,17 @@ def check_qnh(metar, baro_inhg: float | None, std: bool | None, std_ok: bool) ->
     return Check(text, abs(round(baro_inhg * INHG_TO_HPA) - round(qnh)) <= QNH_TOLERANCE_HPA)
 
 
+def takeoff_speeds(takeoff, name: str) -> Check:
+    """The takeoff calc's speeds for reference; no dataref reads back what the
+    MCDU holds. "speeds" shows them all, "vr" only VR"""
+    if takeoff is None:
+        return Check("T.O calc -", None)
+    if name == "vr":
+        return Check(f"T.O calc VR {takeoff.vr}", None)
+    flex = f"FLEX {takeoff.flex}" if takeoff.flex else "TOGA"
+    return Check(f"T.O calc V1 {takeoff.v1} · VR {takeoff.vr} · V2 {takeoff.v2} · {flex}", None)
+
+
 def sim_autobrake(plan) -> str | None:
     """The armed autobrake, "" with none, None until the sim sends it"""
     values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
@@ -249,6 +260,8 @@ def plan_check(name: str | None, plan, generator=None) -> Check | None:
     if name == "trim":
         takeoff = plan.takeoff
         return check_trim(takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF))
+    if name in ("speeds", "vr"):
+        return takeoff_speeds(plan.takeoff, name)
     if name == "flaps":
         takeoff = plan.takeoff
         return check_flaps(takeoff.flaps if takeoff else None, plan.dref_value(FLAP_LEVER_DREF))

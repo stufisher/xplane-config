@@ -10,7 +10,8 @@
 #           flaps, initial_alt, departure_icing, arrival_icing, autobrake,
 #           departure_qnh and arrival_qnh are built;
 #           s_speed and f_speed show the PFD speed from the sim alone;
-#           speeds, departure, arrival and landing_flaps are to come
+#           speeds and vr show the T.O calc's alone;
+#           departure, arrival and landing_flaps are to come
 #   note:   optional hint shown under the item
 #   when:   optional condition, same form as sense, for the item to be needed.
 #           Also allowed on a checklist. Skipped (NOT REQUIRED) when it
@@ -202,7 +203,7 @@
       result: 50%, THEN FLX / TOGA
     - item: ROTATE
       result: AT VR
-      plan: speeds
+      plan: vr
     - item: POSITIVE CLIMB
       result: GEAR UP
     - item: THRUST LEVERS
