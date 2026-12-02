@@ -27,6 +27,22 @@ LIGHTEST, DARKEST = 1.0, 0.72
 EDGE_PX = 50
 # Sea tint, pale blue as on charts; land stays paper, shaded
 SEA = (214, 232, 245)
+# Lakes are flat in the tiles to within this, m, where land never is
+LAKE_FLAT_M = 0.2
+# Flat patches narrower than this, tile px, are left as land
+LAKE_MIN_PX = 7
+# Lakes are found at this zoom or finer: coarser tiles blend the shore into
+# the land and flat land passes for water
+LAKE_ZOOM = 10
+# A view needing more lake tiles than this goes without lakes
+MAX_LAKE_TILES = 64
+# Land below sea level, such as polders, is never deeper than this, m
+POLDER_DEEPEST_M = 10
+# Mean curvature, m, above which ground below sea level is land: buildings
+# and trees make land rough where the sea bed is smooth
+POLDER_ROUGH_M = 0.06
+# Window the curvature is averaged over, tile px
+POLDER_WINDOW_PX = 9
 # Sun from the north-west, 45° up, as on most shaded relief
 SUN_AZIMUTH, SUN_ALTITUDE = 315, 45
 
@@ -59,6 +75,99 @@ def _tile(z, x, y) -> np.ndarray | None:
     return rgb[..., 0] * 256 + rgb[..., 1] + rgb[..., 2] / 256 - 32768
 
 
+def _window(a: np.ndarray, size: int, reduce) -> np.ndarray:
+    """reduce (np.minimum or np.maximum) over a size x size window round
+    each cell, done along rows then columns"""
+    pad = size // 2
+    rows, cols = a.shape
+    padded = np.pad(a, ((pad, pad), (0, 0)), mode="edge")
+    out = padded[:rows].copy()
+    for i in range(1, size):
+        reduce(out, padded[i : i + rows], out=out)
+    padded = np.pad(out, ((0, 0), (pad, pad)), mode="edge")
+    out = padded[:, :cols].copy()
+    for i in range(1, size):
+        reduce(out, padded[:, i : i + cols], out=out)
+    return out
+
+
+def _lakes(heights: np.ndarray) -> np.ndarray:
+    """Where heights holds a lake: patches flat to LAKE_FLAT_M at least
+    LAKE_MIN_PX across, as the tiles give a lake's surface one height"""
+    flat = _window(heights, 3, np.maximum) - _window(heights, 3, np.minimum) <= LAKE_FLAT_M
+    # Opening drops flat patches too small to be a lake
+    core = _window(flat, LAKE_MIN_PX, np.minimum)
+    lakes = _window(core, LAKE_MIN_PX, np.maximum) & flat
+    # The flat test misses the shore's own pixels
+    return _window(lakes, 3, np.maximum)
+
+
+def _mean(a: np.ndarray, size: int) -> np.ndarray:
+    """Mean over a size x size window round each cell"""
+    pad = size // 2
+    total = np.pad(a, pad + 1, mode="edge").cumsum(0).cumsum(1)
+    rows, cols = a.shape
+    s = size
+    return (
+        total[s : s + rows, s : s + cols]
+        - total[:rows, s : s + cols]
+        - total[s : s + rows, :cols]
+        + total[:rows, :cols]
+    ) / (size * size)
+
+
+def _polders(heights: np.ndarray) -> np.ndarray:
+    """Where heights holds land below sea level: shallow ground that isn't
+    smooth sea bed at least LAKE_MIN_PX across, as buildings and trees make
+    land rough"""
+    p = np.pad(heights, 1, mode="edge")
+    curvature = np.abs(p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] - 4 * heights)
+    smooth = _mean(curvature, POLDER_WINDOW_PX) <= POLDER_ROUGH_M
+    shallow = (heights <= 0) & (heights > -POLDER_DEEPEST_M)
+    # Opening drops smooth patches too small to be sea
+    sea = _window(_window(shallow & smooth, LAKE_MIN_PX, np.minimum), LAKE_MIN_PX, np.maximum)
+    return shallow & ~sea
+
+
+def _tile_range(lats, lons, zoom):
+    """(x0, y0, x1, y1) of the tiles covering lats and lons"""
+    x0, y0 = _tile_xy(max(lats), min(lons), zoom)
+    x1, y1 = _tile_xy(min(lats), max(lons), zoom)
+    return int(x0), int(y0), int(x1), int(y1)
+
+
+def _count(tiles) -> int:
+    x0, y0, x1, y1 = tiles
+    return (x1 - x0 + 1) * (y1 - y0 + 1)
+
+
+def _mosaic(zoom, tiles) -> np.ndarray | None:
+    """Heights of the tiles joined into one array, missing tiles at 0; None
+    when none could be had"""
+    x0, y0, x1, y1 = tiles
+    mosaic = np.zeros(((y1 - y0 + 1) * TILE_SIZE, (x1 - x0 + 1) * TILE_SIZE))
+    have_any = False
+    for tx in range(x0, x1 + 1):
+        for ty in range(y0, y1 + 1):
+            tile = _tile(zoom, tx, ty)
+            if tile is None:
+                continue
+            have_any = True
+            r, c = (ty - y0) * TILE_SIZE, (tx - x0) * TILE_SIZE
+            mosaic[r : r + TILE_SIZE, c : c + TILE_SIZE] = tile
+    return mosaic if have_any else None
+
+
+def _sample(mosaic, zoom, tiles, lat, lon):
+    """mosaic's values at each lat, lon"""
+    n = 2**zoom
+    mx = ((lon + 180) / 360 * n - tiles[0]) * TILE_SIZE
+    my = ((1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n - tiles[1]) * TILE_SIZE
+    mx = np.clip(mx.astype(int), 0, mosaic.shape[1] - 1)
+    my = np.clip(my.astype(int), 0, mosaic.shape[0] - 1)
+    return mosaic[my, mx]
+
+
 def relief(lat_lon, width, height, metres_per_px):
     """(base64 PNG, (lat, lon, ft) of the highest point) of light shaded relief
     for a width x height view, lat_lon(px, py) giving each pixel's position;
@@ -70,24 +179,12 @@ def relief(lat_lon, width, height, metres_per_px):
     zoom = int(math.log2(156543.03 * math.cos(mid) / max(metres_per_px, 1)))
     zoom = max(MIN_ZOOM, min(MAX_ZOOM, zoom))
     while True:
-        x0, y0 = _tile_xy(max(lats), min(lons), zoom)
-        x1, y1 = _tile_xy(min(lats), max(lons), zoom)
-        tx0, ty0, tx1, ty1 = int(x0), int(y0), int(x1), int(y1)
-        if (tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= MAX_TILES or zoom == MIN_ZOOM:
+        tiles = _tile_range(lats, lons, zoom)
+        if _count(tiles) <= MAX_TILES or zoom == MIN_ZOOM:
             break
         zoom -= 1
-
-    mosaic = np.zeros(((ty1 - ty0 + 1) * TILE_SIZE, (tx1 - tx0 + 1) * TILE_SIZE))
-    have_any = False
-    for tx in range(tx0, tx1 + 1):
-        for ty in range(ty0, ty1 + 1):
-            tile = _tile(zoom, tx, ty)
-            if tile is None:
-                continue
-            have_any = True
-            r, c = (ty - ty0) * TILE_SIZE, (tx - tx0) * TILE_SIZE
-            mosaic[r : r + TILE_SIZE, c : c + TILE_SIZE] = tile
-    if not have_any:
+    mosaic = _mosaic(zoom, tiles)
+    if mosaic is None:
         return None
 
     # Height under every view pixel, sampled from the mosaic
@@ -97,14 +194,17 @@ def relief(lat_lon, width, height, metres_per_px):
     (la0, lo0), (la1, lo1), (la2, lo2) = positions
     lat = la0 + (la1 - la0) * xs / width + (la2 - la0) * ys / height
     lon = lo0 + (lo1 - lo0) * xs / width + (lo2 - lo0) * ys / height
-    n = 2**zoom
-    mx = ((lon + 180) / 360 * n - tx0) * TILE_SIZE
-    my = ((1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n - ty0) * TILE_SIZE
-    mx = np.clip(mx.astype(int), 0, mosaic.shape[1] - 1)
-    my = np.clip(my.astype(int), 0, mosaic.shape[0] - 1)
-    raw = mosaic[my, mx]
-    # The tiles give the sea's depth below zero
+    raw = _sample(mosaic, zoom, tiles, lat, lon)
+    # The tiles give the sea's depth below zero; the finer tiles below, when
+    # they can be had, also find lakes and land below sea level
     sea = raw <= 0
+    lake_zoom = max(zoom, LAKE_ZOOM)
+    lake_tiles = _tile_range(lats, lons, lake_zoom)
+    if _count(lake_tiles) <= MAX_LAKE_TILES:
+        lake_heights = _mosaic(lake_zoom, lake_tiles)
+        if lake_heights is not None:
+            water = (lake_heights <= 0) & ~_polders(lake_heights) | _lakes(lake_heights)
+            sea = _sample(water, lake_zoom, lake_tiles, lat, lon)
     heights = np.maximum(raw, 0)
 
     # Hill shading from the slope, the sea and flat ground left as paper
