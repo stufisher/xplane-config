@@ -1,7 +1,6 @@
 import argparse
 import asyncio
 import base64
-from html import escape
 from dataclasses import replace
 import logging
 import os
@@ -78,18 +77,15 @@ from ..map.route_map import (
 from ..takeoff.airframe import a20n
 from ..takeoff.view import takeoff_svg
 from ..landing.landing_view import landing_svg
-from ..touchdown.touchdown import Touchdown, compare, locate, share_grade
+from ..touchdown.popup import LandingScore
 from ..fuel.model import TAXI_T, FuelPlan, fuel_plan, layout
 from ..fuel.svg import WIDTH as TANKS_WIDTH, tanks_svg
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 from .style import (
-    BETTER_COLOUR,
     DIVERT_COLOUR,
     FUEL_SHORT_COLOUR,
     NOTE_COLOUR,
     OVERRIDE_COLOUR,
-    WORSE_COLOUR,
-    coloured,
 )
 from .text import plan_detail, track_text, weather_text
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, disable
@@ -205,113 +201,6 @@ FUEL_SETTLE_S = 1.5
 MAX_PAX = 188
 MAX_FWD_HOLD_KG = 3402
 MAX_AFT_HOLD_KG = 6033
-# Seconds the landing popup stays up after touchdown
-LANDING_POPUP_S = 30
-
-
-def _change_arrow(change) -> str:
-    """▲/▼ for which way a value moved, green when better, red when worse"""
-    if not change or not change[0]:
-        return ""
-    direction, quality = change
-    colour = BETTER_COLOUR if quality > 0 else WORSE_COLOUR if quality < 0 else "inherit"
-    return f' <span style="color: {colour}">{"▲" if direction > 0 else "▼"}</span>'
-
-
-def landing_detail_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
-    """Score breakdown for the landing popup: each part's value and points,
-    with arrows for which way the value moved since the previous landing,
-    green when better and red when worse; then groundspeed against Vapp"""
-    changes = compare(previous, touchdown) if previous else {}
-    before = {name: points for name, points, _ in previous.parts} if previous else {}
-    measured = {
-        "Float": lambda t: round(t.float_s, 1),
-        "Flare": lambda t: round(abs(t.flare_q), 1),
-        "Nose lowering": lambda t: round(abs(t.nose_rate), 1),
-    }
-    keys = {"Touchdown rate": "vs", "Peak G": "g", "Touchdown point": "point", "Centreline": "centre"}
-    values = {
-        "Touchdown rate": f"{touchdown.vs_fpm:.0f} fpm",
-        "Peak G": f"{touchdown.g:.2f} g",
-        "Float": f"{touchdown.float_s:.1f} s",
-        "Flare": f"{touchdown.flare[0]} ({touchdown.flare_q:+.1f}°/s)",
-        "Nose lowering": f"{abs(touchdown.nose_rate):.1f}°/s",
-    }
-    if touchdown.runway:
-        values["Touchdown point"] = f"RW{touchdown.runway} {touchdown.point_text}"
-        values["Centreline"] = touchdown.centre_text
-    cell = 'style="padding: 2px 8px"'
-    rows = []
-    for name, points, out_of in touchdown.parts:
-        if name in keys:
-            change = changes.get(keys[name])
-        elif previous:
-            # Which way the value moved; better or worse by its points
-            old, new = measured[name](previous), measured[name](touchdown)
-            gained = round(points) - round(before[name])
-            change = ((new > old) - (new < old), (gained > 0) - (gained < 0))
-        else:
-            change = None
-        rows.append(
-            f"<tr><td {cell}>{name}</td>"
-            f"<td {cell}>{escape(values[name])}{_change_arrow(change)}</td>"
-            f'<td {cell} align="right">'
-            f"{coloured(f'{points:.0f}/{out_of}', share_grade(points, out_of))}</td></tr>"
-        )
-    if touchdown.groundspeed_kt is not None:
-        # Not scored: the wind moves groundspeed away from Vapp
-        gs = f"{touchdown.groundspeed_kt:.0f} kt"
-        if touchdown.vapp:
-            gs += f" (Vapp {touchdown.vapp:.0f}, {touchdown.groundspeed_kt - touchdown.vapp:+.0f}"
-            if touchdown.headwind:
-                wind = "headwind" if touchdown.headwind > 0 else "tailwind"
-                gs += f", {abs(touchdown.headwind):.0f} kt {wind}"
-            gs += ")"
-        rows.append(f"<tr><td {cell}>Groundspeed</td><td {cell}>{gs}</td><td {cell}></td></tr>")
-    score_change = changes.get("score")
-    head = (
-        f'<div style="font-size: 1.6em; font-weight: bold">'
-        f"{coloured(f'{touchdown.score}/100 {touchdown.rating}', touchdown.score_grade)}"
-        f"{_change_arrow(score_change)}</div>"
-    )
-    extras = []
-    if touchdown.pitch is not None:
-        extras.append(f"Pitch {touchdown.pitch:.1f}°")
-    if touchdown.bank is not None:
-        extras.append(f"Bank {touchdown.bank:+.1f}°")
-    if touchdown.bounces:
-        extras.append(touchdown.bounces_text)
-    return (
-        f"{head}<table>{''.join(rows)}</table>"
-        f"<div>At touchdown: {' · '.join(extras)}</div>"
-    )
-
-
-def landing_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
-    """The landing line, each part coloured by its own grade, green good to
-    red bad, with an arrow for which way it moved since the previous landing,
-    green when better and red when worse"""
-
-    changes = compare(previous, touchdown) if previous else {}
-
-    def arrow(key):
-        return _change_arrow(changes.get(key))
-
-    parts = [
-        coloured(f"<b>{touchdown.score}/100</b>", touchdown.score_grade) + arrow("score"),
-        coloured(f"{touchdown.vs_fpm:.0f} fpm {touchdown.grade}", touchdown.vs_grade) + arrow("vs"),
-        coloured(f"{touchdown.g:.2f} g", touchdown.g_grade) + arrow("g"),
-    ]
-    if touchdown.bounces:
-        parts.append(touchdown.bounces_text)
-    if touchdown.runway:
-        point = coloured(touchdown.point_text, touchdown.point_grade)
-        centre = coloured(touchdown.centre_text, touchdown.centre_grade)
-        parts.append(
-            f"{escape(touchdown.icao)} RW{escape(touchdown.runway)} {point}{arrow('point')}, "
-            f"{centre}{arrow('centre')}"
-        )
-    return "Landing: " + " · ".join(parts)
 
 
 def _arrival_fields(plan):
@@ -338,7 +227,9 @@ class UI:
             self.update_time,
             self.update_location,
             paths,
-            on_touchdown=self.on_touchdown,
+            on_touchdown=lambda touchdown, track: self._landing_score.on_touchdown(
+                touchdown, track
+            ),
             host=host,
             rest_drefs=rest_drefs,
             is_offline=is_offline,
@@ -358,9 +249,13 @@ class UI:
         # Airport chart element and its projection while it's shown, for
         # placing the aircraft on it
         self._chart_aircraft = None
-        # The last landing, shown in the landing popup
-        self._last_touchdown: Touchdown | None = None
-        self._previous_touchdown: Touchdown | None = None
+        # The last landing, its line and score popup
+        self._landing_score = LandingScore(
+            self._plan,
+            self._generator,
+            self.metar,
+            lambda: self._divert_target[0] if self._divert_target else None,
+        )
         # Fuel popup inputs, t
         self._fuel_taxi = TAXI_T
         self._fuel_extra = 0.0
@@ -656,20 +551,7 @@ class UI:
                         self._progress_arr = ui.label("").classes("text-xs")
                         self._progress_text = ui.label("").classes("text-xs")
                     self._progress_key = None
-                    # Rate, g and touchdown point of the last landing, with
-                    # arrows against the one before; the X hides it
-                    with ui.row().classes("w-full items-center no-wrap gap-1") as self._landing_row:
-                        # Built by landing_html from escaped values
-                        self._landing = (
-                            ui.html("", sanitize=False)
-                            .classes("text-xs cursor-pointer")
-                            .on("click", lambda: self.show_landing_score())
-                        )
-                        self._landing.tooltip("Score breakdown")
-                        ui.button(icon="close", on_click=self.hide_landing).props(
-                            "flat round dense size=xs"
-                        ).tooltip("Hide; the landing stays in the runway popup")
-                    self._landing_row.set_visibility(False)
+                    self._landing_score.build()
                     # Vectors to a diversion runway, shown while diverting
                     with ui.row().classes("w-full items-start no-wrap") as self._divert_box:
                         with ui.column().classes("flex-1 min-w-0 gap-0").style(
@@ -1714,7 +1596,7 @@ class UI:
                     ldg_svg.set_visibility(False)
                     return
                 ldg_flap_3 = self._plan.landing_conf == "3"
-                ldg_svg.set_content(landing_svg(planned, ldg_flap_3, self._last_touchdown))
+                ldg_svg.set_content(landing_svg(planned, ldg_flap_3, self._landing_score.last))
                 ldg_svg.set_visibility(True)
                 ldg_missing.set_visibility(False)
 
@@ -1885,65 +1767,6 @@ class UI:
         self._aircraft_marker.run_method("setRotationAngle", loc.psi - 45)
         self._last_location_update_time = now
         self.update_divert_path()
-
-    def on_touchdown(self, touchdown: Touchdown, track_true):
-        """Show the landing, placed on a runway of the destination, diversion
-        or nearest airport"""
-        icaos = [
-            self._divert_target[0] if self._divert_target else None,
-            self._plan.current.ADES if self._plan.current else None,
-            self._generator.nearest_airport(
-                touchdown.lat, touchdown.lon, scheduled_only=False
-            ),
-        ]
-        if track_true is not None:
-            for icao in dict.fromkeys(i for i in icaos if i):
-                if locate(touchdown, icao, self._generator.runway_ends(icao), track_true):
-                    break
-        if touchdown.runway:
-            planned = planned_landing(
-                self._generator,
-                touchdown.icao,
-                touchdown.runway,
-                self.metar(touchdown.icao),
-                self._plan.weight_kg or a20n.mlw,
-                self._plan.landing_conf,
-                self._plan.landing_vls,
-            )
-            if planned:
-                touchdown.vapp = planned.speeds.vapp
-                touchdown.headwind = planned.speeds.headwind
-        self._previous_touchdown, self._last_touchdown = self._last_touchdown, touchdown
-        logger.info(f"Landing: {touchdown.text()}")
-        self._landing.set_content(landing_html(touchdown, self._previous_touchdown))
-        self._landing_row.set_visibility(True)
-        self.show_landing_score(close_after=LANDING_POPUP_S)
-
-    def show_landing_score(self, close_after=None):
-        """Score breakdown of the last landing; close_after closes it on its
-        own after that many seconds"""
-        touchdown = self._last_touchdown
-        if touchdown is None:
-            return
-        # Called from the dataref callback too, outside any UI context
-        with self._landing_row:
-            with ui.dialog() as dialog, ui.card().classes("text-sm"):
-                ui.label("Landing").classes("text-h6")
-                # Built by landing_detail_html from escaped values
-                ui.html(
-                    landing_detail_html(touchdown, self._previous_touchdown), sanitize=False
-                )
-                with ui.row().classes("w-full justify-end"):
-                    ui.button("Close", on_click=dialog.close).props("flat")
-                if close_after:
-                    ui.timer(close_after, dialog.close, once=True)
-            dialog.on("hide", dialog.delete)
-            dialog.open()
-
-    def hide_landing(self):
-        """Hide the landing line; the landing is kept for the runway popup
-        and the next landing's comparison"""
-        self._landing_row.set_visibility(False)
 
     def _cruise_fl(self) -> int | None:
         try:
