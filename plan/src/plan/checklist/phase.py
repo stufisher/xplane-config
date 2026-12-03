@@ -22,6 +22,8 @@ PHASES = [
 # checklists are done or skipped. Engine start also ends when the aircraft
 # taxis, as the engines can already be running at the gate
 DONE_BY_CHECKLIST = {"preflight", "before_start", "engine_start", "taxi"}
+# Ground phases that turn to line-up once the aircraft is on a departure runway
+LINEUP_FROM = {"engine_start", "taxi"}
 
 GROUNDSPEED_DREF = "sim/flightmodel/position/groundspeed,1"
 AP_PHASE_DREF = "AirbusFBW/APPhase,0"

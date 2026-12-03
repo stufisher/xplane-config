@@ -6,7 +6,7 @@ from ..core.plan import Plan
 from ..planner.generate import Generator
 from ..ui.style import NOTE_COLOUR
 from . import checks, phase
-from .checks import Check, plan_check
+from .checks import Check, lined_up_runway, plan_check
 from .model import ChecklistState, dref_key, load, subscriptions
 
 logger = logging.getLogger(__name__)
@@ -75,12 +75,23 @@ class ChecklistDialog:
                 logger.info(f"APPhase {sample.ap_phase}")
                 self._ap_phase = sample.ap_phase
             current = phase.sim_phase(current, sample)
+        # On a departure runway before the takeoff roll is line-up, finished
+        # taxi checklist or not
+        if current in phase.LINEUP_FROM and lined_up_runway(self._plan, self._generator):
+            current = "lineup"
         # Past each phase whose checklists are done or skipped
         while current in phase.DONE_BY_CHECKLIST and all(
             state.complete(c) for c in state.of_phase(current)
         ):
             current = phase.next_phase(current)
+        # Lists to tick from the sim this time
+        sensed = set()
         if current != state.phase:
+            # The lists of the phases moved past are sensed once more, as the
+            # sim can jump several phases, like loading the app in cruise, and
+            # what's still set then, like the radar, ticks
+            passed = phase.PHASES[phase.PHASES.index(state.phase) : phase.PHASES.index(current)]
+            sensed |= {c for p in passed for c in state.of_phase(p)}
             state.phase = current
             # The phase's first list still to do, past skipped ones
             lists = state.of_phase(current)
@@ -88,7 +99,7 @@ class ChecklistDialog:
             if lists:
                 state.selected = (to_do or lists)[0]
             changed = True
-        sensed = set(state.of_phase(state.phase))
+        sensed |= set(state.of_phase(state.phase))
         if self._dialog is not None:
             sensed.add(state.selected)
         before = set(state.sensed)
@@ -128,7 +139,7 @@ class ChecklistDialog:
         def page_label(index):
             checklist = checklists[index]
             mark = " ✓" if state.complete(index) else ""
-            return f"{checklist.name} {state.done(index)}/{len(checklist.items)}{mark}"
+            return f"{checklist.name} · {state.done(index)}/{len(checklist.items)} done{mark}"
 
         def redraw():
             picker.set_options(

@@ -38,6 +38,13 @@ QNH_TOLERANCE_HPA = 1
 LAT_DREF = "sim/flightmodel/position/latitude,5"
 LON_DREF = "sim/flightmodel/position/longitude,5"
 HEADING_DREF = "sim/flightmodel/position/psi,1"
+# Transponder code, as the deck's XPDR keys read it
+SQUAWK_DREF = "sim/cockpit/radios/transponder_code,0"
+# Captain's altimeter, ft, which the plan already reads
+ALTITUDE_DREF = "sim/cockpit2/gauges/indicators/altitude_ft_pilot,0"
+# Seat belts and landing lights go off above this in the climb, on below it in
+# the descent
+LIGHTS_ALT_FT = 10_000
 SUBSCRIPTIONS = [
     PITCH_TRIM_DREF,
     FLAP_LEVER_DREF,
@@ -47,6 +54,8 @@ SUBSCRIPTIONS = [
     F_SPEED_DREF,
     IAS_DREF,
     *AUTOBRAKE_DREFS.values(),
+    SQUAWK_DREF,
+    ALTITUDE_DREF,
     BARO_DREF,
     BARO_STD_DREF,
 ]
@@ -129,11 +138,18 @@ def check_flaps(takeoff_flaps: int | None, lever: float | None) -> Check:
 
 def sid_initial_alt(legs) -> tuple[str, str, int] | None:
     """(kind, where, ft) of the SID's initial altitude: its first "at"
-    altitude, else its highest "at or above"; None when it has neither"""
+    altitude, else its highest "at or above" up to the transition altitude;
+    one above it, like FL160 far out on the route, is no initial climb. None
+    when it has neither"""
     at = next((leg for leg in legs if leg.alt_kind == "@"), None)
     if at:
         return "@", at.fix or at.path, at.alt1
-    above = [leg for leg in legs if leg.alt_kind == "+"]
+    transition = next((leg.transition_alt for leg in legs if leg.transition_alt), None)
+    above = [
+        leg
+        for leg in legs
+        if leg.alt_kind == "+" and (transition is None or leg.alt1 <= transition)
+    ]
     if above:
         leg = max(above, key=lambda leg: leg.alt1)
         return "+", leg.fix or leg.path, leg.alt1
@@ -270,6 +286,24 @@ def lined_up_runway(plan, generator) -> str | None:
     return found[0].name if found else None
 
 
+def squawk_text(code: float | None) -> Check:
+    """The code set, for reference; ATC gives it, so there's nothing to check
+    it against"""
+    return Check(f"{SIM} -" if code is None else f"{SIM} {int(code):04d}", None)
+
+
+def altitude_hint(altitude_ft: float | None, above: bool) -> Check:
+    """The altitude against the 10,000 ft switch point: grey until crossed,
+    green after; a hint, as the switch itself ticks the item"""
+    when = "Above" if above else "Below"
+    alt_part = "ALT -" if altitude_ft is None else f"ALT {altitude_ft:,.0f}ft"
+    text = f"{when} {LIGHTS_ALT_FT:,}ft · {alt_part}"
+    if altitude_ft is None:
+        return Check(text, None)
+    crossed = altitude_ft >= LIGHTS_ALT_FT if above else altitude_ft <= LIGHTS_ALT_FT
+    return Check(text, True if crossed else None)
+
+
 def sim_autobrake(plan) -> str | None:
     """The armed autobrake, "" with none, None until the sim sends it"""
     values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
@@ -338,6 +372,10 @@ def plan_check(name: str | None, plan, generator=None) -> Check | None:
             route.SID if route else None,
             lined_up_runway(plan, generator),
         )
+    if name in ("above_10000", "below_10000"):
+        return altitude_hint(plan.dref_value(ALTITUDE_DREF), name == "above_10000")
+    if name == "squawk":
+        return squawk_text(plan.dref_value(SQUAWK_DREF))
     if name == "arrival":
         return arrival_text(plan.current)
     if name == "landing_flaps":

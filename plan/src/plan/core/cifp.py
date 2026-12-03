@@ -54,6 +54,8 @@ class Leg:
     # Glide path angle, degrees, positive
     angle: float | None
     missed: bool
+    # Airport transition altitude, ft, on a SID's or STAR's rows that carry it
+    transition_alt: int | None = None
     lat: float | None = None
     lon: float | None = None
     # The recommended navaid's position, read for DME arcs, which centre on it
@@ -132,6 +134,7 @@ def leg_from_row(p: list[str]) -> Leg:
         speed=parse_int(p[27]),
         angle=abs(int(angle)) / 100 if angle.lstrip("-").isdigit() else None,
         missed=description[2] == "M",
+        transition_alt=parse_int(p[25]),
     )
 
 

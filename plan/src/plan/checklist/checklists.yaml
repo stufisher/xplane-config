@@ -10,7 +10,8 @@
 #           flaps, initial_alt, departure_icing, arrival_icing, autobrake,
 #           departure_qnh, arrival_qnh, landing_flaps and departure are built;
 #           s_speed and f_speed show the PFD speed from the sim alone;
-#           speeds, vr and arrival show the plan's alone
+#           speeds, vr and arrival show the plan's alone; squawk the sim's;
+#           above_10000 and below_10000 hint the altitude to switch at
 #   note:   optional hint shown under the item
 #   when:   optional condition, same form as sense, for the item to be needed.
 #           Also allowed on a checklist. Skipped (NOT REQUIRED) when it
@@ -52,10 +53,13 @@
     - item: FLIGHT PLAN WITH ATC
       result: FILED, CRZ ALT CHECKED
     - item: DEPARTURE ATIS
-      result: RECEIVED, QNH & RWY NOTED
+      result: RECEIVED, QNH NOTED
       plan: departure_qnh
     - item: CLEARANCE
       result: RECEIVED
+    - item: SQUAWK
+      result: SET AS CLEARED
+      plan: squawk
     - item: T.O RWY & SID
       result: AS CLEARED, MCDU UPDATED
       plan: departure
@@ -170,6 +174,9 @@
 - name: LINE-UP
   phase: lineup
   items:
+    - item: CABIN
+      result: READY, CREW ADVISED
+      note: Deck Cabin page, Call; ticked by hand
     - item: T.O RWY
       result: CONFIRMED
       plan: departure
@@ -243,9 +250,11 @@
       result: CHECKED (MCDU)
     - item: SEAT BELTS
       result: OFF ABOVE 10,000 FT
+      plan: above_10000
       sense: { dref: "AirbusFBW/OHPLightSwitches[11]", eq: 0 }
     - item: LANDING LIGHTS
       result: OFF ABOVE 10,000 FT
+      plan: above_10000
       sense:
         all:
           - { dref: "AirbusFBW/OHPLightSwitches[4]", le: 1 }
@@ -258,16 +267,13 @@
   phase: cruise
   items:
     - item: ARRIVAL ATIS
-      result: RECEIVED, QNH & RWY NOTED
+      result: RECEIVED, QNH NOTED
       plan: arrival_qnh
-      note: Update the landing runway if ATIS gives a different one
+      note: Its QNH can be newer than the METAR's
     - item: LDG RWY, STAR & APPR
       result: SET IN MCDU
       plan: arrival
       note: Update the MCDU if ATC gave a different runway
-    - item: AUTO BRAKE
-      result: AS PLANNED
-      plan: autobrake
     - item: MINIMUMS
       result: SET (MCDU PERF APPR)
 
@@ -276,6 +282,7 @@
   items:
     - item: LANDING LIGHTS
       result: ON BELOW 10,000 FT
+      plan: below_10000
       sense:
         all:
           - { dref: "AirbusFBW/OHPLightSwitches[4]", eq: 2 }
@@ -285,15 +292,20 @@
       plan: arrival_qnh
       sense: { dref: "AirbusFBW/BaroStdCapt", eq: 0 }
     - item: SEAT BELTS
-      result: "ON"
+      result: ON BELOW 10,000 FT
+      plan: below_10000
       sense: { dref: "AirbusFBW/OHPLightSwitches[11]", eq: 1 }
     - item: ANTI ICE
       result: AS RQRD
       plan: arrival_icing
+    # The LS and APPR lamps, as the autobrake panel lights them; the ND mode
+    # isn't sensed, as the panel's order for it is still to verify
     - item: LS & ND
       result: LS ON, ROSE
+      sense: { dref: "AirbusFBW/ILSonCapt", ne: 0 }
     - item: APPR MODE
       result: ARMED
+      sense: { dref: "AirbusFBW/APPRilluminated", ne: 0 }
     - item: RUNWAY IN SIGHT
       result: REPORTED TO ATC
     - item: FLAPS
@@ -385,8 +397,13 @@
     - item: APU BLEED
       result: "ON"
       sense: { dref: "AirbusFBW/APUBleedSwitch", ne: 0 }
+    # Engine masters, as the deck's Eng 1 / Eng 2 keys read them
     - item: ENGINES
       result: "OFF"
+      sense:
+        all:
+          - { dref: "AirbusFBW/ENG1MasterSwitch", eq: 0 }
+          - { dref: "AirbusFBW/ENG2MasterSwitch", eq: 0 }
     - item: CHOCKS
       result: IN
       sense: { dref: "AirbusFBW/Chocks", ne: 0 }
@@ -410,8 +427,18 @@
     - item: SEAT BELTS
       result: "OFF"
       sense: { dref: "AirbusFBW/OHPLightSwitches[11]", eq: 0 }
+    # The six pump switches, as the OHP's FUEL PUMPS OFF lamp reads them:
+    # L TK 1, L TK 2, CTR TK L, CTR TK R, R TK 1, R TK 2
     - item: FUEL PUMPS
       result: "OFF"
+      sense:
+        all:
+          - { dref: "AirbusFBW/FuelOHPArray[0]", eq: 0 }
+          - { dref: "AirbusFBW/FuelOHPArray[1]", eq: 0 }
+          - { dref: "AirbusFBW/FuelOHPArray[2]", eq: 0 }
+          - { dref: "AirbusFBW/FuelOHPArray[3]", eq: 0 }
+          - { dref: "AirbusFBW/FuelOHPArray[4]", eq: 0 }
+          - { dref: "AirbusFBW/FuelOHPArray[5]", eq: 0 }
     - item: APU MASTER SW
       result: "OFF"
       sense: { dref: "AirbusFBW/APUMaster", eq: 0 }
