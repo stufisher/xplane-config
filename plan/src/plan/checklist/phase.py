@@ -34,8 +34,13 @@ SUBSCRIPTIONS = [AP_PHASE_DREF, *N2_DREFS, ENG_MODE_DREF, PARK_BRAKE_DREF]
 
 M_TO_FT = 3.28084
 MS_TO_KT = 1.94384
-# APPhase while in cruise
+# AirbusFBW/APPhase, the FMS flight phase, as seen through a flight; 0 is
+# preflight, 6 go-around and 7 done
+AP_PHASE_TAKEOFF = 1
+AP_PHASE_CLIMB = 2
 AP_PHASE_CRUISE = 3
+AP_PHASE_DESCENT = 4
+AP_PHASE_APPROACH = 5
 # N2, %, above which an engine is running, the deck's AVAIL threshold
 RUNNING_N2 = 60
 # ENGModeSwitch at IGN/START
@@ -101,10 +106,19 @@ def sim_phase(current: str, s: Sample) -> str:
     # that never reached cruise
     landed_or_landing = now >= _index("climb")
     if not s.on_ground:
-        if now >= _index("cruise") and s.ap_phase != AP_PHASE_CRUISE:
+        ap = s.ap_phase
+        if ap == AP_PHASE_APPROACH:
             target = "landing" if s.agl_ft < LANDING_AGL_FT else "approach"
-        elif s.ap_phase == AP_PHASE_CRUISE:
+        elif ap in (AP_PHASE_CRUISE, AP_PHASE_DESCENT):
+            # Descent keeps the before descent checklist until approach
             target = "cruise"
+        elif ap == AP_PHASE_CLIMB:
+            target = "climb"
+        elif ap == AP_PHASE_TAKEOFF:
+            target = "takeoff"
+        # Without an FMS phase, or in a go-around, by height
+        elif now >= _index("cruise"):
+            target = "landing" if s.agl_ft < LANDING_AGL_FT else "approach"
         elif s.agl_ft > CLIMB_AGL_FT:
             target = "climb"
         else:

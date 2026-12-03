@@ -299,10 +299,13 @@
       result: AS RQRD
       plan: arrival_icing
     # The LS and APPR lamps, as the autobrake panel lights them; the ND mode
-    # isn't sensed, as the panel's order for it is still to verify
+    # rotary writes NDmodeCapt 0 ROSE LS, 1 ROSE VOR, 2 ROSE NAV, 3 ARC, 4 PLAN
     - item: LS & ND
-      result: LS ON, ROSE
-      sense: { dref: "AirbusFBW/ILSonCapt", ne: 0 }
+      result: LS ON, ROSE LS
+      sense:
+        all:
+          - { dref: "AirbusFBW/ILSonCapt", ne: 0 }
+          - { dref: "AirbusFBW/NDmodeCapt", eq: 0 }
     - item: APPR MODE
       result: ARMED
       sense: { dref: "AirbusFBW/APPRilluminated", ne: 0 }
