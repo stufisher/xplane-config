@@ -230,10 +230,10 @@ class Plan:
         # GPWS LDG FLAP 3 switch, non zero when landing in CONF 3
         self._flap3_dref = "AirbusFBW/GPWSSwitchArray[3],0"
         # The aircraft's own VLS for its current config, green dot, and the
-        # flap lever, 0 clean to 4 FULL
+        # flap lever, 0 clean to 1 FULL in quarters, as the flaps panel writes it
         self._vls_dref = "toliss_airbus/pfdoutputs/general/VLS_value,0"
         self._green_dot_dref = "toliss_airbus/pfdoutputs/general/VGreenDot_value,0"
-        self._flap_lever_dref = "AirbusFBW/FlapRequestPos,0"
+        self._flap_lever_dref = "AirbusFBW/FlapLeverRatio,2"
         self._update_time = update_time
         self._update_location = update_location
         self._on_touchdown = on_touchdown
@@ -870,7 +870,7 @@ class Plan:
         lever = self._drefs.get_dref_value(self._flap_lever_dref)
         landing_lever = 3 if self.landing_conf == "3" else 4
         vls = self._drefs.get_dref_value(self._vls_dref)
-        if lever is None or int(lever) != landing_lever or not vls:
+        if lever is None or round(lever * 4) != landing_lever or not vls:
             return None
         return vls
 

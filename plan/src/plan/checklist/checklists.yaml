@@ -64,28 +64,31 @@
       result: SET
       plan: departure_qnh
 
+# Only with the engines off: N2 at or below 60% (the deck's AVAIL threshold);
+# skipped when they're already running at the gate
+- name: APU START
+  phase: before_start
+  when: &engines_off
+    any:
+      - { dref: "AirbusFBW/ENGN2Speed[0]", le: 60 }
+      - { dref: "AirbusFBW/ENGN2Speed[1]", le: 60 }
+  items:
+    - item: APU MASTER SW
+      result: "ON"
+      sense: { dref: "AirbusFBW/APUMaster", ne: 0 }
+    - item: APU START
+      result: AVAIL
+      sense: { dref: "AirbusFBW/APUAvail", ne: 0 }
+    - item: APU BLEED
+      result: "ON"
+      sense: { dref: "AirbusFBW/APUBleedSwitch", ne: 0 }
+      note: Air for the engine start
+
 - name: BEFORE START
   phase: before_start
   items:
     - item: WINDOWS
       result: CLOSED
-    # Only with the engines off: N2 at or below 60% (the deck's AVAIL threshold)
-    - item: APU MASTER SW
-      result: "ON"
-      sense: { dref: "AirbusFBW/APUMaster", ne: 0 }
-      when: &engines_off
-        any:
-          - { dref: "AirbusFBW/ENGN2Speed[0]", le: 60 }
-          - { dref: "AirbusFBW/ENGN2Speed[1]", le: 60 }
-    - item: APU START
-      result: AVAIL
-      sense: { dref: "AirbusFBW/APUAvail", ne: 0 }
-      when: *engines_off
-    - item: APU BLEED
-      result: "ON"
-      sense: { dref: "AirbusFBW/APUBleedSwitch", ne: 0 }
-      note: Air for the engine start
-      when: *engines_off
     - item: EXTERNAL POWER
       result: "OFF"
       sense: { dref: "AirbusFBW/EnableExternalPower", eq: 0 }
@@ -120,12 +123,12 @@
       result: "OFF"
       sense: { dref: "AirbusFBW/APUBleedSwitch", eq: 0 }
       note: Just after engine start, so exhaust isn't drawn into the cabin
-    - item: TAXI
-      result: REQUESTED
 
 - name: TAXI
   phase: taxi
   items:
+    - item: TAXI
+      result: REQUESTED
     - item: NOSE LIGHT
       result: TAXI
       sense: { dref: "AirbusFBW/OHPLightSwitches[3]", eq: 1 }
@@ -135,8 +138,13 @@
     - item: PITCH TRIM
       result: SET
       plan: trim
+    # X-Plane's rudder trim, -1 to 1 of full trim; within 0.01 is about 0.2°
     - item: RUDDER TRIM
       result: NEUTRAL
+      sense:
+        all:
+          - { dref: "sim/cockpit2/controls/rudder_trim", ge: -0.01 }
+          - { dref: "sim/cockpit2/controls/rudder_trim", le: 0.01 }
     - item: FLIGHT CONTROLS
       result: CHECKED (F/CTL)
     - item: GROUND SPOILERS
@@ -145,14 +153,14 @@
     - item: AUTO BRAKE
       result: MAX
       sense: { dref: "AirbusFBW/AutoBrkMax", ge: 1 }
-    # WXPowerSwitch: 0 SYS 1, 1 OFF, 2 SYS 2; WXSwitchMode 1 is WX+T
+    # As the autobrake panel's rotaries write them: WXPowerSwitch 0 SYS 1, 1 OFF,
+    # 2 SYS 2; WXSwitchMode 1 is WX+T. PWS isn't on a panel, so not sensed
     - item: WEATHER RADAR & PWS
-      result: "ON, WX+T, PWS ON"
+      result: "SYS 1/2, WX+T, PWS ON"
       sense:
         all:
           - { dref: "AirbusFBW/WXPowerSwitch", ne: 1 }
           - { dref: "AirbusFBW/WXSwitchMode", eq: 1 }
-          - { dref: "AirbusFBW/WXSwitchPWS", eq: 1 }
     - item: ANTI ICE
       result: AS RQRD
       plan: departure_icing
@@ -227,7 +235,7 @@
     - item: FLAPS
       result: UP AT S SPEED
       plan: s_speed
-      sense: { dref: "AirbusFBW/FlapRequestPos", eq: 0 }
+      sense: { dref: "AirbusFBW/FlapLeverRatio", eq: 0 }
     - item: GROUND SPOILERS
       result: DISARMED
       sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", ge: 0 }
@@ -334,7 +342,7 @@
       sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", ge: 0 }
     - item: FLAPS
       result: UP
-      sense: { dref: "AirbusFBW/FlapRequestPos", eq: 0 }
+      sense: { dref: "AirbusFBW/FlapLeverRatio", eq: 0 }
     - item: LANDING LIGHTS
       result: OFF
       sense:
@@ -354,12 +362,10 @@
     - item: TCAS
       result: XPDR (OR STBY)
       sense: { dref: "AirbusFBW/XPDRPower", le: 2 }
+    # PWS is taken as off with the radar SYS off
     - item: WEATHER RADAR & PWS
       result: "OFF"
-      sense:
-        all:
-          - { dref: "AirbusFBW/WXPowerSwitch", eq: 1 }
-          - { dref: "AirbusFBW/WXSwitchPWS", eq: 0 }
+      sense: { dref: "AirbusFBW/WXPowerSwitch", eq: 1 }
     - item: APU MASTER SW
       result: "ON"
       sense: { dref: "AirbusFBW/APUMaster", ne: 0 }

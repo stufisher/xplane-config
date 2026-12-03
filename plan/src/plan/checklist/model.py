@@ -166,14 +166,26 @@ class ChecklistState:
     def complete(self, checklist: int) -> bool:
         return self.done(checklist) == len(self.checklists[checklist].items)
 
-    def update_sensed(self, checklist: int, value: Callable[[str], float | None]) -> bool:
-        """Ticks the checklist's items whose sense condition holds. Only the
-        checklist in use is sensed, as a later list's state, like seat belts
-        off, is often already true early in the flight. True when anything
-        newly ticked"""
+    def update_sensed(
+        self,
+        checklist: int,
+        value: Callable[[str], float | None],
+        plan_ok: Callable[[Item], bool | None] = lambda item: None,
+    ) -> bool:
+        """Ticks the checklist's items the sim shows done: their sense
+        condition holds and their plan check, if any, isn't failing; or, with
+        no sense condition, their plan check passes. Only the checklist in use
+        is sensed, as a later list's state, like seat belts off, is often
+        already true early in the flight. True when anything newly ticked"""
         before = len(self.sensed)
         for i, item in enumerate(self.checklists[checklist].items):
-            if item.sense and condition_met(item.sense, value):
+            if item.sense:
+                done = condition_met(item.sense, value) and (
+                    not item.plan or plan_ok(item) is not False
+                )
+            else:
+                done = bool(item.plan) and plan_ok(item) is True
+            if done:
                 self.sensed.add((checklist, i))
         return len(self.sensed) != before
 

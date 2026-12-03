@@ -19,8 +19,9 @@ PHASES = [
     "parking",
 ]
 # Ground phases with no clear sim signal for their end; they end when their
-# checklist is done
-DONE_BY_CHECKLIST = {"preflight", "before_start", "taxi"}
+# checklists are done or skipped. Engine start also ends when the aircraft
+# taxis, as the engines can already be running at the gate
+DONE_BY_CHECKLIST = {"preflight", "before_start", "engine_start", "taxi"}
 
 GROUNDSPEED_DREF = "sim/flightmodel/position/groundspeed,1"
 AP_PHASE_DREF = "AirbusFBW/APPhase,0"
@@ -41,6 +42,9 @@ ENG_MODE_IGN = 2
 ROLL_KT = 40
 # Groundspeed, kt, below which the aircraft is stopped
 STOPPED_KT = 1
+# Groundspeed, kt, above which the aircraft taxis under its own power, when
+# no pushback tug is attached
+TAXI_KT = 3
 # Height above ground, ft, the climb starts at after takeoff
 CLIMB_AGL_FT = 1500
 # Height above ground, ft, the landing checklist starts at on approach
@@ -56,6 +60,8 @@ class Sample:
     engines_running: bool
     starting: bool
     park_brake: bool
+    # A pushback tug is attached
+    pushback: bool = False
 
 
 def sample(value: Callable[[str], float | None]) -> Sample | None:
@@ -77,6 +83,7 @@ def sample(value: Callable[[str], float | None]) -> Sample | None:
         engines_running=all(v is not None and v > RUNNING_N2 for v in n2),
         starting=eng_mode == ENG_MODE_IGN or bool(value(PUSHBACK_SUB)),
         park_brake=park_brake is not None and park_brake >= 0.5,
+        pushback=bool(value(PUSHBACK_SUB)),
     )
 
 
@@ -109,7 +116,8 @@ def sim_phase(current: str, s: Sample) -> str:
             target = "after_landing"
     elif s.groundspeed_kt >= ROLL_KT:
         target = "takeoff"
-    elif s.engines_running:
+    elif s.engines_running and s.groundspeed_kt >= TAXI_KT and not s.pushback:
+        # Running engines alone aren't taxi: they can be started at the gate
         target = "taxi"
     elif s.starting:
         target = "engine_start"

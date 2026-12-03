@@ -144,7 +144,7 @@ def flight_inputs(app: "UI"):
             prefix="FL",
         ).classes("flex-1 min-w-0")
         with ui.button_group().classes("shrink-0"):
-            checklist_button = ui.button(icon="checklist", on_click=app._checklist.show)
+            checklist_button = ui.button(icon="checklist", on_click=app._checklist.toggle)
             checklist_button.tooltip("Checklist")
     return flight_no, cost_index, cruise_alt
 

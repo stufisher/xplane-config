@@ -58,6 +58,11 @@ class ChecklistDialog:
     def _value(self, dref: str):
         return self._plan.dref_value(dref_key(dref))
 
+    def _plan_ok(self, item) -> bool | None:
+        """Whether the item's plan value matches the sim, None when unknown"""
+        check = plan_check(item.plan, self._plan, self._generator)
+        return None if check is None else check.ok
+
     def update(self):
         """Follows the flight phase and ticks from the sim, open or not;
         called every second"""
@@ -70,26 +75,36 @@ class ChecklistDialog:
                 logger.info(f"APPhase {sample.ap_phase}")
                 self._ap_phase = sample.ap_phase
             current = phase.sim_phase(current, sample)
-        if current in phase.DONE_BY_CHECKLIST and all(
+        # Past each phase whose checklists are done or skipped
+        while current in phase.DONE_BY_CHECKLIST and all(
             state.complete(c) for c in state.of_phase(current)
         ):
             current = phase.next_phase(current)
         if current != state.phase:
             state.phase = current
+            # The phase's first list still to do, past skipped ones
             lists = state.of_phase(current)
+            to_do = [c for c in lists if not state.complete(c)]
             if lists:
-                state.selected = lists[0]
+                state.selected = (to_do or lists)[0]
             changed = True
         sensed = set(state.of_phase(state.phase))
         if self._dialog is not None:
             sensed.add(state.selected)
         before = set(state.sensed)
         for c in sensed:
-            changed |= state.update_sensed(c, self._value)
+            changed |= state.update_sensed(c, self._value, self._plan_ok)
         if self._dialog is not None:
             self._flash |= state.sensed - before
         if changed and self._redraw:
             self._redraw()
+
+    def toggle(self):
+        """Opens the popup, or closes it when already open"""
+        if self._dialog is not None:
+            self._dialog.close()
+        else:
+            self.show()
 
     def show(self):
         if self._dialog is not None:
@@ -263,7 +278,9 @@ class ChecklistDialog:
             self._redraw = None
             dialog.delete()
 
-        dialog.on("hide", closed)
+        # Value turns False however it closes: the close button, the checklist
+        # button, or the browser
+        dialog.on_value_change(lambda e: None if e.value else closed())
         self._dialog = dialog
         self._redraw = redraw
         self.update()

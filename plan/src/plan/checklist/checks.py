@@ -9,8 +9,8 @@ from ..touchdown.touchdown import runway_at
 # Datarefs the checks read, as "name,precision" subscription keys
 # ToLiss THS position, degrees
 PITCH_TRIM_DREF = "AirbusFBW/PitchTrimPosition,2"
-# Flap lever detent, 0 up to 4 FULL
-FLAP_LEVER_DREF = "AirbusFBW/FlapRequestPos,0"
+# Flap lever, 0 up to 1 FULL in quarters, as the flaps panel writes it
+FLAP_LEVER_DREF = "AirbusFBW/FlapLeverRatio,2"
 # Engine anti ice switches, on when not 0
 ENG_ANTI_ICE_DREFS = ["AirbusFBW/ENG1AISwitch,0", "AirbusFBW/ENG2AISwitch,0"]
 # FCU selected altitude, ft, as the FCU panel reads it
@@ -68,6 +68,10 @@ TRIM_TOLERANCE_DEG = 0.1
 SIM_TRIM_UP_SIGN = 1
 
 
+# Marks the sim's value in a check's text
+SIM = "✈"
+
+
 @dataclass(frozen=True)
 class Check:
     text: str
@@ -93,13 +97,18 @@ def trim_text(degrees: float) -> str:
 def check_trim(takeoff_trim: str | None, sim_trim: float | None) -> Check:
     """The takeoff calc's trim against the sim's THS position"""
     sim = None if sim_trim is None else SIM_TRIM_UP_SIGN * sim_trim
-    sim_part = "sim -" if sim is None else f"sim {trim_text(sim)}"
+    sim_part = f"{SIM} -" if sim is None else f"{SIM} {trim_text(sim)}"
     if not takeoff_trim:
         return Check(f"T.O calc - · {sim_part}", None)
     if sim is None:
         return Check(f"T.O calc {takeoff_trim} · {sim_part}", None)
     ok = abs(parse_trim(takeoff_trim) - sim) <= TRIM_TOLERANCE_DEG + 1e-6
     return Check(f"T.O calc {takeoff_trim} · {sim_part}", ok)
+
+
+def flap_detent(ratio: float | None) -> int | None:
+    """Flap lever detent, 0 up to 4 FULL, from its ratio"""
+    return None if ratio is None else round(ratio * 4)
 
 
 def flaps_text(detent: int) -> str:
@@ -109,7 +118,7 @@ def flaps_text(detent: int) -> str:
 
 def check_flaps(takeoff_flaps: int | None, lever: float | None) -> Check:
     """The takeoff calc's flap setting against the sim's flap lever"""
-    sim_part = "sim -" if lever is None else f"sim {flaps_text(int(lever))}"
+    sim_part = f"{SIM} -" if lever is None else f"{SIM} {flaps_text(int(lever))}"
     if takeoff_flaps is None:
         return Check(f"T.O calc - · {sim_part}", None)
     text = f"T.O calc {flaps_text(takeoff_flaps)} · {sim_part}"
@@ -273,7 +282,7 @@ def check_autobrake(planned, sim: str | None) -> Check:
     """The landing calc's autobrake for the arrival runway against the armed
     one. More braking than planned is a warning; less, or none, may not stop
     on the runway"""
-    sim_part = "sim -" if sim is None else f"sim {sim or 'OFF'}"
+    sim_part = f"{SIM} -" if sim is None else f"{SIM} {sim or 'OFF'}"
     if planned is None:
         return Check(f"No landing calc · {sim_part}", None)
     brake, length = planned.brake, planned.runway.length_ft
@@ -332,12 +341,14 @@ def plan_check(name: str | None, plan, generator=None) -> Check | None:
     if name == "arrival":
         return arrival_text(plan.current)
     if name == "landing_flaps":
-        return check_landing_flaps(plan.landing_conf, plan.dref_value(FLAP_LEVER_DREF))
+        return check_landing_flaps(plan.landing_conf, flap_detent(plan.dref_value(FLAP_LEVER_DREF)))
     if name in ("speeds", "vr"):
         return takeoff_speeds(plan.takeoff, name)
     if name == "flaps":
         takeoff = plan.takeoff
-        return check_flaps(takeoff.flaps if takeoff else None, plan.dref_value(FLAP_LEVER_DREF))
+        return check_flaps(
+            takeoff.flaps if takeoff else None, flap_detent(plan.dref_value(FLAP_LEVER_DREF))
+        )
     if name == "initial_alt":
         route = plan.current
         sid = route.sid_proc if route else None
