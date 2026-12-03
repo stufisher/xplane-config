@@ -45,6 +45,15 @@ ALTITUDE_DREF = "sim/cockpit2/gauges/indicators/altitude_ft_pilot,0"
 # Seat belts and landing lights go off above this in the climb, on below it in
 # the descent
 LIGHTS_ALT_FT = 10_000
+# Thrust lever, 0 idle to 1 TOGA, and ToLiss's own detent positions on it
+THROTTLE_DREF = "sim/cockpit2/engine/actuators/throttle_ratio_all,3"
+DETENT_DREFS = {
+    "IDLE": "toliss_airbus/joystick/throttle/idleDetentRatio,3",
+    "CL": "toliss_airbus/joystick/throttle/clDetentRatio,3",
+    "FLX/MCT": "toliss_airbus/joystick/throttle/mctDetentRatio,3",
+}
+# A lever this close to a detent's ratio is in it
+DETENT_TOLERANCE = 0.03
 SUBSCRIPTIONS = [
     PITCH_TRIM_DREF,
     FLAP_LEVER_DREF,
@@ -56,6 +65,8 @@ SUBSCRIPTIONS = [
     *AUTOBRAKE_DREFS.values(),
     SQUAWK_DREF,
     ALTITUDE_DREF,
+    THROTTLE_DREF,
+    *DETENT_DREFS.values(),
     BARO_DREF,
     BARO_STD_DREF,
 ]
@@ -304,6 +315,38 @@ def altitude_hint(altitude_ft: float | None, above: bool) -> Check:
     return Check(text, True if crossed else None)
 
 
+def thrust_detent(lever: float | None, detents: dict) -> str | None:
+    """The detent the thrust lever is in, its ratio between detents, None
+    until the sim sends it"""
+    if lever is None:
+        return None
+    positions = {**{name: r for name, r in detents.items() if r is not None}, "TOGA": 1.0}
+    name, ratio = min(positions.items(), key=lambda p: abs(p[1] - lever))
+    return name if abs(ratio - lever) <= DETENT_TOLERANCE else f"{lever:.2f}"
+
+
+def check_thrust(wanted: str | None, planned: str, detent: str | None) -> Check:
+    """The thrust lever's detent against the one wanted"""
+    text = f"{planned} · {SIM} {detent or '-'}"
+    if wanted is None or detent is None:
+        return Check(text, None)
+    return Check(text, detent == wanted)
+
+
+def takeoff_thrust(takeoff, detent: str | None) -> Check:
+    """The thrust the T.O calc wants, flex or TOGA, against the lever. The calc
+    picks TOGA when flex leaves no abort speed of 100kt or the flex temperature
+    is below its minimum, and marks the takeoff invalid when even TOGA needs
+    more runway than there is"""
+    if takeoff is None:
+        return check_thrust(None, "T.O calc -", detent)
+    if takeoff.invalid:
+        return Check("INVALID T.O: runway too short even at TOGA", False, alert=True)
+    if takeoff.flex:
+        return check_thrust("FLX/MCT", f"FLEX {takeoff.flex}: set FLX/MCT", detent)
+    return check_thrust("TOGA", "TOGA needed: set TOGA", detent)
+
+
 def sim_autobrake(plan) -> str | None:
     """The armed autobrake, "" with none, None until the sim sends it"""
     values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
@@ -372,6 +415,12 @@ def plan_check(name: str | None, plan, generator=None) -> Check | None:
             route.SID if route else None,
             lined_up_runway(plan, generator),
         )
+    if name in ("takeoff_thrust", "climb_thrust"):
+        detents = {n: plan.dref_value(d) for n, d in DETENT_DREFS.items()}
+        detent = thrust_detent(plan.dref_value(THROTTLE_DREF), detents)
+        if name == "climb_thrust":
+            return check_thrust("CL", "CLB", detent)
+        return takeoff_thrust(plan.takeoff, detent)
     if name in ("above_10000", "below_10000"):
         return altitude_hint(plan.dref_value(ALTITUDE_DREF), name == "above_10000")
     if name == "squawk":

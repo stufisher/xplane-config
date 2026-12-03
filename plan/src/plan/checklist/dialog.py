@@ -44,6 +44,9 @@ class ChecklistDialog:
         self._redraw = None
         # Items the sim ticked since the last redraw, which flash once
         self._flash: set[tuple[int, int]] = set()
+        # (list on screen, whether it was complete) at the last update, to turn
+        # the page when a list held behind the phase gets finished
+        self._held: tuple[int, bool] | None = None
 
     def reset(self):
         """Unticks everything, for a new flight"""
@@ -83,23 +86,48 @@ class ChecklistDialog:
             # what's still set then, like the radar, ticks
             passed = phase.PHASES[phase.PHASES.index(state.phase) : phase.PHASES.index(current)]
             sensed |= {c for p in passed for c in state.of_phase(p)}
+            # One phase on, an unfinished list on screen stays until it's done;
+            # a jump of several phases, like loading the app mid-flight, turns
+            one_step = phase.next_phase(state.phase) == current
             state.phase = current
-            # The phase's first list still to do, past skipped ones
-            lists = state.of_phase(current)
-            to_do = [c for c in lists if not state.complete(c)]
-            if lists:
-                state.selected = (to_do or lists)[0]
+            if not (one_step and not state.complete(state.selected)):
+                self._turn_to_phase()
             changed = True
         sensed |= set(state.of_phase(state.phase))
-        if self._dialog is not None:
+        # The list on screen, or one held from a phase just passed
+        if self._dialog is not None or self._phase_index(state.selected) <= phase.PHASES.index(
+            state.phase
+        ):
             sensed.add(state.selected)
         before = set(state.sensed)
         for c in sensed:
             changed |= state.update_sensed(c, self._value, self._plan_ok)
         if self._dialog is not None:
             self._flash |= state.sensed - before
+        # Finishing a list behind the phase turns to the phase's list
+        complete = state.complete(state.selected)
+        if (
+            complete
+            and self._held == (state.selected, False)
+            and self._phase_index(state.selected) < phase.PHASES.index(state.phase)
+        ):
+            self._turn_to_phase()
+            changed = True
+            complete = state.complete(state.selected)
+        self._held = (state.selected, complete)
         if changed and self._redraw:
             self._redraw()
+
+    def _phase_index(self, checklist: int) -> int:
+        return phase.PHASES.index(self._state.checklists[checklist].phase)
+
+    def _turn_to_phase(self):
+        """Shows the phase's first list still to do, past skipped ones"""
+        state = self._state
+        lists = state.of_phase(state.phase)
+        to_do = [c for c in lists if not state.complete(c)]
+        if lists:
+            state.selected = (to_do or lists)[0]
 
     def toggle(self):
         """Opens the popup, or closes it when already open"""

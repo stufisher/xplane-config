@@ -11,7 +11,8 @@
 #           departure_qnh, arrival_qnh, landing_flaps and departure are built;
 #           s_speed and f_speed show the PFD speed from the sim alone;
 #           speeds, vr and arrival show the plan's alone; squawk the sim's;
-#           above_10000 and below_10000 hint the altitude to switch at
+#           above_10000 and below_10000 hint the altitude to switch at;
+#           takeoff_thrust and climb_thrust check the thrust lever detent
 #   note:   optional hint shown under the item
 #   when:   optional condition, same form as sense, for the item to be needed.
 #           Also allowed on a checklist. Skipped (NOT REQUIRED) when it
@@ -47,9 +48,6 @@
     - item: T.O SPEEDS & FLEX
       result: V1 / VR / V2 / FLEX SET
       plan: speeds
-    - item: PITCH TRIM (PERF)
-      result: SET
-      plan: trim
     - item: FLIGHT PLAN WITH ATC
       result: FILED, CRZ ALT CHECKED
     - item: DEPARTURE ATIS
@@ -118,8 +116,13 @@
     - item: ENG MODE
       result: IGN / START
       sense: { dref: "AirbusFBW/ENGModeSwitch", eq: 2 }
+    # N2 above 60%, the AVAIL threshold of the deck's Eng 1 / Eng 2 keys
     - item: ENGINES 1 & 2
       result: STARTED
+      sense:
+        all:
+          - { dref: "AirbusFBW/ENGN2Speed[0]", gt: 60 }
+          - { dref: "AirbusFBW/ENGN2Speed[1]", gt: 60 }
     - item: ENG MODE
       result: NORM
       sense: { dref: "AirbusFBW/ENGModeSwitch", eq: 1 }
@@ -215,6 +218,7 @@
   items:
     - item: THRUST
       result: 50%, THEN FLEX / TOGA
+      plan: takeoff_thrust
     - item: ROTATE
       result: AT VR
       plan: vr
@@ -222,6 +226,7 @@
       result: GEAR UP
     - item: THRUST LEVERS
       result: CLB, A/THR ACTIVE
+      plan: climb_thrust
     - item: AUTOPILOT
       result: ENGAGED
       sense:
