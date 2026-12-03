@@ -288,6 +288,13 @@ def metar_wind(metar):
     return direction, metar.wind_speed.value("KT")
 
 
+def metar_qnh(metar):
+    """QNH, hPa, None without one; A (inHg) reports are converted"""
+    if not metar or not metar.press:
+        return None
+    return metar.press.value("MB")
+
+
 def metar_temp(metar):
     """Temperature, °C, None without one"""
     if not metar or not metar.temp:

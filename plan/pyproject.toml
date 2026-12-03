@@ -21,5 +21,5 @@ plan-ui = "plan.ui:main"
 plan-gen = "plan.planner.generate:main"
 
 [tool.setuptools.package-data]
-"*" = ["*.css", "*.js"]
+"*" = ["*.css", "*.js", "*.yaml"]
 plan = ["assets/*.ttf", "assets/icon/*.png"]

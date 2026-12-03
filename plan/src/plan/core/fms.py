@@ -10,6 +10,7 @@ from airports.airport_data import get_airport_by_icao
 from nicegui import run
 
 from .apt import APT
+from .cifp import Leg, leg_from_row
 from .places import Places
 from .xplane import XPlanePaths
 
@@ -33,6 +34,8 @@ class Procedure:
     runway: str
     airport: str
     waypoints: list[Waypoint]
+    # Every leg flown, with its constraints, including legs that end at no fix
+    legs: list[Leg] = field(default_factory=list)
 
 
 async def runway_length_ft(apt: APT, icao_code: str, runway: str):
@@ -327,19 +330,12 @@ def parse_procedure(
             if transition in complete:
                 continue
 
-            legs = transitions.setdefault(transition, [])
-            # Legs such as VI fly a heading rather than to a fix, so plot nothing.
-            # Successive legs can share a fix, which would stack markers on it.
-            fix = procedure_details[4].strip()
-            if fix and (not legs or legs[-1].split(",")[0] != fix):
-                is_dme = "1" if procedure_details[6] == "D" else "0"
-                region = procedure_details[5].strip()
-                legs.append(f"{fix},1,{is_dme},{region}")
+            leg = leg_from_row(procedure_details)
+            transitions.setdefault(transition, []).append(leg)
 
             # An approach ends at the missed approach point, flagged in the
             # waypoint description code; the legs after it fly the miss
-            description = procedure_details[8]
-            if procedure_type == "APPCH" and description[3:4] == "M":
+            if procedure_type == "APPCH" and leg.role == "MAPt":
                 complete.add(transition)
 
     return transitions, runways, found_procedure_type, at_airport
@@ -359,14 +355,19 @@ def select_transition(transitions: dict, plan_runway: str = None):
     return None, []
 
 
-def join_legs(*parts):
-    """Concatenate leg lists, dropping a fix repeated where two parts meet"""
-    joined = []
-    for legs in parts:
-        for leg in legs:
-            if not joined or joined[-1].split(",")[0] != leg.split(",")[0]:
-                joined.append(leg)
-    return joined
+def route_fixes(legs: list[Leg]) -> list[str]:
+    """The fixes the legs end at, as "fix,1,is navaid,region" lookups. Legs
+    such as VI fly a heading rather than to a fix, so plot nothing, and a fix
+    shared by successive legs would stack markers on it"""
+    fixes = []
+    for leg in legs:
+        if leg.fix and (not fixes or fixes[-1].split(",")[0] != leg.fix):
+            fixes.append(f"{leg.fix},1,{int(leg.fix_is_navaid)},{leg.region}")
+    return fixes
+
+
+def first_fix(legs: list[Leg]) -> str | None:
+    return next((leg.fix for leg in legs if leg.fix), None)
 
 
 class CIFP:
@@ -443,7 +444,7 @@ class CIFP:
             )
         self._runways_cache[icao_code] = runways
 
-        runway, procedure_waypoints = select_transition(transitions, plan_runway)
+        runway, legs_flown = select_transition(transitions, plan_runway)
         if runway is None:
             logger.warning(
                 f"No {procedure_name} legs for {icao_code} {plan_runway}, "
@@ -462,27 +463,20 @@ class CIFP:
             if runway not in ("", "ALL"):
                 common = transitions.get("") or transitions.get("ALL") or []
             if found_procedure_type == "SID":
-                procedure_waypoints = join_legs(procedure_waypoints, common, trans_legs)
+                legs_flown = [*legs_flown, *common, *trans_legs]
             else:
-                procedure_waypoints = join_legs(trans_legs, common, procedure_waypoints)
+                legs_flown = [*trans_legs, *common, *legs_flown]
 
         # Without a named transition an approach is joined from the arrival by
         # the feeder transition that starts where the arrival ends
         elif entry_fix:
             for feeder_name, legs in transitions.items():
-                if feeder_name != runway and legs and legs[0].split(",")[0] == entry_fix:
-                    feeder = list(legs)
-                    if (
-                        procedure_waypoints
-                        and feeder[-1].split(",")[0]
-                        == procedure_waypoints[0].split(",")[0]
-                    ):
-                        feeder.pop()
-                    procedure_waypoints = feeder + list(procedure_waypoints)
+                if feeder_name != runway and first_fix(legs) == entry_fix:
+                    legs_flown = [*legs, *legs_flown]
                     break
 
         waypoints = []
-        for waypoint in procedure_waypoints:
+        for waypoint in route_fixes(legs_flown):
             # A runway fix is this airport's own threshold; looked up by name it
             # can match a same-named runway at another airport
             wpt = runways.get(waypoint.split(",")[0])
@@ -512,6 +506,7 @@ class CIFP:
             type=found_procedure_type,
             airport=icao_code,
             waypoints=waypoints,
+            legs=list(legs_flown),
         )
         self._procedure_cache[procedure_key] = proc
         return proc

@@ -1,0 +1,72 @@
+/* Checklist popup in the A320's ECAM style: cyan results, green when done;
+   .ecam scopes the rules to the popup */
+.ecam .result {
+    color: #00e5ff;
+    text-align: right;
+    min-width: 0;
+}
+/* Dotted line from an item's name to its result */
+.ecam .leader {
+    flex: 1 1 auto;
+    min-width: 1em;
+    align-self: flex-end;
+    margin: 0 0.4em 0.35em;
+    border-bottom: 2px dotted #555;
+}
+.ecam .done {
+    color: #4caf50;
+    opacity: 0.55;
+}
+.ecam .skipped {
+    color: grey;
+    opacity: 0.55;
+}
+.ecam .done .result,
+.ecam .skipped .result {
+    color: inherit;
+}
+/* The first item still to do, boxed like the ECAM cursor */
+.ecam .next {
+    outline: 1px solid #00e5ff;
+    border-radius: 2px;
+}
+/* A plan value against the sim */
+.ecam .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: fit-content;
+    margin-top: 2px;
+    padding: 0 6px;
+    border: 1px solid currentColor;
+    border-radius: 10px;
+}
+/* An item the sim just ticked */
+.ecam .flash {
+    animation: sim-tick 1.5s ease-out;
+}
+@keyframes sim-tick {
+    from {
+        background: rgba(76, 175, 80, 0.45);
+    }
+    to {
+        background: transparent;
+    }
+}
+/* Flight phases, one segment each */
+.ecam .phase-seg {
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: #333;
+}
+.ecam .phase-seg.passed {
+    background: #4caf50;
+}
+.ecam .phase-seg.current {
+    background: #00e5ff;
+}
+.ecam .complete {
+    color: #4caf50;
+    letter-spacing: 0.1em;
+}

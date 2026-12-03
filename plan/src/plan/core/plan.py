@@ -211,6 +211,8 @@ class Plan:
         self.takeoff: FlexVSpeeds | None = None
 
         self._time_dref = "sim/time/zulu_time_sec,0"
+        # Subscribed for other features, e.g. the checklist's conditions
+        self._extra_drefs: list[str] = []
         self._location_drefs = [
             "sim/flightmodel/position/latitude,5",
             "sim/flightmodel/position/longitude,5",
@@ -228,10 +230,10 @@ class Plan:
         # GPWS LDG FLAP 3 switch, non zero when landing in CONF 3
         self._flap3_dref = "AirbusFBW/GPWSSwitchArray[3],0"
         # The aircraft's own VLS for its current config, green dot, and the
-        # flap lever, 0 clean to 4 FULL
+        # flap lever, 0 clean to 1 FULL in quarters, as the flaps panel writes it
         self._vls_dref = "toliss_airbus/pfdoutputs/general/VLS_value,0"
         self._green_dot_dref = "toliss_airbus/pfdoutputs/general/VGreenDot_value,0"
-        self._flap_lever_dref = "AirbusFBW/FlapRequestPos,0"
+        self._flap_lever_dref = "AirbusFBW/FlapLeverRatio,2"
         self._update_time = update_time
         self._update_location = update_location
         self._on_touchdown = on_touchdown
@@ -328,6 +330,7 @@ class Plan:
                 self._flap_lever_dref,
                 CG_DREF,
                 CG_Z_DREF,
+                *self._extra_drefs,
                 ZFW_CG_Z_DREF,
                 FUEL_DREF,
                 TANK_CAPACITY_SUB,
@@ -594,6 +597,7 @@ class Plan:
         if flex_vspeeds is None:
             return None
         flex_vspeeds.trim = trim
+        flex_vspeeds.flaps = int(to_flaps)
         self.takeoff = flex_vspeeds
         return flex_vspeeds
 
@@ -679,6 +683,15 @@ class Plan:
         if weight is None or fuel is None:
             return None
         return weight - fuel
+
+    def add_subscriptions(self, drefs: list[str]):
+        """Subscribe these "name,precision" keys too; call before the sim
+        connection starts"""
+        self._extra_drefs += [d for d in drefs if d not in self._extra_drefs]
+
+    def dref_value(self, dref: str):
+        """A subscribed dataref's value by its key, None until the sim sends it"""
+        return self._drefs.get_dref_value(dref)
 
     @property
     def cg_mac(self):
@@ -857,7 +870,7 @@ class Plan:
         lever = self._drefs.get_dref_value(self._flap_lever_dref)
         landing_lever = 3 if self.landing_conf == "3" else 4
         vls = self._drefs.get_dref_value(self._vls_dref)
-        if lever is None or int(lever) != landing_lever or not vls:
+        if lever is None or round(lever * 4) != landing_lever or not vls:
             return None
         return vls
 

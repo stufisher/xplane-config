@@ -4,7 +4,8 @@ profile, black on white, drawn from the sim's navdata."""
 from html import escape
 import math
 
-from .chart import TCH_FT, ApproachChart, ChartLeg, along_final, dme_text, missed_text
+from ..core.cifp import Leg
+from .chart import TCH_FT, ApproachChart, along_final, dme_text, missed_text
 from ..core.fms import Waypoint
 from ..core.terrain import relief
 
@@ -59,7 +60,7 @@ def _box(x, y, w, h):
     return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" fill="none" stroke="{INK}" stroke-width="1"/>'
 
 
-def _altitude(x, y, leg: ChartLeg, size=10, anchor="middle") -> str:
+def _altitude(x, y, leg: Leg, size=10, anchor="middle") -> str:
     """Altitude constraint with the chart marks: a line under for at or
     above, over for at or below, both for at; between stacks the two"""
     if leg.alt1 is None:
@@ -92,7 +93,7 @@ def _maltese(x, y, size=6) -> str:
     return f'<polygon points="{path}" fill="{INK}"/>'
 
 
-def _symbol(x, y, leg: ChartLeg) -> str:
+def _symbol(x, y, leg: Leg) -> str:
     """Fix symbol: Maltese cross at the FAF, VOR hexagon in its DME box, NDB
     dotted circle, else a triangle"""
     if leg.role == "FAF":
@@ -158,7 +159,7 @@ def _variation(chart: ApproachChart) -> float:
     return 0.0
 
 
-def _leg_end(base, leg: ChartLeg, variation):
+def _leg_end(base, leg: Leg, variation):
     """Where a leg flown on its course from base ends: an FD or CD leg where
     it reaches its DME distance from the navaid, an FC leg after its
     distance; without the navaid the distance counts from base"""
@@ -181,7 +182,7 @@ def _leg_end(base, leg: ChartLeg, variation):
     return _destination(base, bearing, distance)
 
 
-def _route(legs: list[ChartLeg], start, variation):
+def _route(legs: list[Leg], start, variation):
     """Points along legs from start, (lat, lon, leg), a leg without a fix of
     its own drawn OPEN_LEG_NM along its course"""
     points = []
@@ -578,7 +579,7 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
     return "".join(parts)
 
 
-def _curve(px, py, x, y, leg: ChartLeg, last_leg, project, variation) -> str:
+def _curve(px, py, x, y, leg: Leg, last_leg, project, variation) -> str:
     """SVG path continuation for a leg flown as a curve: a DME arc round its
     navaid, or the turn back inbound after an outbound leg, as in a teardrop
     entry; "" for a straight leg"""
@@ -612,7 +613,7 @@ def _curve(px, py, x, y, leg: ChartLeg, last_leg, project, variation) -> str:
     return ""
 
 
-def _hold_corners(leg: ChartLeg, variation):
+def _hold_corners(leg: Leg, variation):
     """Fix, start and end of the outbound leg, and the point abeam the fix,
     for a hold inbound on the leg's course, turning its way; 4nm legs when
     the leg is given as a time"""
@@ -634,9 +635,9 @@ def _hold_corners(leg: ChartLeg, variation):
 REFERENCED_NAVAID_NM = 15
 
 
-def _navaid_fix(nav) -> ChartLeg:
+def _navaid_fix(nav) -> Leg:
     """A navaid the approach only refers to, as a fix to draw and label"""
-    leg = ChartLeg.__new__(ChartLeg)
+    leg = Leg.__new__(Leg)
     leg.fix, leg.fix_kind = nav.ident, "NDB" if nav.kind.startswith("NDB") else "VOR"
     leg.role, leg.alt1, leg.alt2, leg.alt_kind = "", None, None, ""
     leg.speed, leg.dme, leg.navaid = None, None, ""
@@ -770,7 +771,7 @@ def _key() -> str:
         out.append(_text(sx + 28, sy + 3, meaning, 8))
 
     def kind(fix_kind, role=""):
-        leg = ChartLeg.__new__(ChartLeg)
+        leg = Leg.__new__(Leg)
         leg.role, leg.fix_kind = role, fix_kind
         return lambda x, y: _symbol(x, y, leg)
 
@@ -778,7 +779,7 @@ def _key() -> str:
         return lambda x, y: _line(x - 11, y, x + 11, y, width, dash)
 
     def altitude(kind_):
-        leg = ChartLeg.__new__(ChartLeg)
+        leg = Leg.__new__(Leg)
         leg.alt1, leg.alt2, leg.alt_kind = 3000, 2000, kind_
         return lambda x, y: _altitude(x, y + 4, leg, 8)
 
@@ -852,7 +853,7 @@ def _edge_point(outside, inside, box):
     return x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
 
 
-def _entry_label(x, y, name, first: ChartLeg, box, taken, nav=None) -> str:
+def _entry_label(x, y, name, first: Leg, box, taken, nav=None) -> str:
     """Transition name, its first fix and altitude in a box just inside the
     frame where the transition enters, slid along the edge clear of other
     labels and fixes, with a leader back to the entry when moved; a navaid
@@ -908,7 +909,7 @@ def _overlaps(a, b) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _holds(legs: list[ChartLeg], project, variation) -> list[str]:
+def _holds(legs: list[Leg], project, variation) -> list[str]:
     """Racetrack at each holding fix, inbound on its course"""
     out = []
     for leg in legs:

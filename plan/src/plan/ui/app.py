@@ -29,6 +29,7 @@ from ..takeoff.dialog import TakeoffDialog
 from ..landing.dialog import LandingDialog
 from ..touchdown.popup import LandingScore
 from ..fuel.panel import FuelPanel
+from ..checklist.dialog import ChecklistDialog
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 from .layout import Controls, build_page
 from .widgets import disable
@@ -73,6 +74,8 @@ class UI:
             rest_port=rest_port,
         )
         self._generator = Generator(paths)
+        # Checklist popup, unticked for each new plan
+        self._checklist = ChecklistDialog(self._plan, self._generator)
         self._divert = Divert(self._generator)
         # The plan with any departure or arrival chosen in a popup
         self._in_use = RouteInUse(
@@ -212,6 +215,8 @@ class UI:
         ui.timer(10, lambda: self._background_task())
         ui.timer(1, self._charts.update_aircraft)
         ui.timer(5, self._fuel.update)
+        # Checklist follows the flight phase with its popup closed too
+        ui.timer(1, self._checklist.update)
 
     def update_plans(self):
         opts = {}
@@ -356,6 +361,7 @@ class UI:
         self._takeoff.reset_wet()
         self._controls.spinner.set_visibility(True)
         await self._plan.load_plan(value)
+        self._checklist.reset()
         self._controls.spinner.set_visibility(False)
         self._weather.update()
         self._progress.update_enroute()
