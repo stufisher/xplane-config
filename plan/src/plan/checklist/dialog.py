@@ -32,9 +32,11 @@ class ChecklistDialog:
     a click ticks or unticks any item and wins over the sim. The popup turns
     to the phase's checklist as the flight moves on"""
 
-    def __init__(self, plan: Plan, generator: Generator):
+    def __init__(self, plan: Plan, generator: Generator, fuel_plan=None):
         self._plan = plan
         self._generator = generator
+        # The route's fuel plan, for the fuel check
+        self._fuel_plan = fuel_plan
         self._state = ChecklistState(load())
         plan.add_subscriptions(
             subscriptions(self._state.checklists) + checks.SUBSCRIPTIONS + phase.SUBSCRIPTIONS
@@ -55,9 +57,12 @@ class ChecklistDialog:
     def _value(self, dref: str):
         return self._plan.dref_value(dref_key(dref))
 
+    def _check(self, name):
+        return plan_check(name, self._plan, self._generator, self._fuel_plan)
+
     def _plan_ok(self, item) -> bool | None:
         """Whether the item's plan value matches the sim, None when unknown"""
-        check = plan_check(item.plan, self._plan, self._generator)
+        check = self._check(item.plan)
         return None if check is None else check.ok
 
     def update(self):
@@ -147,7 +152,7 @@ class ChecklistDialog:
 
         def update_checks():
             for (index, i), (pill, icon, label) in check_pills.items():
-                check = plan_check(checklists[index].items[i].plan, self._plan, self._generator)
+                check = self._check(checklists[index].items[i].plan)
                 if label.text != check.text:
                     label.set_text(check.text)
                 colour, name = check_style(check)
@@ -243,7 +248,7 @@ class ChecklistDialog:
                                 ui.icon("touch_app", size="xs").classes(
                                     "self-center q-ml-xs"
                                 ).tooltip("Ticked by hand")
-                        if plan_check(item.plan, self._plan, self._generator):
+                        if self._check(item.plan):
                             with ui.row().classes("pill text-xs no-wrap") as pill:
                                 pill_icon = ui.icon("help", size="xs")
                                 pill_label = ui.label("")

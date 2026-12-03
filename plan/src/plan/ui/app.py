@@ -75,7 +75,9 @@ class UI:
         )
         self._generator = Generator(paths)
         # Checklist popup, unticked for each new plan
-        self._checklist = ChecklistDialog(self._plan, self._generator)
+        self._checklist = ChecklistDialog(
+            self._plan, self._generator, lambda: self._fuel.fuel_plan()
+        )
         self._divert = Divert(self._generator)
         # The plan with any departure or arrival chosen in a popup
         self._in_use = RouteInUse(

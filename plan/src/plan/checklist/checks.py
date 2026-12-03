@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 
-from ..core.plan import ONGROUND_DREF
+from ..core.plan import AFT_CARGO_SUB, FWD_CARGO_SUB, ONGROUND_DREF, PAX_SUB
 from ..core.weather import icing_reason, metar_qnh, metar_temp
+from ..fuel.dialog import FUEL_TOLERANCE_KG
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
 from ..touchdown.touchdown import runway_at
@@ -375,6 +376,29 @@ def check_autobrake(planned, sim: str | None) -> Check:
     return Check(text, False, warning=higher, alert=not higher)
 
 
+def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
+    """The fuel plan's block against the fuel on board, and a payload
+    boarded. The block follows the sim's ZFW, so the payload has no planned
+    value, only loaded or not. Short of the block less taxi, the FUEL line's
+    rule, isn't loaded; more than the block is safe, a warning"""
+    if pax is None or cargo_kg is None:
+        payload, loaded = f"{SIM} -", None
+    else:
+        payload = f"{SIM} {pax:.0f} pax, {cargo_kg / 1000:.1f}t cargo"
+        loaded = pax > 0 or cargo_kg > 0
+    fob = f"{SIM} -" if fob_kg is None else f"{SIM} {fob_kg / 1000:.1f}t"
+    if block_t is None:
+        return Check(f"Block - · {fob} · {payload}", None)
+    text = f"Block {block_t:.1f}t · {fob} · {payload}"
+    if fob_kg is None or loaded is None:
+        return Check(text, None)
+    tolerance = FUEL_TOLERANCE_KG / 1000
+    fob_t = fob_kg / 1000
+    if not loaded or fob_t < block_t - taxi_t - tolerance:
+        return Check(text, False)
+    return Check(text, True, warning=fob_t > block_t + tolerance)
+
+
 def arrival_landing(plan, generator):
     """The landing calc on the planned arrival runway in the destination
     METAR, None without a runway, METAR or apt.dat entry"""
@@ -403,8 +427,19 @@ def eng_anti_ice(plan) -> bool | None:
     return all(values)
 
 
-def plan_check(name: str | None, plan, generator=None) -> Check | None:
-    """The item's plan value against the sim, for the plan values checked so far"""
+def plan_check(name: str | None, plan, generator=None, fuel_plan=None) -> Check | None:
+    """The item's plan value against the sim, for the plan values checked so
+    far; fuel_plan gives the fuel plan for the route"""
+    if name == "fuel_payload":
+        fuel = fuel_plan() if fuel_plan else None
+        cargo = [plan.dref_value(d) for d in (FWD_CARGO_SUB, AFT_CARGO_SUB)]
+        return check_fuel_payload(
+            fuel.block if fuel else None,
+            fuel.taxi if fuel else 0.0,
+            plan.fuel_kg,
+            plan.dref_value(PAX_SUB),
+            None if None in cargo else sum(cargo),
+        )
     if name == "trim":
         takeoff = plan.takeoff
         return check_trim(takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF))
