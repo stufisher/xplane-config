@@ -223,8 +223,17 @@
     - item: ROTATE
       result: AT VR
       plan: vr
+      # Off the ground
+      sense: { dref: "sim/flightmodel/failures/onground_any", eq: 0 }
+    # Gear indicators: 0 is up and locked, as the FCU panel draws them
     - item: POSITIVE CLIMB
       result: GEAR UP
+      sense:
+        all:
+          - { dref: "AirbusFBW/GearLever", eq: 0 }
+          - { dref: "AirbusFBW/NoseGearInd", eq: 0 }
+          - { dref: "AirbusFBW/LeftGearInd", eq: 0 }
+          - { dref: "AirbusFBW/RightGearInd", eq: 0 }
     - item: THRUST LEVERS
       result: CLB, A/THR ACTIVE
       plan: climb_thrust
