@@ -1,5 +1,3 @@
-import logging
-
 from nicegui import ui
 
 from ..core.plan import Plan
@@ -8,8 +6,6 @@ from ..ui.style import NOTE_COLOUR
 from . import checks, phase
 from .checks import Check, lined_up_runway, plan_check
 from .model import ChecklistState, dref_key, load, subscriptions
-
-logger = logging.getLogger(__name__)
 
 TICKED = "#4caf50"
 # Not as planned but safe
@@ -48,8 +44,6 @@ class ChecklistDialog:
         self._redraw = None
         # Items the sim ticked since the last redraw, which flash once
         self._flash: set[tuple[int, int]] = set()
-        # Last APPhase logged, to see its values through a flight
-        self._ap_phase = None
 
     def reset(self):
         """Unticks everything, for a new flight"""
@@ -71,9 +65,6 @@ class ChecklistDialog:
         current = state.phase
         sample = phase.sample(self._plan.dref_value)
         if sample:
-            if sample.ap_phase != self._ap_phase:
-                logger.info(f"APPhase {sample.ap_phase}")
-                self._ap_phase = sample.ap_phase
             current = phase.sim_phase(current, sample)
         # On a departure runway before the takeoff roll is line-up, finished
         # taxi checklist or not
