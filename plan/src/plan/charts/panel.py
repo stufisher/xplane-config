@@ -13,6 +13,9 @@ from .chart_view import chart_svg
 from .vfr import read_vfr
 from .vfr_view import vfr_svg
 
+# Most airports offered while typing in the chart's airport search
+AIRPORT_MATCHES = 50
+
 
 class ChartPanel:
     """Approach, VFR and airport charts popup"""
@@ -72,6 +75,21 @@ class ChartPanel:
         with host:
             ui.run_javascript(script)
 
+    def _airport_options(self, current: str | None, typed: str | None = None):
+        """Airports whose ICAO or name contains typed, ICAO matches first,
+        with current kept so the select still shows it"""
+        needle = (typed or "").strip().upper()
+        matches = {}
+        if needle:
+            icao_first = sorted(
+                (icao for icao, label in self._airports.items() if needle in label.upper()),
+                key=lambda icao: not icao.startswith(needle),
+            )
+            matches = {icao: self._airports[icao] for icao in icao_first[:AIRPORT_MATCHES]}
+        if current in self._airports:
+            matches.setdefault(current, self._airports[current])
+        return matches
+
     async def show(self, choose=True):
         """Approach, VFR or airport chart drawn from the sim's navdata,
         starting on the arrival in use, the diversion's while diverting; with
@@ -90,12 +108,23 @@ class ChartPanel:
         self._card.clear()
         with self._card:
             with ui.row().classes("w-full items-center no-wrap justify-between"):
+                # Holds only the airports matching what's typed, as the full
+                # list is too big to send to the browser
                 airport_select = (
                     ui.select(
-                        self._airports, value=start_airport, with_input=True, label="Airport"
+                        self._airport_options(start_airport),
+                        value=start_airport,
+                        with_input=True,
+                        label="Airport",
                     )
                     .props("dense")
                     .style("min-width: 260px")
+                )
+                airport_select.on(
+                    "input-value",
+                    lambda e: airport_select.set_options(
+                        self._airport_options(airport_select.value, e.args)
+                    ),
                 )
                 kind = ui.toggle(["Approach", "VFR", "Airport"], value="Approach").props("dense")
                 # Shaded relief from online elevation tiles, cached once drawn
