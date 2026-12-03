@@ -237,6 +237,8 @@
     - item: THRUST LEVERS
       result: CLB, A/THR ACTIVE
       plan: climb_thrust
+      # Airborne, as the levers pass CL on the way to FLEX or TOGA
+      sense: { dref: "sim/flightmodel/failures/onground_any", eq: 0 }
     - item: AUTOPILOT
       result: ENGAGED
       sense:
@@ -263,6 +265,8 @@
       sense: { dref: "sim/cockpit2/controls/speedbrake_ratio", ge: 0 }
     - item: NEXT ALTITUDE
       result: CHECKED (MCDU)
+      # The FCU altitude set to the next clearance
+      sense: { dref: "sim/cockpit2/autopilot/altitude_dial_ft", changed: true }
     - item: SEAT BELTS
       result: OFF ABOVE 10,000 FT
       plan: above_10000

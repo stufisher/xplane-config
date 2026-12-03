@@ -126,6 +126,8 @@ class ChecklistState:
     overrides: dict[tuple[int, int], bool] = field(default_factory=dict)
     # Items not needed this flight, by their when condition
     skipped: set[tuple[int, int]] = field(default_factory=set)
+    # Values seen first by "changed" sense conditions, by item
+    baselines: dict[tuple[int, int], float] = field(default_factory=dict)
     # Checklist shown when the popup opens
     selected: int = 0
     # Flight phase, the checklists' phase: values
@@ -179,7 +181,9 @@ class ChecklistState:
         already true early in the flight. True when anything newly ticked"""
         before = len(self.sensed)
         for i, item in enumerate(self.checklists[checklist].items):
-            if item.sense:
+            if item.sense and item.sense.get("changed"):
+                done = self._changed((checklist, i), value(item.sense["dref"]))
+            elif item.sense:
                 done = condition_met(item.sense, value) and (
                     not item.plan or plan_ok(item) is not False
                 )
@@ -188,6 +192,13 @@ class ChecklistState:
             if done:
                 self.sensed.add((checklist, i))
         return len(self.sensed) != before
+
+    def _changed(self, key: tuple[int, int], current: float | None) -> bool:
+        """Whether the value differs from the first one seen for the item"""
+        if current is None:
+            return False
+        baseline = self.baselines.setdefault(key, current)
+        return current != baseline
 
     def update_skips(self, value: Callable[[str], float | None]) -> bool:
         """Skips items and checklists whose when condition doesn't hold,
@@ -213,9 +224,11 @@ class ChecklistState:
             self.sensed.clear()
             self.overrides.clear()
             self.skipped.clear()
+            self.baselines.clear()
             self.selected = 0
             self.phase = "preflight"
         else:
             self.sensed = {t for t in self.sensed if t[0] != checklist}
             self.overrides = {t: v for t, v in self.overrides.items() if t[0] != checklist}
             self.skipped = {t for t in self.skipped if t[0] != checklist}
+            self.baselines = {t: v for t, v in self.baselines.items() if t[0] != checklist}
