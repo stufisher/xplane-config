@@ -1,0 +1,101 @@
+from typing import TYPE_CHECKING, Callable
+
+from nicegui import ui
+
+from ..core.plan import Plan
+from ..core.weather import HAZARD_ICONS, challenge, is_wet
+from ..planner.generate import runway_heading
+from ..planner.generate_view import severity_colour
+from ..ui.text import weather_text
+from ..ui.widgets import Col, Row
+
+if TYPE_CHECKING:
+    from .in_use import RouteInUse
+
+
+class WeatherBoxes:
+    """Departure and arrival METARs, the arrival the diversion's while
+    diverting"""
+
+    def __init__(
+        self,
+        plan: Plan,
+        in_use: "RouteInUse",
+        metar: Callable,
+        divert_target: Callable,
+    ):
+        self._plan = plan
+        self._in_use = in_use
+        self._metar = metar
+        self._divert_target = divert_target
+        self._dep_time = self._dep_icons = self._dep_weather = None
+        self._des_time = self._des_icons = self._des_weather = None
+
+    def build(self):
+        # Top aligned so a wrapping METAR doesn't push the other side down
+        with Row().classes("items-start"):
+            with Col(gap=0).classes("justify-start"):
+                with Row().classes("items-center").style("flex: none"):
+                    ui.icon("flight_takeoff").classes("text-2xl")
+                    self._dep_time = ui.label("--:--")
+                    self._dep_icons = ui.label("").classes("ml-auto")
+                self._dep_weather = ui.markdown("-4c mist 1016mb")
+
+            with Col(gap=0).classes("justify-start"):
+                with Row().classes("items-center").style("flex: none"):
+                    ui.icon("flight_land").classes("text-2xl")
+                    self._des_time = ui.label("--:--")
+                    self._des_icons = ui.label("").classes("ml-auto")
+                self._des_weather = ui.markdown("6c hail 999mb")
+
+    def update(self):
+        # While diverting the arrival side shows the diversion airport
+        if self._divert_target():
+            icao, _, runway = self._divert_target()
+            self._show_arrival_weather(icao, self._metar(icao), runway.name)
+        if not self._plan.current:
+            return
+        if self._plan.weather_dep:
+            self._dep_time.set_text(
+                f"{self._plan.current.ADEP} {self._plan.weather_dep.time:%H:%M}"
+            )
+            self._show_weather(
+                self._dep_weather,
+                self._dep_icons,
+                self._plan.weather_dep,
+                self._plan.current.DEPRWY,
+            )
+        else:
+            self._dep_time.set_text(f"{self._plan.current.ADEP} --:--")
+            self._dep_weather.content = "N/A"
+            self._dep_icons.set_text("")
+        if not self._divert_target():
+            self._show_arrival_weather(
+                self._plan.current.ADES,
+                self._plan.weather_des,
+                self._in_use.arrival().DESRWY,
+            )
+
+    def _show_arrival_weather(self, icao, metar, runway):
+        if metar:
+            self._des_time.set_text(f"{icao} {metar.time:%H:%M}")
+            self._show_weather(self._des_weather, self._des_icons, metar, runway)
+        else:
+            self._des_time.set_text(f"{icao} --:--")
+            self._des_weather.content = "N/A"
+            self._des_icons.set_text("")
+            self._des_weather.style("color: inherit")
+
+    def _show_weather(self, element, icons, metar, runway):
+        """METAR text led by the hazard notes, coloured by how hard it is; the
+        hazard icons sit on the airport/time line"""
+        wx = challenge(metar, [runway_heading(runway)] if runway else [])
+        icon = wx.icon
+        # Wet runway, unless the rain icon already shows it
+        if is_wet(metar) and wx.icon != HAZARD_ICONS["rain"]:
+            icon = f"💧{icon}"
+        colour = f"color: {severity_colour(wx.score)}"
+        icons.set_text(icon)
+        icons.style(colour)
+        element.content = " · ".join(filter(None, [wx.notes, weather_text(metar)]))
+        element.style(colour)

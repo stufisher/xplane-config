@@ -1,0 +1,109 @@
+from html import escape
+
+from ..ui.style import BETTER_COLOUR, WORSE_COLOUR, coloured
+from .touchdown import Touchdown, compare, share_grade
+
+
+def _change_arrow(change) -> str:
+    """▲/▼ for which way a value moved, green when better, red when worse"""
+    if not change or not change[0]:
+        return ""
+    direction, quality = change
+    colour = BETTER_COLOUR if quality > 0 else WORSE_COLOUR if quality < 0 else "inherit"
+    return f' <span style="color: {colour}">{"▲" if direction > 0 else "▼"}</span>'
+
+
+def landing_detail_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
+    """Score breakdown for the landing popup: each part's value and points,
+    with arrows for which way the value moved since the previous landing,
+    green when better and red when worse; then groundspeed against Vapp"""
+    changes = compare(previous, touchdown) if previous else {}
+    before = {name: points for name, points, _ in previous.parts} if previous else {}
+    measured = {
+        "Float": lambda t: round(t.float_s, 1),
+        "Flare": lambda t: round(abs(t.flare_q), 1),
+        "Nose lowering": lambda t: round(abs(t.nose_rate), 1),
+    }
+    keys = {"Touchdown rate": "vs", "Peak G": "g", "Touchdown point": "point", "Centreline": "centre"}
+    values = {
+        "Touchdown rate": f"{touchdown.vs_fpm:.0f} fpm",
+        "Peak G": f"{touchdown.g:.2f} g",
+        "Float": f"{touchdown.float_s:.1f} s",
+        "Flare": f"{touchdown.flare[0]} ({touchdown.flare_q:+.1f}°/s)",
+        "Nose lowering": f"{abs(touchdown.nose_rate):.1f}°/s",
+    }
+    if touchdown.runway:
+        values["Touchdown point"] = f"RW{touchdown.runway} {touchdown.point_text}"
+        values["Centreline"] = touchdown.centre_text
+    cell = 'style="padding: 2px 8px"'
+    rows = []
+    for name, points, out_of in touchdown.parts:
+        if name in keys:
+            change = changes.get(keys[name])
+        elif previous:
+            # Which way the value moved; better or worse by its points
+            old, new = measured[name](previous), measured[name](touchdown)
+            gained = round(points) - round(before[name])
+            change = ((new > old) - (new < old), (gained > 0) - (gained < 0))
+        else:
+            change = None
+        rows.append(
+            f"<tr><td {cell}>{name}</td>"
+            f"<td {cell}>{escape(values[name])}{_change_arrow(change)}</td>"
+            f'<td {cell} align="right">'
+            f"{coloured(f'{points:.0f}/{out_of}', share_grade(points, out_of))}</td></tr>"
+        )
+    if touchdown.groundspeed_kt is not None:
+        # Not scored: the wind moves groundspeed away from Vapp
+        gs = f"{touchdown.groundspeed_kt:.0f} kt"
+        if touchdown.vapp:
+            gs += f" (Vapp {touchdown.vapp:.0f}, {touchdown.groundspeed_kt - touchdown.vapp:+.0f}"
+            if touchdown.headwind:
+                wind = "headwind" if touchdown.headwind > 0 else "tailwind"
+                gs += f", {abs(touchdown.headwind):.0f} kt {wind}"
+            gs += ")"
+        rows.append(f"<tr><td {cell}>Groundspeed</td><td {cell}>{gs}</td><td {cell}></td></tr>")
+    score_change = changes.get("score")
+    head = (
+        f'<div style="font-size: 1.6em; font-weight: bold">'
+        f"{coloured(f'{touchdown.score}/100 {touchdown.rating}', touchdown.score_grade)}"
+        f"{_change_arrow(score_change)}</div>"
+    )
+    extras = []
+    if touchdown.pitch is not None:
+        extras.append(f"Pitch {touchdown.pitch:.1f}°")
+    if touchdown.bank is not None:
+        extras.append(f"Bank {touchdown.bank:+.1f}°")
+    if touchdown.bounces:
+        extras.append(touchdown.bounces_text)
+    return (
+        f"{head}<table>{''.join(rows)}</table>"
+        f"<div>At touchdown: {' · '.join(extras)}</div>"
+    )
+
+
+def landing_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
+    """The landing line, each part coloured by its own grade, green good to
+    red bad, with an arrow for which way it moved since the previous landing,
+    green when better and red when worse"""
+
+    changes = compare(previous, touchdown) if previous else {}
+
+    def arrow(key):
+        return _change_arrow(changes.get(key))
+
+    parts = [
+        coloured(f"<b>{touchdown.score}/100</b>", touchdown.score_grade) + arrow("score"),
+        coloured(f"{touchdown.vs_fpm:.0f} fpm {touchdown.grade}", touchdown.vs_grade) + arrow("vs"),
+        coloured(f"{touchdown.g:.2f} g", touchdown.g_grade) + arrow("g"),
+    ]
+    if touchdown.bounces:
+        parts.append(touchdown.bounces_text)
+    if touchdown.runway:
+        point = coloured(touchdown.point_text, touchdown.point_grade)
+        centre = coloured(touchdown.centre_text, touchdown.centre_grade)
+        parts.append(
+            f"{escape(touchdown.icao)} RW{escape(touchdown.runway)} {point}{arrow('point')}, "
+            f"{centre}{arrow('centre')}"
+        )
+    return "Landing: " + " · ".join(parts)

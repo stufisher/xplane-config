@@ -8,7 +8,7 @@
 set -euo pipefail
 
 ENV_NAME=plan
-ICON_PNG="$(cd "$(dirname "$0")/.." && pwd)/assets/icon/plan.png"
+ICON_PNG="$(cd "$(dirname "$0")/.." && pwd)/src/plan/assets/icon/plan.png"
 # Window size, matching plan-ui's own default
 SIZE=956x652
 while getopts "e:i:s:" opt; do

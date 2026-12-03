@@ -1,0 +1,110 @@
+import logging
+from typing import Callable
+
+from nicegui import ui
+
+from ..core.plan import Plan
+from ..planner.generate import Generator
+from ..planner.generate_view import planned_landing
+from ..takeoff.airframe import a20n
+from .score import landing_detail_html, landing_html
+from .touchdown import Touchdown, locate
+
+logger = logging.getLogger(__name__)
+
+# Seconds the landing popup stays up after touchdown
+LANDING_POPUP_S = 30
+
+
+class LandingScore:
+    """The landing line under the route progress and its score popup, for
+    the last landing compared with the one before"""
+
+    def __init__(
+        self,
+        plan: Plan,
+        generator: Generator,
+        metar: Callable,
+        divert_icao: Callable[[], str | None],
+    ):
+        self._plan = plan
+        self._generator = generator
+        self._metar = metar
+        self._divert_icao = divert_icao
+        self.last: Touchdown | None = None
+        self.previous: Touchdown | None = None
+        self._row = None
+        self._line = None
+
+    def build(self):
+        """Rate, g and touchdown point of the last landing, with arrows
+        against the one before; the X hides it"""
+        with ui.row().classes("w-full items-center no-wrap gap-1") as self._row:
+            # Built by landing_html from escaped values
+            self._line = (
+                ui.html("", sanitize=False)
+                .classes("text-xs cursor-pointer")
+                .on("click", lambda: self.show())
+            )
+            self._line.tooltip("Score breakdown")
+            ui.button(icon="close", on_click=self.hide).props(
+                "flat round dense size=xs"
+            ).tooltip("Hide; the landing stays in the runway popup")
+        self._row.set_visibility(False)
+
+    def on_touchdown(self, touchdown: Touchdown, track_true):
+        """Show the landing, placed on a runway of the destination, diversion
+        or nearest airport"""
+        icaos = [
+            self._divert_icao(),
+            self._plan.current.ADES if self._plan.current else None,
+            self._generator.nearest_airport(
+                touchdown.lat, touchdown.lon, scheduled_only=False
+            ),
+        ]
+        if track_true is not None:
+            for icao in dict.fromkeys(i for i in icaos if i):
+                if locate(touchdown, icao, self._generator.runway_ends(icao), track_true):
+                    break
+        if touchdown.runway:
+            planned = planned_landing(
+                self._generator,
+                touchdown.icao,
+                touchdown.runway,
+                self._metar(touchdown.icao),
+                self._plan.weight_kg or a20n.mlw,
+                self._plan.landing_conf,
+                self._plan.landing_vls,
+            )
+            if planned:
+                touchdown.vapp = planned.speeds.vapp
+                touchdown.headwind = planned.speeds.headwind
+        self.previous, self.last = self.last, touchdown
+        logger.info(f"Landing: {touchdown.text()}")
+        self._line.set_content(landing_html(touchdown, self.previous))
+        self._row.set_visibility(True)
+        self.show(close_after=LANDING_POPUP_S)
+
+    def show(self, close_after=None):
+        """Score breakdown of the last landing; close_after closes it on its
+        own after that many seconds"""
+        touchdown = self.last
+        if touchdown is None:
+            return
+        # Called from the dataref callback too, outside any UI context
+        with self._row:
+            with ui.dialog() as dialog, ui.card().classes("text-sm"):
+                ui.label("Landing").classes("text-h6")
+                # Built by landing_detail_html from escaped values
+                ui.html(landing_detail_html(touchdown, self.previous), sanitize=False)
+                with ui.row().classes("w-full justify-end"):
+                    ui.button("Close", on_click=dialog.close).props("flat")
+                if close_after:
+                    ui.timer(close_after, dialog.close, once=True)
+            dialog.on("hide", dialog.delete)
+            dialog.open()
+
+    def hide(self):
+        """Hide the landing line; the landing is kept for the runway popup
+        and the next landing's comparison"""
+        self._row.set_visibility(False)
