@@ -10,6 +10,10 @@
 .nicegui-markdown p {
     margin-top: 0;
 }
+/* Dark text on the bright ECAM cyan of toggle buttons that are on */
+.q-btn.bg-secondary.text-white {
+    color: #000 !important;
+}
 /* Narrower toolbar buttons */
 .q-btn-group > .q-btn {
     padding-left: 10px;

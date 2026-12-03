@@ -1,3 +1,8 @@
+# The A320's ECAM cyan, the checklist's results
+ECAM_CYAN = "#00e5ff"
+# A darker ECAM cyan for the app's primary colour, so white text on buttons
+# stays readable
+PRIMARY_COLOUR = "#00838f"
 # Takeoff notes: wet set from the METAR, icing conditions
 NOTE_COLOUR = "#ffc107"
 # Fuel on board short of the block, or expected at the destination short of

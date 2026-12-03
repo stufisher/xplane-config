@@ -1,13 +1,15 @@
-from nicegui import ui
+from nicegui import app, ui
 
 from ..core.plan import Plan
 from ..planner.generate import Generator
-from ..ui.style import NOTE_COLOUR
+from ..ui.style import ECAM_CYAN, NOTE_COLOUR
 from . import checks, phase
-from .checks import Check, lined_up_runway, plan_check
+from .checks import Check, lined_up_runway, plan_check, plan_needs
 from .model import ChecklistState, dref_key, load, subscriptions
 
 TICKED = "#4caf50"
+# Where the docked choice is kept between page loads
+DOCKED_KEY = "checklist_docked"
 # Not as planned but safe
 WARNING_COLOUR = "#ffeb3b"
 ALERT_COLOUR = "#f44336"
@@ -27,10 +29,10 @@ def check_style(check: Check) -> tuple[str, str]:
 
 
 class ChecklistDialog:
-    """Checklist popup: one checklist at a time in flight order. Items on the
-    current phase's checklist, and the one shown, tick themselves from the sim;
-    a click ticks or unticks any item and wins over the sim. The popup turns
-    to the phase's checklist as the flight moves on"""
+    """Checklist popup, or docked under the map: one checklist at a time in
+    flight order. Items on the current phase's checklist, and the one shown,
+    tick themselves from the sim; a click ticks or unticks any item and wins
+    over the sim. It turns to the phase's checklist as the flight moves on"""
 
     def __init__(self, plan: Plan, generator: Generator, fuel_plan=None):
         self._plan = plan
@@ -41,9 +43,16 @@ class ChecklistDialog:
         plan.add_subscriptions(
             subscriptions(self._state.checklists) + checks.SUBSCRIPTIONS + phase.SUBSCRIPTIONS
         )
-        # The open popup, so the button doesn't stack a second one, and its redraw
+        # The open popup, so the button doesn't stack a second one, and the
+        # shown checklist's redraw
         self._dialog = None
         self._redraw = None
+        # The docked half under the map, and resizing the map around it
+        self._dock = None
+        # Where the popup is made, as the button that undocks is cleared away
+        # with the dock
+        self._anchor = None
+        self._resize_map = lambda: None
         # Items the sim ticked since the last redraw, which flash once
         self._flash: set[tuple[int, int]] = set()
         # (list on screen, whether it was complete) at the last update, to turn
@@ -69,7 +78,7 @@ class ChecklistDialog:
         """Follows the flight phase and ticks from the sim, open or not;
         called every second"""
         state = self._state
-        changed = state.update_skips(self._value)
+        changed = state.update_skips(self._value, lambda name: plan_needs(name, self._plan))
         current = state.phase
         sample = phase.sample(self._plan.dref_value)
         if sample:
@@ -100,14 +109,14 @@ class ChecklistDialog:
             changed = True
         sensed |= set(state.of_phase(state.phase))
         # The list on screen, or one held from a phase just passed
-        if self._dialog is not None or self._phase_index(state.selected) <= phase.PHASES.index(
+        if self._open or self._phase_index(state.selected) <= phase.PHASES.index(
             state.phase
         ):
             sensed.add(state.selected)
         before = set(state.sensed)
         for c in sensed:
             changed |= state.update_sensed(c, self._value, self._plan_ok)
-        if self._dialog is not None:
+        if self._open:
             self._flash |= state.sensed - before
         # Finishing a list behind the phase turns to the phase's list
         complete = state.complete(state.selected)
@@ -134,16 +143,92 @@ class ChecklistDialog:
         if lists:
             state.selected = (to_do or lists)[0]
 
+    @property
+    def _open(self) -> bool:
+        """Whether the checklist is on screen, in the popup or docked"""
+        return self._redraw is not None
+
+    @property
+    def docked(self) -> bool:
+        return bool(app.storage.general.get(DOCKED_KEY, False))
+
+    def build_dock(self, resize_map):
+        """The docked half under the map, hidden until shown; resize_map
+        refits the map to the space left"""
+        self._resize_map = resize_map
+        self._anchor = ui.context.slot.parent
+        self._dock = (
+            ui.column()
+            .classes("ecam text-sm no-wrap w-full gap-1")
+            .style("flex: 1 1 0; min-height: 0")
+        )
+        self._dock.set_visibility(False)
+
     def toggle(self):
-        """Opens the popup, or closes it when already open"""
-        if self._dialog is not None:
-            self._dialog.close()
+        """Opens the checklist, or closes it when already open"""
+        if self._open:
+            self.close()
         else:
             self.show()
 
-    def show(self):
+    def close(self):
         if self._dialog is not None:
+            dialog = self._dialog
+            dialog.close()
+            self._popup_closed(dialog)
+        elif self._open and self._dock is not None:
+            self._dock.clear()
+            self._dock.set_visibility(False)
+            self._redraw = None
+            self._resize_map()
+
+    def _popup_closed(self, dialog):
+        if self._dialog is not dialog:
             return
+        self._dialog = None
+        self._redraw = None
+        dialog.delete()
+
+    def _set_docked(self, docked: bool):
+        """Moves the checklist under the map or back into the popup"""
+        self.close()
+        app.storage.general[DOCKED_KEY] = docked
+        self.show()
+
+    def show(self):
+        if self._open:
+            return
+        if self.docked and self._dock is not None:
+            self._dock.set_visibility(True)
+            with self._dock:
+                redraw, update_checks = self._build(docked=True)
+            self._redraw = redraw
+            self.update()
+            update_checks()
+            self._resize_map()
+            return
+        anchor = self._anchor or ui.context.slot.parent
+        with (
+            anchor,
+            ui.dialog().props("seamless position=right") as dialog,
+            # Fixed height so the popup doesn't resize between checklists; the
+            # items scroll inside it
+            ui.card()
+            .classes("ecam text-sm no-wrap")
+            .style("width: 480px; height: min(720px, 90vh)"),
+        ):
+            redraw, update_checks = self._build(docked=False)
+        # Value turns False however it closes: the close button, the checklist
+        # button, or the browser
+        dialog.on_value_change(lambda e: None if e.value else self._popup_closed(dialog))
+        self._dialog = dialog
+        self._redraw = redraw
+        self.update()
+        update_checks()
+        dialog.open()
+
+    def _build(self, docked: bool):
+        """The checklist in the current container; (redraw, update_checks)"""
         state = self._state
         checklists = state.checklists
         # Pills comparing an item's plan value with the sim, by item:
@@ -203,7 +288,7 @@ class ChecklistDialog:
                         ui.tooltip(name.replace("_", " ").upper())
             ui.label(state.phase.replace("_", " ").upper()).classes(
                 "text-xs self-end"
-            ).style("color: #00e5ff")
+            ).style(f"color: {ECAM_CYAN}")
 
         @ui.refreshable
         def items():
@@ -265,59 +350,44 @@ class ChecklistDialog:
                     "flat dense color=grey-5"
                 )
 
-        with (
-            ui.dialog().props("seamless position=right") as dialog,
-            # Fixed height so the popup doesn't resize between checklists; the
-            # items scroll inside it
-            ui.card()
-            .classes("ecam text-sm no-wrap")
-            .style("width: 480px; height: min(720px, 90vh)"),
+        with ui.row().classes("w-full items-center"):
+            ui.label("CHECKLIST").classes("text-h6 grow")
+            ui.button("Reset all", on_click=lambda: reset()).props(
+                "flat dense color=grey-5"
+            ).tooltip("Untick every checklist")
+            ui.button(
+                icon="open_in_new" if docked else "call_to_action",
+                on_click=lambda: self._set_docked(not docked),
+            ).props("flat dense color=grey-5").tooltip(
+                "Undock into a popup" if docked else "Dock under the map"
+            )
+            ui.button(icon="close", on_click=self.close).props("flat dense color=grey-5")
+        with ui.column().classes("w-full gap-0"):
+            phases()
+        # Previous and next step through the checklists in flight order;
+        # the picker jumps to any of them
+        with ui.row().classes("w-full items-center no-wrap gap-1"):
+            previous = ui.button(
+                icon="chevron_left", on_click=lambda: go(state.selected - 1)
+            ).props("flat dense color=grey-5")
+            picker = ui.select(
+                {index: page_label(index) for index in range(len(checklists))},
+                value=state.selected,
+                on_change=lambda e: go(e.value),
+            ).props("dense outlined").classes("grow")
+            following = ui.button(
+                icon="chevron_right", on_click=lambda: go(state.selected + 1)
+            ).props("flat dense color=grey-5")
+        progress = ui.linear_progress(
+            state.done(state.selected) / len(checklists[state.selected].items),
+            show_value=False,
+            size="3px",
+        ).props("color=green track-color=grey-9 instant-feedback")
+        with ui.column().classes("w-full gap-0 no-wrap").style(
+            "flex: 1 1 0; min-height: 0; overflow-y: auto"
         ):
-            with ui.row().classes("w-full items-center"):
-                ui.label("CHECKLIST").classes("text-h6 grow")
-                ui.button("Reset all", on_click=lambda: reset()).props(
-                    "flat dense color=grey-5"
-                ).tooltip("Untick every checklist")
-                ui.button(icon="close", on_click=dialog.close).props("flat dense color=grey-5")
-            with ui.column().classes("w-full gap-0"):
-                phases()
-            # Previous and next step through the checklists in flight order;
-            # the picker jumps to any of them
-            with ui.row().classes("w-full items-center no-wrap gap-1"):
-                previous = ui.button(
-                    icon="chevron_left", on_click=lambda: go(state.selected - 1)
-                ).props("flat dense color=grey-5")
-                picker = ui.select(
-                    {index: page_label(index) for index in range(len(checklists))},
-                    value=state.selected,
-                    on_change=lambda e: go(e.value),
-                ).props("dense outlined").classes("grow")
-                following = ui.button(
-                    icon="chevron_right", on_click=lambda: go(state.selected + 1)
-                ).props("flat dense color=grey-5")
-            progress = ui.linear_progress(
-                state.done(state.selected) / len(checklists[state.selected].items),
-                show_value=False,
-                size="3px",
-            ).props("color=green track-color=grey-9 instant-feedback")
-            with ui.column().classes("w-full gap-0 no-wrap").style(
-                "flex: 1 1 0; min-height: 0; overflow-y: auto"
-            ):
-                items()
-            ui.timer(1, lambda: (self.update(), update_checks()))
-            previous.set_enabled(state.selected > 0)
-            following.set_enabled(state.selected < len(checklists) - 1)
-
-        def closed():
-            self._dialog = None
-            self._redraw = None
-            dialog.delete()
-
-        # Value turns False however it closes: the close button, the checklist
-        # button, or the browser
-        dialog.on_value_change(lambda e: None if e.value else closed())
-        self._dialog = dialog
-        self._redraw = redraw
-        self.update()
-        update_checks()
-        dialog.open()
+            items()
+        ui.timer(1, lambda: (self.update(), update_checks()))
+        previous.set_enabled(state.selected > 0)
+        following.set_enabled(state.selected < len(checklists) - 1)
+        return redraw, update_checks

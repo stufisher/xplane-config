@@ -321,6 +321,8 @@
     # rotary writes NDmodeCapt 0 ROSE LS, 1 ROSE VOR, 2 ROSE NAV, 3 ARC, 4 PLAN
     - item: LS & ND
       result: LS ON, ROSE LS
+      # Not on a visual or localizer approach
+      when: { plan: ls_approach }
       sense:
         all:
           - { dref: "AirbusFBW/ILSonCapt", ne: 0 }

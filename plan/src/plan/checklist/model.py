@@ -31,6 +31,8 @@ def condition_drefs(condition: dict) -> set[str]:
     if "all" in condition or "any" in condition:
         parts = condition.get("all") or condition.get("any")
         return set().union(*(condition_drefs(part) for part in parts))
+    if "plan" in condition:
+        return set()
     return {condition["dref"]}
 
 
@@ -126,6 +128,9 @@ class ChecklistState:
     overrides: dict[tuple[int, int], bool] = field(default_factory=dict)
     # Items not needed this flight, by their when condition
     skipped: set[tuple[int, int]] = field(default_factory=set)
+    # Items not needed by the plan as it stands, like the LS button on a
+    # visual approach; redone each update as the plan can change
+    plan_skipped: set[tuple[int, int]] = field(default_factory=set)
     # Values seen first by "changed" sense conditions, by item
     baselines: dict[tuple[int, int], float] = field(default_factory=dict)
     # Checklist shown when the popup opens
@@ -143,7 +148,8 @@ class ChecklistState:
         return key in self.sensed and key not in self.overrides
 
     def is_skipped(self, checklist: int, item: int) -> bool:
-        return (checklist, item) in self.skipped
+        key = (checklist, item)
+        return key in self.skipped or key in self.plan_skipped
 
     def toggle(self, checklist: int, item: int):
         self.overrides[(checklist, item)] = not self.is_ticked(checklist, item)
@@ -200,23 +206,30 @@ class ChecklistState:
         baseline = self.baselines.setdefault(key, current)
         return current != baseline
 
-    def update_skips(self, value: Callable[[str], float | None]) -> bool:
+    def update_skips(
+        self,
+        value: Callable[[str], float | None],
+        plan_needs: Callable[[str], bool | None] = lambda name: None,
+    ) -> bool:
         """Skips items and checklists whose when condition doesn't hold,
-        unless something in them is already ticked. A skip stays until reset,
-        so a list isn't skipped while it's being worked through. True when
-        anything newly skipped"""
-        before = len(self.skipped)
+        unless something in them is already ticked. A dataref skip stays until
+        reset, so a list isn't skipped while it's being worked through; a
+        "plan" condition, named for plan_needs, follows the plan. True when
+        the skips changed"""
+        before = (set(self.skipped), set(self.plan_skipped))
+        self.plan_skipped.clear()
         for c, checklist in enumerate(self.checklists):
             if checklist.when and not self.started(c) and condition_met(checklist.when, value) is False:
                 self.skipped |= {(c, i) for i in self._items(c)}
             for i, item in enumerate(checklist.items):
-                if (
-                    item.when
-                    and not self.is_ticked(c, i)
-                    and condition_met(item.when, value) is False
-                ):
+                if not item.when or self.is_ticked(c, i):
+                    continue
+                if "plan" in item.when:
+                    if plan_needs(item.when["plan"]) is False:
+                        self.plan_skipped.add((c, i))
+                elif condition_met(item.when, value) is False:
                     self.skipped.add((c, i))
-        return len(self.skipped) != before
+        return (self.skipped, self.plan_skipped) != before
 
     def reset(self, checklist: int | None = None):
         """Unticks one checklist, or all of them"""
@@ -224,6 +237,7 @@ class ChecklistState:
             self.sensed.clear()
             self.overrides.clear()
             self.skipped.clear()
+            self.plan_skipped.clear()
             self.baselines.clear()
             self.selected = 0
             self.phase = "preflight"

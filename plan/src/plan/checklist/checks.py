@@ -427,6 +427,18 @@ def eng_anti_ice(plan) -> bool | None:
     return all(values)
 
 
+def plan_needs(name: str, plan) -> bool | None:
+    """Whether the plan needs an item with a "plan" when condition, None
+    when unknown"""
+    if name == "ls_approach":
+        route = plan.current
+        if not route or not route.ADES:
+            return None
+        # Visual, or a localizer only approach (CIFP L, back course B)
+        return bool(route.APP) and route.APP[0] not in "LB"
+    return None
+
+
 def plan_check(name: str | None, plan, generator=None, fuel_plan=None) -> Check | None:
     """The item's plan value against the sim, for the plan values checked so
     far; fuel_plan gives the fuel plan for the route"""

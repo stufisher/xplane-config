@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Callable
 from nicegui import ui
 
 from ..ground.dialog import GroundDialog
+from .style import ECAM_CYAN, PRIMARY_COLOUR
 from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, bar
 
 if TYPE_CHECKING:
@@ -81,6 +82,8 @@ def build_page(app: "UI") -> Controls:
 def page_setup():
     ui.page_title("X-Plane")
     ui.dark_mode().enable()
+    # Toggle buttons that are on use secondary
+    ui.colors(primary=PRIMARY_COLOUR, secondary=ECAM_CYAN)
     ui.add_css(Path(__file__).parent / "style.css")
     ui.add_css(Path(__file__).parent.parent / "checklist" / "checklist.css")
     charts = Path(__file__).parent.parent / "charts"
@@ -269,8 +272,19 @@ def log_card():
 
 
 def map_card(app: "UI"):
-    with Card(grow=True):
+    """The map, with the checklist under it when docked"""
+    with Card(grow=True).classes("no-wrap") as card:
         app._map.build()
+        app._checklist.build_dock(lambda: refit_map(app, card))
+
+
+def refit_map(app: "UI", card):
+    """Has the map fill its new size once the docked checklist opens or
+    closes and the page has laid out"""
+    with card:
+        ui.timer(
+            0.2, lambda: app._map.leaflet.run_map_method("invalidateSize"), once=True
+        )
 
 
 def approach_help():
