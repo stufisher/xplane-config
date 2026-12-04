@@ -1,3 +1,4 @@
+import os
 from typing import Callable
 
 from nicegui import run, ui
@@ -15,6 +16,29 @@ from .vfr_view import vfr_svg
 
 # Most airports offered while typing in the chart's airport search
 AIRPORT_MATCHES = 50
+
+# Drawn charts, kept so each is only built once; delete to redraw
+CACHE_DIR = os.path.expanduser("~/.cache/plan/charts")
+
+
+def _cache_path(*key) -> str:
+    name = "_".join(str(part) for part in key).replace(os.sep, "-")
+    return os.path.join(CACHE_DIR, f"{name}.svg")
+
+
+def _cached_svg(path: str, build: Callable[[], str]) -> tuple[str, bool]:
+    """The SVG saved at path, else built and saved there, and whether it
+    came from the cache"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read(), True
+    except OSError:
+        pass
+    svg = build()
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(svg)
+    return svg, False
 
 
 class ChartPanel:
@@ -143,10 +167,18 @@ class ChartPanel:
                 airport_select.set_visibility(False)
                 kind.set_options(["Approach", "Airport"], value="Approach")
             image = ui.column().classes("shrink-0 gap-0")
-            ui.button("Close", on_click=self._dialog.close).props("flat dense")
+            with ui.row().classes("gap-1 items-center"):
+                # Shown while the chart is the saved drawing
+                cached_icon = ui.icon("cached", size="xs").classes("text-grey")
+                cached_icon.tooltip("Saved drawing")
+                cached_icon.set_visibility(False)
+                redraw_button = ui.button("Redraw").props("flat dense")
+                redraw_button.tooltip("Clear this chart's saved drawing and draw it again")
+                ui.button("Close", on_click=self._dialog.close).props("flat dense")
 
-        # Draws can overlap while a chart builds; only the latest is shown
-        drawing = {"latest": 0}
+        # Draws can overlap while a chart builds; only the latest is shown.
+        # path is the shown chart's saved SVG, cleared by Redraw
+        drawing = {"latest": 0, "path": None}
 
         async def draw():
             drawing["latest"] += 1
@@ -182,16 +214,27 @@ class ChartPanel:
             # Airspace, reporting points and relief tiles are read or
             # downloaded, so off the UI thread
             if chart is None:
-                svg = None
+                svg = path = None
+                cached = False
             elif diagram:
-                svg = await run.io_bound(airport_svg, chart)
+                path = _cache_path("airport", icao)
+                svg, cached = await run.io_bound(_cached_svg, path, lambda: airport_svg(chart))
             elif vfr:
-                svg = await run.io_bound(vfr_svg, chart, relief.value)
+                runway, shaded = runway_select.value, relief.value
+                path = _cache_path("vfr", icao, runway, shaded)
+                svg, cached = await run.io_bound(_cached_svg, path, lambda: vfr_svg(chart, shaded))
             else:
                 # The chart's own ICAO and title line shows when the selectors don't
-                svg = await run.io_bound(chart_svg, chart, not choose, relief.value)
+                shaded = relief.value
+                path = _cache_path("approach", icao, approach, not choose, shaded)
+                svg, cached = await run.io_bound(
+                    _cached_svg, path, lambda: chart_svg(chart, not choose, shaded)
+                )
             if mine != drawing["latest"]:
                 return
+            drawing["path"] = path
+            redraw_button.set_visibility(svg is not None)
+            cached_icon.set_visibility(cached)
             image.clear()
             with image:
                 if not icao:
@@ -240,6 +283,15 @@ class ChartPanel:
             if not changed:
                 await draw()
 
+        async def redraw():
+            if drawing["path"]:
+                try:
+                    os.remove(drawing["path"])
+                except OSError:
+                    pass
+            await draw()
+
+        redraw_button.on_click(redraw)
         airport_select.on_value_change(lambda: airport_picked())
         approach_select.on_value_change(draw)
         relief.on_value_change(draw)
