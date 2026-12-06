@@ -15,7 +15,7 @@ FLAP_LEVER_DREF = "AirbusFBW/FlapLeverRatio,2"
 # Engine anti ice switches, on when not 0
 ENG_ANTI_ICE_DREFS = ["AirbusFBW/ENG1AISwitch,0", "AirbusFBW/ENG2AISwitch,0"]
 # FCU selected altitude, ft, as the FCU panel reads it
-FCU_ALT_DREF = "sim/cockpit2/autopilot/altitude_dial_ft,0"
+FCU_ALT_DREF = "sim/cockpit2/autopilot/altitude_dial_ft,2"
 # PFD S and F speeds, kt; the PFD shows S in CONF 1 and F in CONF 2 and 3
 S_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VS_value,0"
 F_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VF_value,0"
@@ -23,14 +23,14 @@ F_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VF_value,0"
 IAS_DREF = "sim/cockpit2/gauges/indicators/airspeed_kts_pilot,0"
 # Autobrake buttons, armed at 1 or more, as the autobrake panel reads them
 AUTOBRAKE_DREFS = {
-    "LO": "AirbusFBW/AutoBrkLo,0",
-    "MED": "AirbusFBW/AutoBrkMed,0",
-    "MAX": "AirbusFBW/AutoBrkMax,0",
+    "LO": "AirbusFBW/AutoBrkLo,2",
+    "MED": "AirbusFBW/AutoBrkMed,2",
+    "MAX": "AirbusFBW/AutoBrkMax,2",
 }
 # Captain's EFIS baro setting, inHg, and STD, not 0 when on, as the QNH OLED
 # in fcu_mk2.yaml reads them
 BARO_DREF = "sim/cockpit/misc/barometer_setting,2"
-BARO_STD_DREF = "AirbusFBW/BaroStdCapt,0"
+BARO_STD_DREF = "AirbusFBW/BaroStdCapt,2"
 INHG_TO_HPA = 33.864
 # Baro and METAR QNH further apart than this, hPa, don't match; the METAR
 # can lag ATIS

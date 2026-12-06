@@ -36,8 +36,6 @@ OFFLINE_TANKS = (
 # Offline stand-in metres per % MAC, not the A320's measured MAC
 OFFLINE_M_PER_PCT = 0.042
 
-# Fuel on board, kg
-FUEL_DREF = "sim/flightmodel/weight/m_fuel_total,0"
 # The tanks' total capacity, kg, each tank's share of it, lateral position,
 # m, and count
 TANK_CAPACITY_DREF = "sim/aircraft/weight/acf_m_fuel_tot"
@@ -48,23 +46,14 @@ TANK_Z_DREF = "sim/aircraft/overflow/acf_tank_Z"
 # CG and zero fuel CG, m from the sim's reference
 CG_Z_DREF = "sim/flightmodel2/misc/cg_offset_z,3"
 ZFW_CG_Z_DREF = "sim/flightmodel2/misc/zfw_cg_offset_z,3"
-# X-Plane's most fuel tanks; each is subscribed as an array element
+# X-Plane's most fuel tanks; each tank's contents is subscribed as an array
+# element
 MAX_TANKS = 9
-
-
-def _elements(name, precision):
-    """Subscription keys for each tank's element of an array dataref"""
-    return [f"{name}[{i}],{precision}" for i in range(MAX_TANKS)]
-
-
-TANK_RATIO_DREFS = _elements("sim/aircraft/overflow/acf_tank_rat", 4)
-TANK_X_DREFS = _elements("sim/aircraft/overflow/acf_tank_X", 2)
-TANK_Z_DREFS = _elements("sim/aircraft/overflow/acf_tank_Z", 2)
 # ToLiss's own tank contents, kg, in the same tank order as m_fuel. Loading
 # writes these: ToLiss keeps m_fuel in step with them and only takes part
-# of a write to m_fuel itself
+# of a write to m_fuel itself, so they also give the fuel on board
 TOLISS_TANKS_DREF = "toliss_airbus/fuelTankContent_kgs"
-TOLISS_TANK_DREFS = _elements(TOLISS_TANKS_DREF, 0)
+TOLISS_TANK_DREFS = [f"{TOLISS_TANKS_DREF}[{i}],0" for i in range(MAX_TANKS)]
 TANK_CAPACITY_SUB = TANK_CAPACITY_DREF + ",0"
 TANK_COUNT_SUB = TANK_COUNT_DREF + ",0"
 # ToLiss passenger count and their spread front to back; written, they take
@@ -82,8 +71,8 @@ AFT_CARGO_SUB = AFT_CARGO_DREF + ",0"
 # Ground services: ToLiss's chocks and external power, and whether a
 # pushback tug is attached
 CHOCKS_DREF = "AirbusFBW/Chocks"
-CHOCKS_SUB = CHOCKS_DREF + ",0"
-EXT_POWER_SUB = "AirbusFBW/EnableExternalPower,0"
+CHOCKS_SUB = CHOCKS_DREF + ",2"
+EXT_POWER_SUB = "AirbusFBW/EnableExternalPower,2"
 PUSHBACK_SUB = "sim/aircraft/overflow/pushback_attached,0"
 EXT_POWER_TOGGLE_CMD = "toliss_airbus/elec_ground_power/toggle"
 # Ground service commands by name
@@ -131,7 +120,7 @@ class OfflineValues:
         return self._drefs.get_dref_value(dref)
 
 # Sampled at 20 Hz for the landing measures; "name,precision,hz"
-ONGROUND_DREF = "sim/flightmodel/failures/onground_any,0,20"
+ONGROUND_DREF = "sim/flightmodel/failures/onground_any,2,20"
 ALL_DOWN_DREF = "sim/flightmodel/failures/onground_all,0,20"
 VS_DREF = "sim/flightmodel/position/vh_ind_fpm,0,20"
 G_DREF = "sim/flightmodel2/misc/gforce_normal,2,20"
@@ -214,6 +203,8 @@ class Plan:
         self._time_dref = "sim/time/zulu_time_sec,0"
         # Subscribed for other features, e.g. the checklist's conditions
         self._extra_drefs: list[str] = []
+        # Key -> the subscribed key with a rate it is read through
+        self._read_as: dict[str, str] = {}
         self._location_drefs = [
             "sim/flightmodel/position/latitude,5",
             "sim/flightmodel/position/longitude,5",
@@ -320,7 +311,7 @@ class Plan:
 
     async def _init(self):
         await self._rest._init()
-        self._drefs.set_subscribed_drefs(
+        self._drefs.set_subscribed_drefs(self._merged(
             self._location_drefs
             + [
                 self._time_dref,
@@ -333,7 +324,6 @@ class Plan:
                 CG_Z_DREF,
                 *self._extra_drefs,
                 ZFW_CG_Z_DREF,
-                FUEL_DREF,
                 TANK_CAPACITY_SUB,
                 TANK_COUNT_SUB,
                 PAX_SUB,
@@ -350,12 +340,17 @@ class Plan:
                 Q_DREF,
                 QRAD_DREF,
             ]
-            + TANK_RATIO_DREFS
-            + TANK_X_DREFS
-            + TANK_Z_DREFS
             + TOLISS_TANK_DREFS
-        )
+        ))
         background_tasks.create(self._drefs.socket_client())
+
+    def _merged(self, keys: list[str]) -> list[str]:
+        """keys once each; a key also asked for with a rate, as
+        "name,precision,hz", is subscribed only with it and read through it"""
+        keys = list(dict.fromkeys(keys))
+        with_rate = {k.rsplit(",", 1)[0]: k for k in keys if k.count(",") == 2}
+        self._read_as = {k: with_rate[k] for k in keys if k in with_rate}
+        return [k for k in keys if k not in with_rate]
 
     async def load_plan(self, file_path: str):
         self._plan = await self._fms.get_plan(file_path)
@@ -669,10 +664,14 @@ class Plan:
 
     @property
     def fuel_kg(self):
-        """Fuel on board, kg, None until the sim sends it"""
+        """Fuel on board, kg, the ToLiss tanks' total; None until the sim
+        sends them"""
         if self._is_offline:
             return sum(self._offline_fuel)
-        return self._values.get_dref_value(FUEL_DREF)
+        contents = self._drefs.get_dref_value(TOLISS_TANK_DREFS)
+        if all(c is None for c in contents):
+            return None
+        return sum(c or 0 for c in contents)
 
     @property
     def zfw_kg(self):
@@ -692,7 +691,7 @@ class Plan:
 
     def dref_value(self, dref: str):
         """A subscribed dataref's value by its key, None until the sim sends it"""
-        return self._drefs.get_dref_value(dref)
+        return self._drefs.get_dref_value(self._read_as.get(dref, dref))
 
     @property
     def cg_mac(self):
@@ -744,20 +743,24 @@ class Plan:
         return bool(self._drefs.get_dref_value(ONGROUND_DREF))
 
     async def fuel_tanks(self) -> tuple[list[Tank], list[float]] | None:
-        """The tanks that hold fuel and every tank's fuel, kg, from the
-        subscribed datarefs, or offline stand-ins; None until the sim sends
-        them. The tanks are rebuilt when their layout changes"""
+        """The tanks that hold fuel and every tank's fuel, kg, or offline
+        stand-ins; None until the sim sends them. The layout is the
+        aircraft's, so it is read over REST, again only when the subscribed
+        capacity or tank count changes"""
         if self._is_offline:
             return self._tanks, list(self._offline_fuel)
         value = self._drefs.get_dref_value
         capacity, count = value(TANK_CAPACITY_SUB), value(TANK_COUNT_SUB)
-        ratios = value(TANK_RATIO_DREFS)
-        if capacity is None or count is None or all(r is None for r in ratios):
+        if capacity is None or count is None:
             return None
-        xs, zs = value(TANK_X_DREFS), value(TANK_Z_DREFS)
-        layout_key = (capacity, count, tuple(ratios), tuple(xs), tuple(zs))
+        layout_key = (capacity, count)
         if self._tanks is None or layout_key != self._tanks_key:
-            self._tanks = tanks_from_sim(capacity, ratios, xs, int(count), zs)
+            ratios = await self._rest.get_dataref(TANK_RATIO_DREF)
+            if not ratios:
+                return None
+            xs = await self._rest.get_dataref(TANK_X_DREF)
+            zs = await self._rest.get_dataref(TANK_Z_DREF)
+            self._tanks = tanks_from_sim(capacity, ratios, xs or [], int(count), zs or [])
             self._tanks_key = layout_key
         contents = [c or 0 for c in value(TOLISS_TANK_DREFS)]
         return self._tanks, contents

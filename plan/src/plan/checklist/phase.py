@@ -27,8 +27,8 @@ LINEUP_FROM = {"engine_start", "taxi"}
 
 GROUNDSPEED_DREF = "sim/flightmodel/position/groundspeed,1"
 AP_PHASE_DREF = "AirbusFBW/APPhase,0"
-N2_DREFS = ["AirbusFBW/ENGN2Speed[0],0", "AirbusFBW/ENGN2Speed[1],0"]
-ENG_MODE_DREF = "AirbusFBW/ENGModeSwitch,0"
+N2_DREFS = ["AirbusFBW/ENGN2Speed[0],2", "AirbusFBW/ENGN2Speed[1],2"]
+ENG_MODE_DREF = "AirbusFBW/ENGModeSwitch,2"
 PARK_BRAKE_DREF = "sim/flightmodel/controls/parkbrake,2"
 SUBSCRIPTIONS = [AP_PHASE_DREF, *N2_DREFS, ENG_MODE_DREF, PARK_BRAKE_DREF]
 
