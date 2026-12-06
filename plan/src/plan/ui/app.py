@@ -467,7 +467,7 @@ def main(reload=False, show=True):
     parser.add_argument(
         "--offline",
         action="store_true",
-        help="Running offline, mock location, alt, and speed",
+        help="Mock the sim: aircraft at the departure gate, or set PLAN_OFFLINE_AT=descent for 40 NM before the arrival",
     )
     args = parser.parse_args()
     download_missing()

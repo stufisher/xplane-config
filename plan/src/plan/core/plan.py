@@ -6,6 +6,7 @@ from nicegui import background_tasks, run as ng_run
 
 from .apt import APT
 from .fms import FMS
+from . import offline
 from .rest import REST
 from .udp import UDP
 from .weather import WeatherSource
@@ -737,10 +738,9 @@ class Plan:
 
     @property
     def on_ground(self) -> bool:
-        """Any wheel on the ground; offline, taken as on the ground so fuel
-        can be loaded"""
+        """Any wheel on the ground; offline, as PLAN_OFFLINE_AT places it"""
         if self._is_offline:
-            return True
+            return offline.mode() == offline.GATE
         return bool(self._drefs.get_dref_value(ONGROUND_DREF))
 
     async def fuel_tanks(self) -> tuple[list[Tank], list[float]] | None:
@@ -879,12 +879,29 @@ class Plan:
         """The aircraft's green dot speed, None until the sim sends it"""
         return self._drefs.get_dref_value(self._green_dot_dref) or None
 
+    def _offline_location(self):
+        """The mock aircraft on the current plan, placed by PLAN_OFFLINE_AT"""
+        waypoints = self._plan.waypoints if self._plan else []
+        points = [(w.latitude, w.longitude) for w in waypoints]
+        elevations = [w.altitude or 0 for w in waypoints[:1] + waypoints[-1:]]
+        pos = offline.position(points, *elevations)
+        return Location(
+            latitude=pos.latitude,
+            longitude=pos.longitude,
+            elevation=pos.altitude_ft / 3.28084,
+            theta=0,
+            phi=0,
+            psi=pos.track,
+            groundspeed=pos.groundspeed_kt / 1.943844,
+            mag_psi=pos.track,
+            indicated_ft=pos.altitude_ft,
+            on_ground=pos.on_ground,
+        )
+
     @property
     def location(self):
         if self._is_offline:
-            return Location(
-                latitude=46.2381, longitude=6.10895, elevation=15000, theta=0, phi=0, psi=0, groundspeed=240, indicated_ft=15000
-            )
+            return self._offline_location()
 
         latitude = self._drefs.get_dref_value("sim/flightmodel/position/latitude,5")
         longitude = self._drefs.get_dref_value("sim/flightmodel/position/longitude,5")
