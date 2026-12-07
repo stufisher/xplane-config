@@ -52,7 +52,7 @@ class FuelDialog:
         def update_weights(plan: FuelPlan | None):
             """Takeoff and landing weight for the target fuel, amber over MTOW
             or MLW"""
-            zfw = self._plan.zfw_kg
+            zfw = self._plan.loading.zfw_kg
             tow = lw = None
             if zfw is not None and target.value is not None:
                 tow = zfw + (target.value - self._panel.taxi) * 1000
@@ -70,7 +70,7 @@ class FuelDialog:
 
         def update_breakdown(plan: FuelPlan | None):
             """The fuel plan's figures, the sim's ZFW and what they're for"""
-            zfw = self._plan.zfw_kg
+            zfw = self._plan.loading.zfw_kg
             values = {
                 zfw_value: "ZFW -" if zfw is None else f"ZFW {zfw / 1000:.2f} t",
                 trip_value: tonnes(plan and plan.trip, plan and plan.trip_min),
@@ -132,12 +132,12 @@ class FuelDialog:
             """ZFWCG and the CG, with the estimated CG after loading wanted,
             amber off the takeoff trim chart"""
             percent = lambda v: "-" if v is None else f"{v:.1f}%"
-            cg = self._plan.cg_mac
-            text = f"ZFWCG {percent(self._plan.zfwcg_mac)}\nCG {percent(cg)}"
+            cg = self._plan.loading.cg_mac
+            text = f"ZFWCG {percent(self._plan.loading.zfwcg_mac)}\nCG {percent(cg)}"
             after = None
             contents = state["contents"]
             if wanted and contents is not None and tanks_differ(wanted, contents):
-                after = self._plan.cg_preview(contents, wanted)
+                after = self._plan.loading.cg_preview(contents, wanted)
                 text += f" → {percent(after)} est."
             off_chart = any(
                 v is not None and not a20n.trim.MinCG <= v <= a20n.trim.MaxCG
@@ -187,7 +187,7 @@ class FuelDialog:
 
         async def refresh():
             """Read the tanks"""
-            result = await self._plan.fuel_tanks()
+            result = await self._plan.loading.fuel_tanks()
             if result is None:
                 if state["drawn"] != "none":
                     tanks_total.set_text("")
@@ -245,7 +245,7 @@ class FuelDialog:
             first arrive; later updates leave the inputs alone"""
             if state.get("payload") is not None:
                 return
-            state["payload"] = await self._plan.payload()
+            state["payload"] = await self._plan.loading.payload()
             if state["payload"] is not None:
                 count, distrib, fwd, aft = state["payload"]
                 pax_distrib.value = distrib
@@ -262,7 +262,7 @@ class FuelDialog:
                     round(fwd_cargo.value),
                     round(aft_cargo.value),
                 )
-                if await self._plan.set_payload(*boarded):
+                if await self._plan.loading.set_payload(*boarded):
                     # What was boarded, so Board turns off until it changes
                     state["payload"] = boarded
                 else:
@@ -276,7 +276,7 @@ class FuelDialog:
             if wanted is None:
                 return
             with disable(apply_button):
-                if not await self._plan.set_fuel(wanted):
+                if not await self._plan.loading.set_fuel(wanted):
                     ui.notify("Fuel can only be loaded on the ground", type="warning")
                 else:
                     # The button stays off until the new fuel is read back

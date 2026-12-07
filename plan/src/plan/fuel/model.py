@@ -248,6 +248,22 @@ def tanks_from_sim(capacity_total_kg, ratios, xs, count, zs=()) -> list[Tank]:
     return tanks
 
 
+def moved_cg(
+    weight_kg, cg_z, tanks: list[Tank], contents: list[float], wanted: dict[int, float]
+) -> tuple[float, float] | None:
+    """(CG position, m, and weight, kg) once the tanks hold wanted (index ->
+    kg) instead of contents; None if nothing would be left"""
+    z = {t.index: t.z for t in tanks}
+    changes = {
+        i: kg - (contents[i] if i < len(contents) else 0) for i, kg in wanted.items()
+    }
+    moment = weight_kg * cg_z + sum(kg * z.get(i, 0.0) for i, kg in changes.items())
+    new_weight = weight_kg + sum(changes.values())
+    if new_weight <= 0:
+        return None
+    return moment / new_weight, new_weight
+
+
 def fill_order(tanks: list[Tank]) -> list[list[Tank]]:
     """Groups of tanks filled together, in order: the wing tanks from the
     outermost pair in, each pair evenly, then the centre"""

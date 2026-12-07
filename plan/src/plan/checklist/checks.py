@@ -1,10 +1,12 @@
 from dataclasses import dataclass
 
-from ..core.plan import AFT_CARGO_SUB, FWD_CARGO_SUB, ONGROUND_DREF, PAX_SUB
+from ..core.location import ALTITUDE_DREF, HEADING_DREF, LAT_DREF, LON_DREF
 from ..core.weather import icing_reason, metar_qnh, metar_temp
+from ..fuel.drefs import AFT_CARGO_SUB, FWD_CARGO_SUB, PAX_SUB
 from ..fuel.dialog import FUEL_TOLERANCE_KG
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
+from ..touchdown.drefs import ONGROUND_DREF
 from ..touchdown.touchdown import runway_at
 
 # Datarefs the checks read, as "name,precision" subscription keys
@@ -35,14 +37,8 @@ INHG_TO_HPA = 33.864
 # Baro and METAR QNH further apart than this, hPa, don't match; the METAR
 # can lag ATIS
 QNH_TOLERANCE_HPA = 1
-# Position and true heading, which the plan already subscribes
-LAT_DREF = "sim/flightmodel/position/latitude,5"
-LON_DREF = "sim/flightmodel/position/longitude,5"
-HEADING_DREF = "sim/flightmodel/position/psi,1"
 # Transponder code, as the deck's XPDR keys read it
 SQUAWK_DREF = "sim/cockpit/radios/transponder_code,0"
-# Captain's altimeter, ft, which the plan already reads
-ALTITUDE_DREF = "sim/cockpit2/gauges/indicators/altitude_ft_pilot,0"
 # Seat belts and landing lights go off above this in the climb, on below it in
 # the descent
 LIGHTS_ALT_FT = 10_000
@@ -448,7 +444,7 @@ def plan_check(name: str | None, plan, generator=None, fuel_plan=None) -> Check 
         return check_fuel_payload(
             fuel.block if fuel else None,
             fuel.taxi if fuel else 0.0,
-            plan.fuel_kg,
+            plan.loading.fuel_kg,
             plan.dref_value(PAX_SUB),
             None if None in cargo else sum(cargo),
         )
