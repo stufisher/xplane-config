@@ -132,7 +132,7 @@ def plan_bar(app: "UI", open_help: Callable):
 
 
 def flight_inputs(app: "UI"):
-    # The three share the row's width equally, the checklist button after them
+    # The three share the row's width equally, the checklist and log buttons after them
     with bar():
         flight_no = ui.input(
             "Flight No.", value="A123", placeholder="Flight No."
@@ -149,6 +149,8 @@ def flight_inputs(app: "UI"):
         with ui.button_group().classes("shrink-0"):
             checklist_button = ui.button(icon="checklist", on_click=app._checklist.toggle)
             checklist_button.tooltip("Checklist")
+            flight_log_button = ui.button(icon="menu_book", on_click=app.open_flight_log)
+            flight_log_button.tooltip("Flight log")
     return flight_no, cost_index, cruise_alt
 
 

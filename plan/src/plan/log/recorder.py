@@ -1,0 +1,492 @@
+"""Records each flight's block and air times, fuel and landing from the sim"""
+
+import datetime
+import json
+import logging
+from typing import Callable
+
+from ..checklist import phase
+from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, lined_up_runway
+from ..checklist.model import dref_key
+from ..core.feature import BaseFeature
+from ..core.location import ALTITUDE_DREF, LAT_DREF, LON_DREF
+from ..core.plan import Plan
+from ..fuel import drefs as fuel_drefs
+from ..planner.generate import Generator, nm
+from ..touchdown.touchdown import Touchdown
+from .store import DAY_S, Flight, FlightStore
+
+logger = logging.getLogger(__name__)
+
+LOCAL_DATE_DREF = "sim/time/local_date_days,0"
+LOCAL_TIME_DREF = "sim/time/local_time_sec,0"
+AP_DREFS = [dref_key("AirbusFBW/AP1Engage"), dref_key("AirbusFBW/AP2Engage")]
+# AP2 is only engaged with AP1 for an autoland
+AP2_DREF = AP_DREFS[1]
+SUBSCRIPTIONS = [
+    LOCAL_DATE_DREF,
+    LOCAL_TIME_DREF,
+    *phase.SUBSCRIPTIONS,
+    *AP_DREFS,
+    *AUTOBRAKE_DREFS.values(),
+    *ENG_ANTI_ICE_DREFS,
+    IAS_DREF,
+]
+# AirbusFBW/APPhase in a go-around
+AP_PHASE_GO_AROUND = 6
+# Seconds between track samples
+TRACK_S = 30
+# Height above ground, ft, below which the autopilot going off is a manual
+# landing from a coupled approach; above it, a manual approach
+MANUAL_APPROACH_FT = 1500
+
+# Where the flight is: off-block, airborne, landed and on-block
+OUT, OFF, ON, IN = "out", "off", "on", "in"
+
+
+def _named(name, trans):
+    if not name:
+        return None
+    return f"{name}.{trans}" if trans else name
+
+
+def _runway(name):
+    return name.replace("RW", "") if name else None
+
+
+class FlightRecorder(BaseFeature):
+    """Follows the sim through off-block, airborne, landing and on-block,
+    saving the flight at each so a closed app keeps what it saw. Any of them
+    can be missed, like the off-block of a flight joined in the air"""
+
+    def __init__(
+        self,
+        plan: Plan,
+        generator: Generator,
+        fuel_plan: Callable,
+        route: Callable,
+        arrival: Callable,
+        divert_icao: Callable[[], str | None],
+        inputs: Callable,
+        alternate: Callable[[], str | None],
+        planned_route: Callable,
+        checklist_audit: Callable[[], list[dict]],
+        store: FlightStore | None = None,
+    ):
+        self._plan = plan
+        self._generator = generator
+        self._fuel_plan = fuel_plan
+        # The plan with the departure and arrival in use, and the arrival
+        # shown, the diversion's while diverting
+        self._route = route
+        self._arrival = arrival
+        self._divert_icao = divert_icao
+        # (flight number, cost index, cruise FL) as entered for the MCDU
+        self._inputs = inputs
+        self._alternate = alternate
+        # (ground distance nm, mean tailwind kt) of the planned route
+        self._planned_route = planned_route
+        self._checklist_audit = checklist_audit
+        # Whether the flight's checklist is still being followed at the stand
+        self._auditing = False
+        self.store = store or FlightStore()
+        plan.add_subscriptions(SUBSCRIPTIONS)
+        self._flight: Flight | None = None
+        self._stage: str | None = None
+        # The diversion's arrival while diverting, kept as the divert box
+        # clears itself on landing before the touchdown is reported
+        self._divert_arrival = None
+        # Last track sample's zulu time, position for the distance flown and
+        # FMS phase for go-arounds
+        self._track_z = None
+        self._last_pos = None
+        self._ap_phase = None
+        # Whether any autopilot, and AP2, were engaged at the last sample in
+        # the air, as either can go off between it and the touchdown report
+        self._ap_on = None
+        self._ap2_on = None
+
+    def _value(self, dref):
+        return self._plan.dref_value(dref)
+
+    def _zulu_date(self) -> str | None:
+        """The sim's zulu date; X-Plane has no year, so this year's"""
+        days = self._value(LOCAL_DATE_DREF)
+        local = self._value(LOCAL_TIME_DREF)
+        zulu = self._plan.time
+        if days is None or local is None or zulu is None:
+            return None
+        # Local and zulu time on either side of midnight
+        offset = local - zulu
+        if offset > DAY_S / 2:
+            days += 1
+        elif offset < -DAY_S / 2:
+            days -= 1
+        start = datetime.date(datetime.date.today().year, 1, 1)
+        return (start + datetime.timedelta(days=int(days))).isoformat()
+
+    def _fob(self):
+        return self._plan.loading.fuel_kg
+
+    def _start(self):
+        """A new flight, with the departure in use"""
+        self._auditing = False
+        self._divert_arrival = None
+        self._track_z = self._last_pos = self._ap_phase = self._ap_on = self._ap2_on = None
+        flight = Flight(date=self._zulu_date())
+        self._fill_departure(flight)
+        self._fill_plan(flight)
+        self._flight = flight
+
+    def _fill_plan(self, flight: Flight):
+        """What was planned: MCDU inputs, alternate and route"""
+        flight_no, cost, fl = self._inputs()
+        flight.flight_no = flight_no or None
+        flight.cost_index = cost or None
+        flight.cruise_fl = fl
+        flight.alternate = self._alternate()
+        route = self._planned_route()
+        if route:
+            flight.planned_nm, flight.planned_tailwind_kt = route
+
+    def _metar(self, icao) -> str | None:
+        metar = self._plan.weather.metar(icao) if icao else None
+        return metar.code.removeprefix("METAR ") if metar else None
+
+    def _any_on(self, drefs) -> bool:
+        return any((self._value(d) or 0) >= 1 for d in drefs)
+
+    def _fill_departure(self, flight: Flight):
+        route = self._route()
+        if route:
+            flight.dep = route.ADEP
+            flight.dep_runway = _runway(route.DEPRWY)
+            flight.sid = _named(route.SID, route.SIDTRANS)
+            flight.arr = route.ADES
+
+    def _save(self):
+        self.store.save(self._flight)
+
+    def new_plan(self):
+        """A new plan closes a landed flight not yet on-block, and gives a
+        flight not yet airborne its departure"""
+        if self._stage == ON or (self._stage == IN and self._auditing):
+            # The checklist is unticked for the new plan
+            self._audit()
+            self._auditing = False
+            self._stage = IN
+        elif self._stage == OUT:
+            self._fill_departure(self._flight)
+            self._fill_plan(self._flight)
+            self._flight.dep_metar = self._metar(self._flight.dep)
+            self._save()
+
+    def update(self):
+        """Follows the sim; called every second"""
+        s = phase.sample(self._value)
+        if s is None:
+            return
+        stage = self._stage
+        if stage == IN and self._auditing:
+            # The parking checklist is done at the stand, so it's followed
+            # until the next flight or plan
+            self._audit()
+        if stage == OFF:
+            self._follow_divert(s.on_ground)
+            self._sample_air(s)
+        if stage in (OUT, OFF, ON):
+            self._sample(s)
+        if stage in (None, IN, ON) and not s.on_ground:
+            # A flight joined in the air, or a touch-and-go, starts at takeoff
+            self._start()
+            self._airborne()
+        elif stage in (None, IN) and (s.pushback or s.groundspeed_kt > phase.TAXI_KT):
+            self._start()
+            fuel = self._fuel_plan()
+            if fuel:
+                self._flight.block_planned_kg = fuel.block * 1000 if fuel.block is not None else None
+                self._flight.trip_planned_kg = fuel.trip * 1000 if fuel.trip is not None else None
+                self._flight.taxi_planned_kg = fuel.taxi * 1000
+            flight = self._flight
+            flight.out_z = self._plan.time
+            flight.fob_out_kg = self._fob()
+            loading = self._plan.loading
+            flight.zfw_kg = loading.zfw_kg
+            flight.zfwcg_mac = loading.zfwcg_mac
+            pax = self._value(fuel_drefs.PAX_SUB)
+            flight.pax = int(pax) if pax is not None else None
+            flight.cargo_fwd_kg = self._value(fuel_drefs.FWD_CARGO_SUB)
+            flight.cargo_aft_kg = self._value(fuel_drefs.AFT_CARGO_SUB)
+            flight.dep_metar = self._metar(flight.dep)
+            self._sample(s)
+            self._stage = OUT
+            self._save()
+            logger.info(f"Flight log: off-block at {self._flight.dep}")
+        elif stage == OUT:
+            if not s.on_ground:
+                self._airborne()
+            elif s.groundspeed_kt > phase.ROLL_KT:
+                runway = lined_up_runway(self._plan, self._generator)
+                if runway:
+                    self._flight.dep_runway = runway
+        elif stage == OFF and s.on_ground and s.groundspeed_kt < phase.STOPPED_KT:
+            # Stopped without a landing from the touchdown monitor
+            self._landed(None)
+        elif stage == ON and s.groundspeed_kt < phase.STOPPED_KT and s.park_brake:
+            # The stand ends the track
+            self._track_z = None
+            self._sample(s)
+            self._flight.in_z = self._plan.time
+            self._flight.fob_in_kg = self._fob()
+            self._audit()
+            self._auditing = True
+            self._stage = IN
+            self._save()
+            logger.info("Flight log: on-block")
+
+    def _follow_divert(self, on_ground: bool):
+        """Keeps the diversion while it's flown; stopping it in the air drops
+        it, the divert box clearing on the ground is the landing there"""
+        icao = self._divert_icao()
+        if icao:
+            self._divert_arrival = self._arrival()
+            if self._flight.diverted_to != icao:
+                self._flight.diverted_to = icao
+                self._save()
+                logger.info(f"Flight log: diverting to {icao}")
+        elif not on_ground and self._flight.diverted_to:
+            self._flight.diverted_to = None
+            self._divert_arrival = None
+            self._save()
+            logger.info("Flight log: diversion stopped")
+
+    def _audit(self):
+        """Checklist items left unticked, saved when they change"""
+        found = json.dumps(self._checklist_audit())
+        if found != self._flight.checklist_json:
+            self._flight.checklist_json = found
+            self._save()
+
+    def _sample(self, s: phase.Sample):
+        """Track every TRACK_S seconds and anti-ice, off-block to on-block"""
+        flight = self._flight
+        if self._any_on(ENG_ANTI_ICE_DREFS):
+            flight.anti_ice = True
+        elif flight.anti_ice is None:
+            flight.anti_ice = False
+        z = self._plan.time
+        lat, lon = self._value(LAT_DREF), self._value(LON_DREF)
+        if z is None or lat is None or lon is None:
+            return
+        if self._track_z is not None and (z - self._track_z) % DAY_S < TRACK_S:
+            return
+        self._track_z = z
+        alt = self._value(ALTITUDE_DREF)
+        track = flight.track
+        fob = self._fob()
+        ias = self._value(IAS_DREF)
+        track.append([
+            z,
+            round(lat, 5),
+            round(lon, 5),
+            round(alt or 0),
+            round(s.groundspeed_kt),
+            round(fob) if fob is not None else None,
+            round(ias) if ias is not None else None,
+        ])
+        flight.track_json = json.dumps(track)
+        self._save()
+
+    def _sample_air(self, s: phase.Sample):
+        """Distance flown, highest altitude and groundspeed, and go-arounds"""
+        flight = self._flight
+        lat, lon = self._value(LAT_DREF), self._value(LON_DREF)
+        if lat is not None and lon is not None:
+            if self._last_pos:
+                flight.flown_nm = (flight.flown_nm or 0) + nm(self._last_pos, (lat, lon))
+            self._last_pos = (lat, lon)
+        alt = self._value(ALTITUDE_DREF)
+        if alt is not None and alt > (flight.max_alt_ft or 0):
+            flight.max_alt_ft = alt
+        if s.groundspeed_kt > (flight.max_gs_kt or 0):
+            flight.max_gs_kt = s.groundspeed_kt
+        if s.ap_phase == AP_PHASE_GO_AROUND and self._ap_phase != AP_PHASE_GO_AROUND:
+            flight.go_arounds = (flight.go_arounds or 0) + 1
+            self._save()
+            logger.info("Flight log: go-around")
+        self._ap_phase = s.ap_phase
+        ap_on = self._any_on(AP_DREFS)
+        if ap_on:
+            flight.ap_off_ft = None
+        elif self._ap_on:
+            flight.ap_off_ft = round(s.agl_ft)
+            self._save()
+            logger.info(f"Flight log: autopilot off at {flight.ap_off_ft} ft")
+        self._ap_on = ap_on
+        self._ap2_on = self._any_on([AP2_DREF])
+
+    def _airborne(self):
+        flight = self._flight
+        flight.off_z = self._plan.time
+        flight.fob_off_kg = self._fob()
+        flight.tow_kg = self._plan.weight_kg
+        flight.tocg_mac = self._plan.loading.cg_mac
+        flight.go_arounds = 0
+        takeoff = self._plan.takeoff
+        if takeoff:
+            flight.to_flaps = takeoff.flaps
+            flight.v1, flight.vr, flight.v2 = takeoff.v1, takeoff.vr, takeoff.v2
+            flight.flex = takeoff.flex or None
+            flight.trim = takeoff.trim
+            flight.to_required_ft = takeoff.requiredRunway
+            flight.to_available_ft = takeoff.availRunway
+        self._stage = OFF
+        self._save()
+        logger.info("Flight log: airborne")
+
+    def on_touchdown(self, touchdown: Touchdown):
+        """The landing, once the landing score has placed it on a runway"""
+        if self._stage == OFF:
+            self._landed(touchdown)
+
+    def _landed(self, touchdown: Touchdown | None):
+        flight = self._flight
+        flight.on_z = self._plan.time
+        flight.fob_on_kg = self._fob()
+        flight.landing_weight_kg = self._plan.weight_kg
+        flight.touchdown = touchdown
+        flight.landing_conf = self._plan.landing_conf
+        flight.vls = self._plan.landing_vls
+        flight.autobrake = next(
+            (name for name, dref in AUTOBRAKE_DREFS.items() if self._any_on([dref])), None
+        )
+        flight.autoland = bool(self._ap2_on) or self._any_on([AP2_DREF])
+        if not flight.autoland and (self._ap_on or self._any_on(AP_DREFS)):
+            # A single autopilot flown to the ground
+            flight.ap_off_ft = 0
+        self._follow_divert(on_ground=True)
+        planned = self._route()
+        flight.arr = flight.arr or (planned.ADES if planned else None)
+        arrival = self._divert_arrival if flight.diverted_to else self._arrival()
+        landed_at = touchdown.icao if touchdown else None
+        if landed_at and landed_at not in (flight.arr, flight.diverted_to):
+            # Landed somewhere else than planned without the divert box, so
+            # the arrival's procedures weren't flown
+            flight.diverted_to = landed_at
+            arrival = None
+        if arrival:
+            flight.arr_runway = _runway(arrival.DESRWY)
+            flight.star = _named(arrival.STAR, arrival.STARTRANS)
+            flight.approach = _named(arrival.APP, arrival.APPTRANS)
+        else:
+            flight.arr_runway = flight.star = flight.approach = None
+        if touchdown and touchdown.runway:
+            flight.arr_runway = touchdown.runway
+        flight.arr_metar = self._metar(flight.diverted_to or flight.arr)
+        self._stage = ON
+        self._save()
+        logger.info(f"Flight log: landed at {flight.diverted_to or flight.arr}")
+
+
+class OfflineFlightRecorder(FlightRecorder, offline=True):
+    """Two made-up flights in memory, so --offline neither shows nor
+    changes the real log"""
+
+    def __init__(self, *args, store=None, **kwargs):
+        super().__init__(*args, store=store or FlightStore(":memory:"), **kwargs)
+        for flight in OFFLINE_FLIGHTS:
+            self.store.save(Flight(**vars(flight)))
+
+
+def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
+    """A straight track climbing and descending at a steady rate, burning
+    the trip evenly, a sample a minute"""
+    track = []
+    for minute in range(air_min + 1):
+        f = minute / air_min
+        alt = min(cruise_ft, minute * 2000, (air_min - minute) * 1500)
+        lat = start[0] + (end[0] - start[0]) * f
+        lon = start[1] + (end[1] - start[1]) * f
+        gs = 250 if alt < 10000 else 440
+        ias = 250 if alt < 10000 else 290 if alt < cruise_ft else 270
+        fob = round(fob_kg - trip_kg * f)
+        track.append([(off_z + minute * 60) % DAY_S, round(lat, 5), round(lon, 5), alt, gs, fob, ias])
+    return json.dumps(track)
+
+
+def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, used, touchdown, **more):
+    off_z = out_z + 12 * 60
+    flight = Flight(
+        date=date,
+        dep=dep,
+        arr=arr,
+        out_z=out_z,
+        off_z=off_z,
+        on_z=(off_z + air_min * 60) % DAY_S,
+        in_z=(out_z + block_min * 60) % DAY_S,
+        block_planned_kg=fob_out,
+        trip_planned_kg=trip,
+        taxi_planned_kg=200,
+        fob_out_kg=fob_out,
+        fob_off_kg=fob_out - 180,
+        fob_on_kg=fob_out - 180 - used,
+        fob_in_kg=fob_out - 250 - used,
+        landing_weight_kg=58000,
+        cost_index="20",
+        zfw_kg=54000,
+        zfwcg_mac=27.5,
+        tow_kg=54000 + fob_out - 180,
+        tocg_mac=28.1,
+        pax=150,
+        cargo_fwd_kg=1200,
+        cargo_aft_kg=1800,
+        to_flaps=1,
+        v1=135,
+        vr=138,
+        v2=142,
+        flex=55,
+        trim="UP0.5",
+        to_required_ft=6900,
+        to_available_ft=13100,
+        landing_conf="FULL",
+        vls=124,
+        autobrake="LO",
+        autoland=False,
+        go_arounds=0,
+        anti_ice=False,
+        max_gs_kt=440,
+        **more,
+    )
+    flight.touchdown = touchdown
+    return flight
+
+
+OFFLINE_FLIGHTS = [
+    _offline_flight(
+        "2026-12-05", "LFLL", "LFPG", 8 * 3600, 85, 62, 6900, 3200, 3350,
+        Touchdown(vs_fpm=140, g=1.18, bounces=0, lat=49.0, lon=2.5, icao="LFPG",
+                  runway="27R", past_threshold_ft=1250, off_centre_ft=4, float_s=4.2),
+        dep_runway="35R", sid="MOU3D", arr_runway="27R", star="MOPAR5W", approach="I27R",
+        ap_off_ft=650,
+        checklist_json=json.dumps([
+            {"list": "LINE-UP", "item": "T.O RWY", "status": "missed"},
+            {"list": "TAXI", "item": "FLIGHT CONTROLS", "status": "unconfirmed"},
+        ]),
+        flight_no="A123", cruise_fl=350, max_alt_ft=35000, alternate="LFOB",
+        planned_nm=241, planned_tailwind_kt=12, flown_nm=255,
+        dep_metar="LFLL 050730Z 34008KT CAVOK 04/M01 Q1024",
+        arr_metar="LFPG 050930Z 26012KT 9999 BKN030 07/03 Q1019",
+        track_json=_offline_track((45.73, 5.08), (49.01, 2.55), 8 * 3600 + 12 * 60, 62, 35000, 6720, 3350),
+    ),
+    _offline_flight(
+        "2026-12-06", "LFPG", "EGLL", 23 * 3600 + 30 * 60, 75, 50, 5600, 2700, 2600,
+        Touchdown(vs_fpm=310, g=1.42, bounces=1, lat=51.5, lon=-0.4, icao="EGLL",
+                  runway="27L", past_threshold_ft=1900, off_centre_ft=-14, float_s=7.5),
+        dep_runway="09L", sid="OPALE5A", arr_runway="27L", star="BIG1E", approach="I27L",
+        ap_off_ft=4200,
+        checklist_json="[]",
+        flight_no="A124", cruise_fl=330, max_alt_ft=33000, alternate="EGKK",
+        planned_nm=210, planned_tailwind_kt=-18, flown_nm=226,
+        track_json=_offline_track((49.01, 2.55), (51.47, -0.45), 23 * 3600 + 42 * 60, 50, 33000, 5420, 2600),
+    ),
+]

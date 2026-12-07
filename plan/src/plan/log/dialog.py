@@ -1,0 +1,535 @@
+"""Flight log popup: past flights, each opening its details"""
+
+from types import SimpleNamespace as NS
+
+from metar import Metar
+from nicegui import ui
+
+from ..briefing.weather import metar_summary
+from ..map.route_map import RouteMap
+from ..touchdown.score import landing_detail_html
+from ..ui.style import BETTER_COLOUR, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
+from .recorder import MANUAL_APPROACH_FT
+from .store import DAY_S, Flight, FlightStore
+
+
+def _hm(seconds) -> str:
+    if seconds is None:
+        return "-"
+    minutes = round(seconds / 60)
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def _z(seconds) -> str:
+    if seconds is None:
+        return "-"
+    minutes = int(seconds % DAY_S // 60)
+    return f"{minutes // 60:02d}{minutes % 60:02d}Z"
+
+
+def _t(kg) -> str:
+    return "-" if kg is None else f"{kg / 1000:.1f}t"
+
+
+def _times(flight: Flight) -> str:
+    """Off-block to on-block, takeoff or landing standing in for a missed one"""
+    start = flight.out_z if flight.out_z is not None else flight.off_z
+    end = flight.in_z if flight.in_z is not None else flight.on_z
+    return f"{_z(start)}-{_z(end)}"
+
+
+def _place(icao: str | None, board) -> str:
+    """e.g. "Lyon LYS (LFLL)": city and IATA code as a departure board shows
+    them, with the ICAO code; the ICAO code alone when neither is known"""
+    if not icao:
+        return "?"
+    iata, city = board(icao)
+    name = " ".join(filter(None, [city, iata]))
+    return f"{name} ({icao})" if name else icao
+
+
+def _route(flight: Flight, board) -> str:
+    text = f"{_place(flight.dep, board)} → {_place(flight.arr, board)}"
+    if flight.diverted_to and flight.diverted_to != flight.arr:
+        text += f", diverted to {_place(flight.diverted_to, board)}"
+    return text
+
+
+def _list_row(flight: Flight, board, open_detail):
+    """Two lines: flight and route with the landing score, then when, how
+    long, trip fuel and missed checklist items"""
+    missed = flight.missed
+    with ui.item(on_click=open_detail).classes("w-full px-2"):
+        with ui.item_section():
+            with ui.row().classes("w-full items-baseline no-wrap gap-2"):
+                ui.label(" ".join(filter(None, [flight.flight_no, _route(flight, board)]))).classes(
+                    "text-subtitle2"
+                )
+                ui.space()
+                touchdown = flight.touchdown
+                if touchdown:
+                    ui.label(f"{touchdown.score}/100").style(
+                        f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
+                    )
+            with ui.row().classes("w-full items-baseline no-wrap gap-2 text-grey-6"):
+                ui.label(
+                    " · ".join([
+                        flight.date or "-",
+                        _times(flight),
+                        f"block {_hm(flight.block_s)}",
+                        f"air {_hm(flight.air_s)}",
+                        f"trip {_t(flight.trip_used_kg)} of {_t(flight.trip_planned_kg)}",
+                    ])
+                )
+                ui.space()
+                if missed:
+                    ui.label(f"{missed} missed").style(f"color: {NOTE_COLOUR}")
+
+
+def _breakdown(touchdown):
+    with ui.dialog() as dialog, ui.card().classes("text-sm"):
+        ui.label("Landing").classes("text-h6")
+        # Built by landing_detail_html from escaped values
+        ui.html(landing_detail_html(touchdown, None), sanitize=False)
+        with ui.row().classes("w-full justify-end"):
+            ui.button("Close", on_click=dialog.close).props("flat")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+class FlightLogDialog:
+    def __init__(self, store: FlightStore, board):
+        self._store = store
+        # ICAO -> (IATA code, city), each "" when unknown
+        self._board = board
+
+    def show(self):
+        flights = self._store.flights()
+        with ui.dialog() as dialog, ui.card().classes("text-sm").style(
+            "width: 720px; max-width: 95vw"
+        ):
+            with ui.row().classes("w-full items-center"):
+                ui.label("Flight log").classes("text-h6 flex-1")
+                ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+            if not flights:
+                ui.label("No flights yet").classes("text-grey-6")
+            with ui.scroll_area().style("height: 70vh").classes("w-full"):
+                with ui.list().props("separator").classes("w-full"):
+                    for flight in flights:
+                        _list_row(flight, self._board, lambda f=flight: self._detail(f, dialog))
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    def _detail(self, flight: Flight, log_dialog):
+        with ui.dialog() as dialog, ui.card().classes("text-sm gap-3").style(
+            "width: 960px; max-width: 95vw"
+        ):
+            _header(flight, self._board, dialog)
+            # Filled once the tabs the tiles turn to exist
+            tiles = ui.row().classes("w-full no-wrap gap-2")
+            found = flight.checklist
+            missed = flight.missed
+            with ui.tabs().classes("w-full").props("dense align=left no-caps") as tabs:
+                overview = ui.tab("Overview")
+                fuel = ui.tab("Fuel & load")
+                takeoff_landing = ui.tab("Takeoff & landing")
+                checklist = ui.tab("Checklist" if not missed else f"Checklist ({missed})")
+            with ui.tab_panels(tabs, value=overview).classes("w-full").style("min-height: 520px"):
+                with ui.tab_panel(overview).classes("p-0 gap-2"):
+                    _overview(flight)
+                with ui.tab_panel(fuel).classes("p-0"):
+                    _fuel_and_load(flight)
+                with ui.tab_panel(takeoff_landing).classes("p-0"):
+                    _takeoff_and_landing(flight, self._board)
+                with ui.tab_panel(checklist).classes("p-0"):
+                    _checklist(found)
+            with tiles:
+                _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
+
+            def delete():
+                self._store.delete(flight.id)
+                dialog.close()
+                log_dialog.close()
+                self.show()
+
+            with ui.row().classes("w-full justify-between"):
+                confirm = ui.button("Delete", on_click=lambda: (confirm.set_visibility(False), sure.set_visibility(True))).props("flat color=negative")
+                sure = ui.button("Delete this flight?", on_click=delete).props("color=negative")
+                sure.set_visibility(False)
+                ui.button("Close", on_click=dialog.close).props("flat")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+
+def _v(value, fmt="{}", none="-") -> str:
+    return none if value is None else fmt.format(value)
+
+
+def _autopilot(flight: Flight) -> str:
+    """Autoland, or where the autopilot went off and what that makes the
+    landing or approach"""
+    if flight.autoland:
+        return "autoland"
+    if flight.ap_off_ft is None:
+        return "-" if flight.autoland is None else "not engaged in flight"
+    if flight.ap_off_ft == 0:
+        return "AP1 only, engaged to touchdown"
+    kind = "manual approach" if flight.ap_off_ft > MANUAL_APPROACH_FT else "manual landing"
+    return f"off at {flight.ap_off_ft:,.0f} ft AGL, {kind}"
+
+
+def _flag(value, yes, no) -> str:
+    return "-" if value is None else yes if value else no
+
+
+def _join(*parts) -> str:
+    return " ".join(p for p in parts if p) or "-"
+
+
+def _header(flight: Flight, board, dialog):
+    """Flight number and route, then the date, times and procedures flown"""
+    with ui.row().classes("w-full items-start no-wrap"):
+        with ui.column().classes("gap-0 flex-1"):
+            title = " ".join(filter(None, [flight.flight_no, _route(flight, board)]))
+            ui.label(title).classes("text-h6")
+            departure = _join(flight.dep_runway and f"RW{flight.dep_runway}", flight.sid)
+            arrival = _join(flight.star, flight.approach, flight.arr_runway and f"RW{flight.arr_runway}")
+            ui.label(
+                " · ".join([flight.date or "-", _times(flight), f"{departure} → {arrival}"])
+            ).classes("text-grey-6")
+        ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+
+
+def _tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
+    """A headline figure with a caption above and a detail line under it; a
+    click turns to its tab"""
+    card = ui.card().props("flat bordered").classes("flex-1 gap-0 p-3")
+    if on_click:
+        card.classes("cursor-pointer").on("click", on_click)
+    with card:
+        ui.label(caption).classes("text-caption text-grey-6")
+        label = ui.label(value).classes("text-h6")
+        if colour:
+            label.style(f"color: {colour}")
+        ui.label(detail or "\u00a0").classes("text-caption text-grey-6")
+    return card
+
+
+def _difference(actual, planned, kg=True) -> tuple[str, str | None]:
+    """(signed difference, colour): worse when above plan"""
+    if actual is None or planned is None:
+        return "-", None
+    diff = actual - planned
+    text = f"{diff / 1000:+.1f}t" if kg else f"{diff:+.0f}"
+    if abs(diff) < (100 if kg else 1):
+        return text, None
+    return text, WORSE_COLOUR if diff > 0 else BETTER_COLOUR
+
+
+def _tiles(flight: Flight, go, overview, fuel, takeoff_landing, checklist):
+    """Block, air, trip fuel, landing and checklist at a glance, each
+    turning to its tab"""
+    _tile(
+        "Block", _hm(flight.block_s),
+        f"taxi {_hm(flight.taxi_out_s)} out · {_hm(flight.taxi_in_s)} in",
+        on_click=lambda: go(overview),
+    )
+    _tile(
+        "Air", _hm(flight.air_s), _v(flight.flown_nm, "{:.0f} nm flown", none=""),
+        on_click=lambda: go(overview),
+    )
+    diff, colour = _difference(flight.trip_used_kg, flight.trip_planned_kg)
+    _tile(
+        "Trip fuel", _t(flight.trip_used_kg), f"plan {_t(flight.trip_planned_kg)} · {diff}", colour,
+        on_click=lambda: go(fuel),
+    )
+    touchdown = flight.touchdown
+    if touchdown:
+        _tile(
+            "Landing",
+            f"{touchdown.score}/100",
+            f"{touchdown.vs_fpm:.0f} fpm · {touchdown.g:.2f} g",
+            PART_COLOURS.get(touchdown.score_grade),
+            on_click=lambda: go(takeoff_landing),
+        )
+    else:
+        _tile("Landing", "-", on_click=lambda: go(takeoff_landing))
+    missed = flight.missed
+    if missed is None:
+        _tile("Checklist", "-", on_click=lambda: go(checklist))
+    elif missed:
+        _tile("Checklist", f"{missed} missed", "", NOTE_COLOUR, on_click=lambda: go(checklist))
+    else:
+        unconfirmed = len(flight.checklist)
+        _tile(
+            "Checklist", "All done", f"{unconfirmed} not confirmed" if unconfirmed else "",
+            on_click=lambda: go(checklist),
+        )
+
+
+def _rows(rows):
+    """Caption and value rows; rows whose value is None are left out"""
+    with ui.grid(columns="auto 1fr").classes("gap-x-4 gap-y-1 w-full"):
+        for name, value in rows:
+            if value is None:
+                continue
+            ui.label(name).classes("text-grey-6")
+            ui.label(value)
+
+
+def _card(title: str):
+    card = ui.card().props("flat bordered").classes("flex-1 gap-2 p-3")
+    with card:
+        ui.label(title).classes("text-subtitle2")
+    return card
+
+
+def _overview(flight: Flight):
+    """The track on a map beside its altitude, fuel and speed profile"""
+    if len(flight.track) < 2:
+        ui.label("No track recorded").classes("text-grey-6")
+        return
+    with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
+        track_map = RouteMap()
+        track_map.leaflet.classes("flex-1").style("min-height: 420px")
+        track_map.show(_track_segments(flight))
+        with ui.column().classes("flex-1 gap-0"):
+            _profile_chart(flight.track)
+    _rows([
+        ("Max altitude / GS", f"{_v(flight.max_alt_ft, '{:,.0f} ft')} / {_v(flight.max_gs_kt, '{:.0f} kt')}"),
+        ("Go-arounds", _v(flight.go_arounds)),
+        ("Engine anti-ice", _flag(flight.anti_ice, "used", "not used")),
+    ])
+
+
+def _fuel_and_load(flight: Flight):
+    """Plan against actual, then the weights"""
+    cell = "padding: 2px 12px"
+    rows = [
+        ("Block fuel / FOB out", _t(flight.block_planned_kg), _t(flight.fob_out_kg), _difference(flight.fob_out_kg, flight.block_planned_kg)),
+        ("Trip fuel", _t(flight.trip_planned_kg), _t(flight.trip_used_kg), _difference(flight.trip_used_kg, flight.trip_planned_kg)),
+        ("Taxi fuel", _t(flight.taxi_planned_kg), "-", ("-", None)),
+        ("Distance", _v(flight.planned_nm, "{:.0f} nm"), _v(flight.flown_nm, "{:.0f} nm"), _difference(flight.flown_nm, flight.planned_nm, kg=False)),
+        ("Cruise", _v(flight.cruise_fl, "FL{}"), _v(flight.max_alt_ft, "{:,.0f} ft"), ("-", None)),
+        ("Destination", _v(flight.arr), _v(flight.diverted_to or flight.arr), ("diverted", NOTE_COLOUR) if flight.diverted_to and flight.diverted_to != flight.arr else ("-", None)),
+    ]
+    with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
+        with _card("Plan and actual"):
+            with ui.grid(columns="auto auto auto auto").classes("gap-y-1 w-full"):
+                for heading in ("", "Plan", "Actual", "Difference"):
+                    ui.label(heading).classes("text-grey-6").style(cell)
+                for name, plan, actual, (diff, colour) in rows:
+                    ui.label(name).classes("text-grey-6").style(cell)
+                    ui.label(plan).style(cell)
+                    ui.label(actual).style(cell)
+                    ui.label(diff).style(cell + (f"; color: {colour}" if colour else ""))
+            _rows([
+                ("Fuel used / FOB in", f"{_t(flight.used_kg)} / {_t(flight.fob_in_kg)}"),
+                ("Planned wind", _v(flight.planned_tailwind_kt, "{:+.0f} kt tail")),
+                ("Cost index", _v(flight.cost_index)),
+                ("Alternate", _v(flight.alternate)),
+            ])
+        with _card("Load").style("max-width: 300px"):
+            _rows([
+                ("ZFW", f"{_t(flight.zfw_kg)} · {_v(flight.zfwcg_mac, '{:.1f}%')}"),
+                ("TOW", f"{_t(flight.tow_kg)} · {_v(flight.tocg_mac, '{:.1f}%')}"),
+                ("Landing", _t(flight.landing_weight_kg)),
+                ("Passengers", _v(flight.pax)),
+                ("Cargo fwd", _v(flight.cargo_fwd_kg, "{:,.0f} kg")),
+                ("Cargo aft", _v(flight.cargo_aft_kg, "{:,.0f} kg")),
+            ])
+
+
+def _parsed_metar(raw: str, date: str | None):
+    """The METAR, its month and year from the flight's date; None when it
+    won't parse"""
+    month = year = None
+    if date:
+        year, month = int(date[:4]), int(date[5:7])
+    try:
+        return Metar.Metar("METAR " + raw, month=month, year=year)
+    except Metar.ParserError:
+        return None
+
+
+def _metar(raw: str | None, runway: str | None, date: str | None):
+    """The METAR as the weather boxes show it: time and hazard icons, then
+    the notes and decoded weather coloured by how hard it is; the raw report
+    in a tooltip, or shown as it is when it won't parse"""
+    metar = _parsed_metar(raw, date) if raw else None
+    if metar is None:
+        ui.label(raw or "No METAR").classes("font-mono text-xs text-grey-6").style(
+            "white-space: normal"
+        )
+        return
+    icon, text, colour = metar_summary(metar, f"RW{runway}" if runway else None)
+    with ui.column().classes("gap-0 w-full") as box:
+        with ui.row().classes("items-center gap-2"):
+            ui.icon("cloud").classes("text-grey-6")
+            ui.label(f"{metar.time:%H:%M}Z" if metar.time else "METAR").classes("text-grey-6")
+            ui.label(icon).style(f"color: {colour}")
+        ui.label(text).style(f"color: {colour}; white-space: normal")
+    box.tooltip(raw)
+
+
+def _takeoff_and_landing(flight: Flight, board):
+    """Side by side, each with its airport's METAR"""
+    speeds = f"{flight.v1} / {flight.vr} / {flight.v2}" if flight.v1 is not None else "-"
+    touchdown = flight.touchdown
+    with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
+        with _card(f"Takeoff {_join(_place(flight.dep, board), flight.dep_runway and f'RW{flight.dep_runway}')}"):
+            _rows([
+                ("SID", _v(flight.sid)),
+                ("Flaps / trim", f"{_v(flight.to_flaps)} / {_v(flight.trim)}"),
+                ("V1 / VR / V2", speeds),
+                ("Flex", _v(flight.flex, "{}°C", none="TOGA" if flight.v1 is not None else "-")),
+                ("Runway required", _v(flight.to_required_ft, "{:,.0f} ft")),
+                ("Runway available", _v(flight.to_available_ft, "{:,.0f} ft")),
+                ("TOW / CG", f"{_t(flight.tow_kg)} / {_v(flight.tocg_mac, '{:.1f}%')}"),
+            ])
+            _metar(flight.dep_metar, flight.dep_runway, flight.date)
+        landed_at = flight.diverted_to or flight.arr
+        with _card(f"Landing {_join(_place(landed_at, board), flight.arr_runway and f'RW{flight.arr_runway}')}"):
+            _rows([
+                ("STAR / approach", f"{_v(flight.star)} / {_v(flight.approach)}"),
+                ("Config / VLS", f"{_v(flight.landing_conf)} / {_v(flight.vls, '{:.0f} kt')}"),
+                ("Autobrake", _v(flight.autobrake, none="off")),
+                ("Autopilot", _autopilot(flight)),
+                ("Landing weight", _t(flight.landing_weight_kg)),
+                ("Touchdown", touchdown.point_text if touchdown and touchdown.runway else None),
+                ("Centreline", touchdown.centre_text if touchdown and touchdown.runway else None),
+            ])
+            if touchdown:
+                with ui.row().classes("items-baseline gap-2"):
+                    ui.label("Score").classes("text-grey-6")
+                    ui.label(f"{touchdown.score}/100 {touchdown.rating}").style(
+                        f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
+                    )
+                    ui.button("Breakdown", on_click=lambda: _breakdown(touchdown)).props(
+                        "flat dense no-caps size=sm"
+                    )
+            _metar(flight.arr_metar, flight.arr_runway, flight.date)
+
+
+def _checklist(found: list[dict] | None):
+    """Items left unticked by checklist: missed, then greyed those only a
+    click could have ticked"""
+    if found is None:
+        ui.label("Not recorded for this flight").classes("text-grey-6")
+        return
+    if not found:
+        ui.label("All items done")
+        return
+    with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
+        for status, colour, title in (
+            ("missed", NOTE_COLOUR, "Missed: the sim could have ticked these"),
+            ("unconfirmed", "grey", "Not confirmed: only a click ticks these"),
+        ):
+            items = [f for f in found if f["status"] == status]
+            if not items:
+                continue
+            by_list: dict[str, list[str]] = {}
+            for f in items:
+                by_list.setdefault(f["list"], []).append(f["item"])
+            with _card(f"{title} ({len(items)})"):
+                _rows([(name, ", ".join(names)) for name, names in by_list.items()])
+
+
+def _track_segments(flight: Flight):
+    """The track as a route line, marked at its ends"""
+    track = flight.track
+    points = [NS(latitude=p[1], longitude=p[2], name=str(i), marker=False) for i, p in enumerate(track)]
+    points[0] = NS(latitude=track[0][1], longitude=track[0][2], name=flight.dep or "Start")
+    points[-1] = NS(
+        latitude=track[-1][1], longitude=track[-1][2], name=flight.diverted_to or flight.arr or "End"
+    )
+    return [("ENRT", points)]
+
+
+# Reference palette's dark-mode slots 1 to 4, validated on a dark surface
+ALT_COLOUR = "#338ced"
+IAS_COLOUR = "#e76624"
+GS_COLOUR = "#00a888"
+FUEL_COLOUR = "#d28e05"
+AXIS_COLOUR = "#9e9e9e"
+GRID_COLOUR = "rgba(255, 255, 255, 0.08)"
+
+
+def _profile_chart(track):
+    """Altitude, speeds and fuel on board against minutes since the first
+    sample, on one chart: altitude on the left axis, speeds and fuel on the
+    right, each axis in its series' colour; fuel and IAS only when the track
+    has them"""
+    start = track[0][0]
+    minutes = [round(((p[0] - start) % DAY_S) / 60, 1) for p in track]
+
+    def column(index, scale=1.0):
+        return [
+            [m, None if len(p) <= index or p[index] is None else round(p[index] * scale, 2)]
+            for m, p in zip(minutes, track)
+        ]
+
+    def has(index):
+        return any(len(p) > index and p[index] is not None for p in track)
+
+    def axis(name, colour, position, offset=0, show_grid=False):
+        return {
+            "type": "value",
+            "name": name,
+            "position": position,
+            "offset": offset,
+            "scale": True,
+            "splitNumber": 4,
+            "nameTextStyle": {"color": colour},
+            "axisLine": {"show": True, "lineStyle": {"color": colour}},
+            "axisLabel": {"color": colour},
+            "splitLine": {"show": show_grid, "lineStyle": {"color": GRID_COLOUR}},
+        }
+
+    def line(name, data, colour, y_axis, **more):
+        return {
+            "name": name,
+            "type": "line",
+            "yAxisIndex": y_axis,
+            "data": data,
+            "showSymbol": False,
+            "lineStyle": {"width": 2, "color": colour, **more.pop("lineStyle", {})},
+            "itemStyle": {"color": colour},
+            # Direct labels, so series aren't told apart by colour alone
+            "endLabel": {"show": True, "formatter": name, "color": colour},
+            **more,
+        }
+
+    y_axes = [axis("ft", ALT_COLOUR, "left", show_grid=True), axis("kt", IAS_COLOUR, "right")]
+    series = [
+        line("ALT", column(3), ALT_COLOUR, 0, areaStyle={"color": ALT_COLOUR, "opacity": 0.12}),
+    ]
+    if has(6):
+        series.append(line("IAS", column(6), IAS_COLOUR, 1))
+    # Dashed as it shares the speed axis with IAS
+    series.append(line("GS", column(4), GS_COLOUR, 1, lineStyle={"type": "dashed"}))
+    right = 56
+    if has(5):
+        y_axes.append(axis("t", FUEL_COLOUR, "right", offset=48))
+        series.append(line("FOB", column(5, 0.001), FUEL_COLOUR, 2))
+        right += 48
+    ui.echart({
+        "backgroundColor": "transparent",
+        "animation": False,
+        "grid": {"left": 56, "right": right, "top": 36, "bottom": 28},
+        "legend": {"top": 0, "left": "center", "textStyle": {"color": AXIS_COLOUR}},
+        "tooltip": {"trigger": "axis"},
+        "xAxis": {
+            "type": "value",
+            "min": 0,
+            # Room after the last sample for the series' end labels
+            "max": round(minutes[-1] * 1.1),
+            "name": "min",
+            "nameGap": 4,
+            "axisLabel": {"color": AXIS_COLOUR},
+            "axisLine": {"lineStyle": {"color": GRID_COLOUR}},
+            "splitLine": {"show": False},
+        },
+        "yAxis": y_axes,
+        "series": series,
+    }).style("width: 100%; height: 420px")

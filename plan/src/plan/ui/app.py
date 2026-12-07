@@ -30,6 +30,8 @@ from ..landing.dialog import LandingDialog
 from ..touchdown.popup import LandingScore
 from ..fuel.panel import FuelPanel
 from ..checklist.dialog import ChecklistDialog
+from ..log.dialog import FlightLogDialog
+from ..log.recorder import FlightRecorder
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 from .layout import Controls, build_page
 from .widgets import disable
@@ -65,9 +67,7 @@ class UI:
             self.update_time,
             lambda: self._map.update_location(),
             paths,
-            on_touchdown=lambda touchdown, track: self._landing_score.on_touchdown(
-                touchdown, track
-            ),
+            on_touchdown=self._on_touchdown,
             host=host,
             rest_drefs=rest_drefs,
             is_offline=is_offline,
@@ -178,8 +178,41 @@ class UI:
             self._use_departure,
             lambda busy: self._controls and self._controls.spinner.set_visibility(busy),
         )
+        # Flight log, recorded with its popup closed too
+        self._flight_log = FlightRecorder.create(
+            is_offline,
+            self._plan,
+            self._generator,
+            lambda: self._fuel.fuel_plan(),
+            self._in_use.arrival,
+            self._in_use.shown,
+            lambda: self._tracker.target[0] if self._tracker.target else None,
+            inputs=self._flight_inputs,
+            alternate=lambda: self._alternate.alternate().icao if self._alternate.alternate() else None,
+            planned_route=lambda: self._fuel.route,
+            checklist_audit=self._checklist.audit,
+        )
+        self._flight_log_dialog = FlightLogDialog(self._flight_log.store, self._generator.board)
         # Widgets UI reads, set once the page is built
         self._controls: Controls | None = None
+
+    def _on_touchdown(self, touchdown, track):
+        # The landing score places the touchdown on a runway before it's logged
+        self._landing_score.on_touchdown(touchdown, track)
+        self._flight_log.on_touchdown(touchdown)
+
+    def _flight_inputs(self):
+        """(flight number, cost index, cruise FL) from the inputs row"""
+        if not self._controls:
+            return None, None, self._fuel.cruise_fl()
+        return (
+            self._controls.flight_no.value,
+            self._controls.cost_index.value,
+            self._fuel.cruise_fl(),
+        )
+
+    def open_flight_log(self):
+        self._flight_log_dialog.show()
 
     async def startup(self):
         await self._plan._init()
@@ -219,6 +252,7 @@ class UI:
         ui.timer(5, self._fuel.update)
         # Checklist follows the flight phase with its popup closed too
         ui.timer(1, self._checklist.update)
+        ui.timer(1, self._flight_log.update)
 
     def update_plans(self):
         opts = {}
@@ -363,6 +397,8 @@ class UI:
         self._takeoff.reset_wet()
         self._controls.spinner.set_visibility(True)
         await self._plan.load_plan(value)
+        # The landed flight takes the checklist before it's unticked
+        self._flight_log.new_plan()
         self._checklist.reset()
         self._controls.spinner.set_visibility(False)
         self._weather.update()

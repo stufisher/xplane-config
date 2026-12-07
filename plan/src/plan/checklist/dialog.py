@@ -63,6 +63,10 @@ class ChecklistDialog:
         """Unticks everything, for a new flight"""
         self._state.reset()
 
+    def audit(self) -> list[dict]:
+        """Missed and unconfirmed items of the phases followed"""
+        return self._state.audit()
+
     def _value(self, dref: str):
         return self._plan.dref_value(dref_key(dref))
 
@@ -129,6 +133,8 @@ class ChecklistDialog:
             changed = True
             complete = state.complete(state.selected)
         self._held = (state.selected, complete)
+        if sample:
+            state.followed.add(state.phase)
         if changed and self._redraw:
             self._redraw()
 

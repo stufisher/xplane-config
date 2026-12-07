@@ -13,6 +13,18 @@ if TYPE_CHECKING:
     from .in_use import RouteInUse
 
 
+def metar_summary(metar, runway) -> tuple[str, str, str]:
+    """(hazard icons, text led by the hazard notes, colour by how hard it
+    is) for a METAR at runway (RW27L), None for no runway"""
+    wx = challenge(metar, [runway_heading(runway)] if runway else [])
+    icon = wx.icon
+    # Wet runway, unless the rain icon already shows it
+    if is_wet(metar) and wx.icon != HAZARD_ICONS["rain"]:
+        icon = f"💧{icon}"
+    text = " · ".join(filter(None, [wx.notes, weather_text(metar)]))
+    return icon, text, severity_colour(wx.score)
+
+
 class WeatherBoxes:
     """Departure and arrival METARs, the arrival the diversion's while
     diverting"""
@@ -89,13 +101,8 @@ class WeatherBoxes:
     def _show_weather(self, element, icons, metar, runway):
         """METAR text led by the hazard notes, coloured by how hard it is; the
         hazard icons sit on the airport/time line"""
-        wx = challenge(metar, [runway_heading(runway)] if runway else [])
-        icon = wx.icon
-        # Wet runway, unless the rain icon already shows it
-        if is_wet(metar) and wx.icon != HAZARD_ICONS["rain"]:
-            icon = f"💧{icon}"
-        colour = f"color: {severity_colour(wx.score)}"
+        icon, text, colour = metar_summary(metar, runway)
         icons.set_text(icon)
-        icons.style(colour)
-        element.content = " · ".join(filter(None, [wx.notes, weather_text(metar)]))
-        element.style(colour)
+        icons.style(f"color: {colour}")
+        element.content = text
+        element.style(f"color: {colour}")

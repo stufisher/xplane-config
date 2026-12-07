@@ -137,6 +137,9 @@ class ChecklistState:
     selected: int = 0
     # Flight phase, the checklists' phase: values
     phase: str = "preflight"
+    # Phases the sim was followed through, not jumped over, like those
+    # before the one the app is started in
+    followed: set[str] = field(default_factory=set)
 
     def is_ticked(self, checklist: int, item: int) -> bool:
         key = (checklist, item)
@@ -173,6 +176,21 @@ class ChecklistState:
 
     def complete(self, checklist: int) -> bool:
         return self.done(checklist) == len(self.checklists[checklist].items)
+
+    def audit(self) -> list[dict]:
+        """Items neither ticked nor skipped on the lists of phases followed,
+        for a flight that's over: "missed" when the sim could have ticked
+        them, "unconfirmed" when only a click can"""
+        found = []
+        for c, checklist in enumerate(self.checklists):
+            if checklist.phase not in self.followed:
+                continue
+            for i, item in enumerate(checklist.items):
+                if self.is_ticked(c, i) or self.is_skipped(c, i):
+                    continue
+                status = "missed" if item.sense or item.plan else "unconfirmed"
+                found.append({"list": checklist.name, "item": item.item, "status": status})
+        return found
 
     def update_sensed(
         self,
@@ -241,6 +259,7 @@ class ChecklistState:
             self.baselines.clear()
             self.selected = 0
             self.phase = "preflight"
+            self.followed.clear()
         else:
             self.sensed = {t for t in self.sensed if t[0] != checklist}
             self.overrides = {t: v for t, v in self.overrides.items() if t[0] != checklist}
