@@ -5,12 +5,32 @@ def weather_text(metar) -> str:
     """Format a METAR for display; temp and press are absent from some reports."""
     parts = [
         metar.temp.string("C") if metar.temp else None,
-        metar.wind(),
+        wind_text(metar),
         metar.visibility(),
         metar.press.string("mb") if metar.press else None,
         metar.present_weather(),
     ]
     return ", ".join(part for part in parts if part)
+
+
+def _degrees(direction) -> str:
+    return f"{direction.value():03.0f}°"
+
+
+def wind_text(metar, units="KT") -> str:
+    """Wind as python-metar words it, with directions in degrees, e.g.
+    "010° at 6 knots, varying 360°-070°" """
+    if metar.wind_speed is None:
+        return "missing"
+    if metar.wind_speed.value() == 0.0:
+        return "calm"
+    speed = metar.wind_speed.string(units)
+    text = f"{_degrees(metar.wind_dir)} at {speed}" if metar.wind_dir else f"variable at {speed}"
+    if metar.wind_gust:
+        text += f", gusting to {metar.wind_gust.string(units)}"
+    if metar.wind_dir_from and metar.wind_dir_to:
+        text += f", varying {_degrees(metar.wind_dir_from)}-{_degrees(metar.wind_dir_to)}"
+    return text
 
 
 def plan_detail(plan) -> tuple[tuple[str, str, str], tuple[str, str, str, str]]:
