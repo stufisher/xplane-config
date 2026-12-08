@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import math
 import os
 
-from ..touchdown.drefs import BANK_DREF, ONGROUND_DREF, PITCH_DREF
+from ..touchdown.drefs import BANK_DREF, HEADING_DREF, ONGROUND_DREF, PITCH_DREF
 
 M_TO_FT = 3.28084
 MS_TO_KT = 1.943844
@@ -14,8 +14,6 @@ MS_TO_KT = 1.943844
 LAT_DREF = "sim/flightmodel/position/latitude,5"
 LON_DREF = "sim/flightmodel/position/longitude,5"
 ELEVATION_DREF = "sim/flightmodel/position/elevation,1"
-# True heading
-HEADING_DREF = "sim/flightmodel/position/psi,1"
 GROUNDSPEED_DREF = "sim/flightmodel/position/groundspeed,1"
 MAG_HEADING_DREF = "sim/flightmodel/position/mag_psi,1"
 # Captain's altimeter, ft

@@ -468,7 +468,8 @@ OFFLINE_FLIGHTS = [
     _offline_flight(
         "2026-12-05", "LFLL", "LFPG", 8 * 3600, 85, 62, 6900, 3200, 3350,
         Touchdown(vs_fpm=140, g=1.18, bounces=0, lat=49.0, lon=2.5, icao="LFPG",
-                  runway="27R", past_threshold_ft=1250, off_centre_ft=4, float_s=4.2),
+                  runway="27R", past_threshold_ft=1250, off_centre_ft=4, float_s=4.2,
+                  crab=1.2, wind_dir=260, wind_kt=12, wind_head_kt=11.3, wind_cross_kt=-4.1),
         dep_runway="35R", sid="MOU3D", arr_runway="27R", star="MOPAR5W", approach="I27R",
         ap_off_ft=650,
         checklist_json=json.dumps([
@@ -484,7 +485,8 @@ OFFLINE_FLIGHTS = [
     _offline_flight(
         "2026-12-06", "LFPG", "EGLL", 23 * 3600 + 30 * 60, 75, 50, 5600, 2700, 2600,
         Touchdown(vs_fpm=310, g=1.42, bounces=1, lat=51.5, lon=-0.4, icao="EGLL",
-                  runway="27L", past_threshold_ft=1900, off_centre_ft=-14, float_s=7.5),
+                  runway="27L", past_threshold_ft=1900, off_centre_ft=-14, float_s=7.5,
+                  crab=-4.5, wind_dir=220, wind_kt=18, wind_head_kt=11.6, wind_cross_kt=-13.8),
         dep_runway="09L", sid="OPALE5A", arr_runway="27L", star="BIG1E", approach="I27L",
         ap_off_ft=4200,
         checklist_json="[]",

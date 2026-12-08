@@ -398,6 +398,8 @@ def _takeoff_and_landing(flight: Flight, board):
                 ("Landing weight", _t(flight.landing_weight_kg)),
                 ("Touchdown", touchdown.point_text if touchdown and touchdown.runway else None),
                 ("Centreline", touchdown.centre_text if touchdown and touchdown.runway else None),
+                ("Crab", touchdown.crab_text if touchdown and touchdown.crab is not None else None),
+                ("Wind", touchdown.wind_text if touchdown else None),
             ])
             if touchdown:
                 with ui.row().classes("items-baseline gap-2"):
