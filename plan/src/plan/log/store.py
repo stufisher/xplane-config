@@ -2,15 +2,13 @@
 
 import dataclasses
 import json
-import os
 import sqlite3
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from ..core.paths import DATA_DIR
 from ..touchdown.touchdown import Touchdown
 
-# NiceGUI keeps the app's settings here
-STORAGE_DIR = Path(os.environ.get("NICEGUI_STORAGE_PATH", ".nicegui"))
 DB_FILE = "flights.sqlite"
 DAY_S = 86400
 
@@ -166,8 +164,8 @@ COLUMNS = [f.name for f in fields(Flight) if f.name != "id"]
 class FlightStore:
     def __init__(self, path: str | Path | None = None):
         if path is None:
-            STORAGE_DIR.mkdir(exist_ok=True)
-            path = STORAGE_DIR / DB_FILE
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            path = DATA_DIR / DB_FILE
         # Written from the dataref callbacks and the UI, all on the event loop
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row

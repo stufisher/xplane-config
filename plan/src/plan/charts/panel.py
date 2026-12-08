@@ -3,6 +3,7 @@ from typing import Callable
 
 from nicegui import run, ui
 
+from ..core import paths
 from ..core.weather import metar_wind
 from ..core.xplane import XPlanePaths
 from ..planner.generate import Generator, reciprocal_runway
@@ -18,7 +19,7 @@ from .vfr_view import vfr_svg
 AIRPORT_MATCHES = 50
 
 # Drawn charts, kept so each is only built once; delete to redraw
-CACHE_DIR = os.path.expanduser("~/.cache/plan/charts")
+CACHE_DIR = os.path.join(paths.CACHE_DIR, "charts")
 
 
 def _cache_path(*key) -> str:

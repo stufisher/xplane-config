@@ -14,10 +14,12 @@ import httpx
 import numpy as np
 from PIL import Image
 
+from . import paths
+
 logger = logging.getLogger(__name__)
 
 TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-CACHE_DIR = os.path.expanduser("~/.cache/plan/terrain")
+CACHE_DIR = os.path.join(paths.CACHE_DIR, "terrain")
 TILE_SIZE = 256
 MIN_ZOOM, MAX_ZOOM = 6, 12
 # More tiles than this for one view and the zoom is dropped a level

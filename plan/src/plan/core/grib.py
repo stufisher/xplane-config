@@ -17,6 +17,8 @@ import time
 
 import httpx
 
+from .paths import CACHE_DIR
+
 logger = logging.getLogger(__name__)
 
 # GRIB2 meteorological parameters, discipline 0 category 2
@@ -34,7 +36,7 @@ GFS_RUNS_TRIED = 4
 # Forecasts are every 3 hours; the one valid nearest now is used
 GFS_STEP_HOURS = 3
 LIVE_WINDS_REFRESH_S = 1800
-LIVE_WINDS_DIR = os.path.expanduser("~/.cache/plan/gfs")
+LIVE_WINDS_DIR = os.path.join(CACHE_DIR, "gfs")
 
 
 def pressure_altitude_ft(hpa: float) -> float:
