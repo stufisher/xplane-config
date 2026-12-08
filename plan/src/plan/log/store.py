@@ -1,9 +1,9 @@
 """Flights recorded by the flight log, kept in SQLite beside NiceGUI's storage"""
 
-import dataclasses
 import json
 import sqlite3
-from dataclasses import dataclass, fields
+import typing
+from dataclasses import astuple, dataclass, field, fields
 from pathlib import Path
 
 from ..core.paths import DATA_DIR
@@ -11,6 +11,20 @@ from ..touchdown.touchdown import Touchdown
 
 DB_FILE = "flights.sqlite"
 DAY_S = 86400
+
+
+@dataclass
+class TrackPoint:
+    """One track sample, every TRACK_S seconds from off-block to on-block"""
+
+    # Sim zulu seconds of the day
+    z: float
+    lat: float
+    lon: float
+    alt_ft: int | None = None
+    gs_kt: int | None = None
+    fob_kg: int | None = None
+    ias_kt: int | None = None
 
 
 @dataclass
@@ -43,8 +57,6 @@ class Flight:
     fob_on_kg: float | None = None
     fob_in_kg: float | None = None
     landing_weight_kg: float | None = None
-    # Touchdown's measured values; the score is worked out from them when read
-    touchdown_json: str | None = None
     # MCDU INIT inputs and the alternate
     flight_no: str | None = None
     cost_index: str | None = None
@@ -90,23 +102,10 @@ class Flight:
     max_gs_kt: float | None = None
     # Engine anti-ice was on at any time
     anti_ice: bool | None = None
-    # [zulu s, lat, lon, altitude ft, groundspeed kt, fuel on board kg, IAS
-    # kt] samples, JSON; flights before fuel and IAS have only the first five
-    track_json: str | None = None
     # Checklist items left unticked at on-block, JSON {list, item, status}
     checklist_json: str | None = None
-
-    @property
-    def touchdown(self) -> Touchdown | None:
-        if not self.touchdown_json:
-            return None
-        known = {f.name for f in fields(Touchdown)}
-        values = json.loads(self.touchdown_json)
-        return Touchdown(**{k: v for k, v in values.items() if k in known})
-
-    @touchdown.setter
-    def touchdown(self, touchdown: Touchdown | None):
-        self.touchdown_json = json.dumps(dataclasses.asdict(touchdown)) if touchdown else None
+    # Kept in its own table, saved with save_touchdown()
+    touchdown: Touchdown | None = field(default=None, compare=False)
 
     @property
     def block_s(self) -> float | None:
@@ -134,10 +133,6 @@ class Flight:
         return None if found is None else sum(1 for f in found if f["status"] == "missed")
 
     @property
-    def track(self) -> list[list[float]]:
-        return json.loads(self.track_json) if self.track_json else []
-
-    @property
     def trip_used_kg(self) -> float | None:
         if self.fob_off_kg is None or self.fob_on_kg is None:
             return None
@@ -158,7 +153,44 @@ def _span(start, end) -> float | None:
     return (end - start) % DAY_S
 
 
-COLUMNS = [f.name for f in fields(Flight) if f.name != "id"]
+def _columns(cls, skip=()) -> list[tuple[str, str]]:
+    """(name, SQL type) for each of the dataclass's fields"""
+    hints = typing.get_type_hints(cls)
+    sql = {int: "INTEGER", float: "REAL", str: "TEXT", bool: "INTEGER"}
+    columns = []
+    for f in fields(cls):
+        if f.name in skip:
+            continue
+        kind = next(t for t in typing.get_args(hints[f.name]) or (hints[f.name],) if t is not type(None))
+        columns.append((f.name, sql[kind]))
+    return columns
+
+
+def _sql(columns) -> str:
+    return ", ".join(f"{name} {kind}" for name, kind in columns)
+
+
+FLIGHT_COLUMNS = _columns(Flight, skip=("id", "touchdown"))
+COLUMNS = [name for name, _ in FLIGHT_COLUMNS]
+POINT_COLUMNS = _columns(TrackPoint)
+TOUCHDOWN_COLUMNS = _columns(Touchdown)
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS flights (id INTEGER PRIMARY KEY AUTOINCREMENT, {_sql(FLIGHT_COLUMNS)});
+-- Ordered by rowid, as z wraps at midnight
+CREATE TABLE IF NOT EXISTS track_points (
+    id INTEGER PRIMARY KEY,
+    flight_id INTEGER NOT NULL REFERENCES flights(id) ON DELETE CASCADE,
+    {_sql(POINT_COLUMNS)}
+);
+CREATE INDEX IF NOT EXISTS track_points_flight ON track_points(flight_id);
+-- Touchdown's measured values, and the score worked out from them
+CREATE TABLE IF NOT EXISTS touchdowns (
+    flight_id INTEGER PRIMARY KEY REFERENCES flights(id) ON DELETE CASCADE,
+    {_sql(TOUCHDOWN_COLUMNS)},
+    score INTEGER
+);
+"""
 
 
 class FlightStore:
@@ -169,15 +201,18 @@ class FlightStore:
         # Written from the dataref callbacks and the UI, all on the event loop
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
-        columns = ", ".join(f"{c}" for c in COLUMNS)
-        self._db.execute(
-            f"CREATE TABLE IF NOT EXISTS flights (id INTEGER PRIMARY KEY AUTOINCREMENT, {columns})"
-        )
-        # Fields added since the file was made
-        have = {row["name"] for row in self._db.execute("PRAGMA table_info(flights)")}
-        for column in COLUMNS:
-            if column not in have:
-                self._db.execute(f"ALTER TABLE flights ADD COLUMN {column}")
+        self._db.execute("PRAGMA foreign_keys = ON")
+        self._db.executescript(SCHEMA)
+        self._rescore()
+
+    def _rescore(self):
+        """Keeps stored scores in step with the current scoring"""
+        for row in self._db.execute("SELECT * FROM touchdowns").fetchall():
+            score = _touchdown(row).score
+            if score != row["score"]:
+                self._db.execute(
+                    "UPDATE touchdowns SET score = ? WHERE flight_id = ?", (score, row["flight_id"])
+                )
         self._db.commit()
 
     def save(self, flight: Flight) -> Flight:
@@ -195,11 +230,49 @@ class FlightStore:
         self._db.commit()
         return flight
 
+    def save_touchdown(self, flight_id: int, touchdown: Touchdown | None):
+        """The flight's touchdown and its score; None removes it"""
+        if touchdown is None:
+            self._db.execute("DELETE FROM touchdowns WHERE flight_id = ?", (flight_id,))
+        else:
+            names = ["flight_id", *(name for name, _ in TOUCHDOWN_COLUMNS), "score"]
+            values = [flight_id, *astuple(touchdown), touchdown.score]
+            marks = ", ".join("?" for _ in names)
+            self._db.execute(
+                f"INSERT OR REPLACE INTO touchdowns ({', '.join(names)}) VALUES ({marks})", values
+            )
+        self._db.commit()
+
+    def add_points(self, flight_id: int, points: list[TrackPoint]):
+        names = ["flight_id", *(name for name, _ in POINT_COLUMNS)]
+        marks = ", ".join("?" for _ in names)
+        self._db.executemany(
+            f"INSERT INTO track_points ({', '.join(names)}) VALUES ({marks})",
+            [(flight_id, *astuple(p)) for p in points],
+        )
+        self._db.commit()
+
+    def track(self, flight_id: int) -> list[TrackPoint]:
+        names = ", ".join(name for name, _ in POINT_COLUMNS)
+        rows = self._db.execute(
+            f"SELECT {names} FROM track_points WHERE flight_id = ? ORDER BY id", (flight_id,)
+        ).fetchall()
+        return [TrackPoint(*row) for row in rows]
+
     def flights(self) -> list[Flight]:
-        """Newest first"""
+        """Newest first, each with its touchdown"""
+        touchdowns = {
+            row["flight_id"]: _touchdown(row)
+            for row in self._db.execute("SELECT * FROM touchdowns").fetchall()
+        }
         rows = self._db.execute("SELECT * FROM flights ORDER BY id DESC").fetchall()
-        return [Flight(**dict(row)) for row in rows]
+        return [Flight(**dict(row), touchdown=touchdowns.get(row["id"])) for row in rows]
 
     def delete(self, flight_id: int):
+        """The flight, its track and touchdown"""
         self._db.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
         self._db.commit()
+
+
+def _touchdown(row) -> Touchdown:
+    return Touchdown(**{name: row[name] for name, _ in TOUCHDOWN_COLUMNS})

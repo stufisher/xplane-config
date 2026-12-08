@@ -10,7 +10,7 @@ from ..map.route_map import RouteMap
 from ..touchdown.score import landing_detail_html
 from ..ui.style import BETTER_COLOUR, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
 from .recorder import MANUAL_APPROACH_FT
-from .store import DAY_S, Flight, FlightStore
+from .store import DAY_S, Flight, FlightStore, TrackPoint
 
 
 def _hm(seconds) -> str:
@@ -136,7 +136,7 @@ class FlightLogDialog:
                 checklist = ui.tab("Checklist" if not missed else f"Checklist ({missed})")
             with ui.tab_panels(tabs, value=overview).classes("w-full").style("min-height: 520px"):
                 with ui.tab_panel(overview).classes("p-0 gap-2"):
-                    _overview(flight)
+                    _overview(flight, self._store.track(flight.id))
                 with ui.tab_panel(fuel).classes("p-0"):
                     _fuel_and_load(flight)
                 with ui.tab_panel(takeoff_landing).classes("p-0"):
@@ -284,17 +284,17 @@ def _card(title: str):
     return card
 
 
-def _overview(flight: Flight):
+def _overview(flight: Flight, track: list[TrackPoint]):
     """The track on a map beside its altitude, fuel and speed profile"""
-    if len(flight.track) < 2:
+    if len(track) < 2:
         ui.label("No track recorded").classes("text-grey-6")
         return
     with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
         track_map = RouteMap()
         track_map.leaflet.classes("flex-1").style("min-height: 420px")
-        track_map.show(_track_segments(flight))
+        track_map.show(_track_segments(flight, track))
         with ui.column().classes("flex-1 gap-0"):
-            _profile_chart(flight.track)
+            _profile_chart(track)
     _rows([
         ("Max altitude / GS", f"{_v(flight.max_alt_ft, '{:,.0f} ft')} / {_v(flight.max_gs_kt, '{:.0f} kt')}"),
         ("Go-arounds", _v(flight.go_arounds)),
@@ -435,13 +435,12 @@ def _checklist(found: list[dict] | None):
                 _rows([(name, ", ".join(names)) for name, names in by_list.items()])
 
 
-def _track_segments(flight: Flight):
+def _track_segments(flight: Flight, track: list[TrackPoint]):
     """The track as a route line, marked at its ends"""
-    track = flight.track
-    points = [NS(latitude=p[1], longitude=p[2], name=str(i), marker=False) for i, p in enumerate(track)]
-    points[0] = NS(latitude=track[0][1], longitude=track[0][2], name=flight.dep or "Start")
+    points = [NS(latitude=p.lat, longitude=p.lon, name=str(i), marker=False) for i, p in enumerate(track)]
+    points[0] = NS(latitude=track[0].lat, longitude=track[0].lon, name=flight.dep or "Start")
     points[-1] = NS(
-        latitude=track[-1][1], longitude=track[-1][2], name=flight.diverted_to or flight.arr or "End"
+        latitude=track[-1].lat, longitude=track[-1].lon, name=flight.diverted_to or flight.arr or "End"
     )
     return [("ENRT", points)]
 
@@ -455,22 +454,20 @@ AXIS_COLOUR = "#9e9e9e"
 GRID_COLOUR = "rgba(255, 255, 255, 0.08)"
 
 
-def _profile_chart(track):
+def _profile_chart(track: list[TrackPoint]):
     """Altitude, speeds and fuel on board against minutes since the first
     sample, on one chart: altitude on the left axis, speeds and fuel on the
     right, each axis in its series' colour; fuel and IAS only when the track
     has them"""
-    start = track[0][0]
-    minutes = [round(((p[0] - start) % DAY_S) / 60, 1) for p in track]
+    start = track[0].z
+    minutes = [round(((p.z - start) % DAY_S) / 60, 1) for p in track]
 
-    def column(index, scale=1.0):
-        return [
-            [m, None if len(p) <= index or p[index] is None else round(p[index] * scale, 2)]
-            for m, p in zip(minutes, track)
-        ]
+    def column(name, scale=1.0):
+        values = (getattr(p, name) for p in track)
+        return [[m, None if v is None else round(v * scale, 2)] for m, v in zip(minutes, values)]
 
-    def has(index):
-        return any(len(p) > index and p[index] is not None for p in track)
+    def has(name):
+        return any(getattr(p, name) is not None for p in track)
 
     def axis(name, colour, position, offset=0, show_grid=False):
         return {
@@ -502,16 +499,16 @@ def _profile_chart(track):
 
     y_axes = [axis("ft", ALT_COLOUR, "left", show_grid=True), axis("kt", IAS_COLOUR, "right")]
     series = [
-        line("ALT", column(3), ALT_COLOUR, 0, areaStyle={"color": ALT_COLOUR, "opacity": 0.12}),
+        line("ALT", column("alt_ft"), ALT_COLOUR, 0, areaStyle={"color": ALT_COLOUR, "opacity": 0.12}),
     ]
-    if has(6):
-        series.append(line("IAS", column(6), IAS_COLOUR, 1))
+    if has("ias_kt"):
+        series.append(line("IAS", column("ias_kt"), IAS_COLOUR, 1))
     # Dashed as it shares the speed axis with IAS
-    series.append(line("GS", column(4), GS_COLOUR, 1, lineStyle={"type": "dashed"}))
+    series.append(line("GS", column("gs_kt"), GS_COLOUR, 1, lineStyle={"type": "dashed"}))
     right = 56
-    if has(5):
+    if has("fob_kg"):
         y_axes.append(axis("t", FUEL_COLOUR, "right", offset=48))
-        series.append(line("FOB", column(5, 0.001), FUEL_COLOUR, 2))
+        series.append(line("FOB", column("fob_kg", 0.001), FUEL_COLOUR, 2))
         right += 48
     ui.echart({
         "backgroundColor": "transparent",

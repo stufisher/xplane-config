@@ -14,7 +14,7 @@ from ..core.plan import Plan
 from ..fuel import drefs as fuel_drefs
 from ..planner.generate import Generator, nm
 from ..touchdown.touchdown import Touchdown
-from .store import DAY_S, Flight, FlightStore
+from .store import DAY_S, Flight, FlightStore, TrackPoint
 
 logger = logging.getLogger(__name__)
 
@@ -282,10 +282,11 @@ class FlightRecorder(BaseFeature):
             return
         self._track_z = z
         alt = self._value(ALTITUDE_DREF)
-        track = flight.track
         fob = self._fob()
         ias = self._value(IAS_DREF)
-        track.append([
+        # Saved first, as a new flight needs its id for the point
+        self._save()
+        self.store.add_points(flight.id, [TrackPoint(
             z,
             round(lat, 5),
             round(lon, 5),
@@ -293,9 +294,7 @@ class FlightRecorder(BaseFeature):
             round(s.groundspeed_kt),
             round(fob) if fob is not None else None,
             round(ias) if ias is not None else None,
-        ])
-        flight.track_json = json.dumps(track)
-        self._save()
+        )])
 
     def _sample_air(self, s: phase.Sample):
         """Distance flown, highest altitude and groundspeed, and go-arounds"""
@@ -385,6 +384,7 @@ class FlightRecorder(BaseFeature):
         flight.arr_metar = self._metar(flight.diverted_to or flight.arr)
         self._stage = ON
         self._save()
+        self.store.save_touchdown(flight.id, touchdown)
         logger.info(f"Flight log: landed at {flight.diverted_to or flight.arr}")
 
 
@@ -394,8 +394,10 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
 
     def __init__(self, *args, store=None, **kwargs):
         super().__init__(*args, store=store or FlightStore(":memory:"), **kwargs)
-        for flight in OFFLINE_FLIGHTS:
-            self.store.save(Flight(**vars(flight)))
+        for flight, track in OFFLINE_FLIGHTS:
+            saved = self.store.save(Flight(**vars(flight)))
+            self.store.save_touchdown(saved.id, flight.touchdown)
+            self.store.add_points(saved.id, track)
 
 
 def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
@@ -410,11 +412,12 @@ def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
         gs = 250 if alt < 10000 else 440
         ias = 250 if alt < 10000 else 290 if alt < cruise_ft else 270
         fob = round(fob_kg - trip_kg * f)
-        track.append([(off_z + minute * 60) % DAY_S, round(lat, 5), round(lon, 5), alt, gs, fob, ias])
-    return json.dumps(track)
+        track.append(TrackPoint((off_z + minute * 60) % DAY_S, round(lat, 5), round(lon, 5), alt, gs, fob, ias))
+    return track
 
 
-def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, used, touchdown, **more):
+def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, used, touchdown, track, **more):
+    """(flight, track)"""
     off_z = out_z + 12 * 60
     flight = Flight(
         date=date,
@@ -455,10 +458,10 @@ def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, us
         go_arounds=0,
         anti_ice=False,
         max_gs_kt=440,
+        touchdown=touchdown,
         **more,
     )
-    flight.touchdown = touchdown
-    return flight
+    return flight, track
 
 
 OFFLINE_FLIGHTS = [
@@ -476,7 +479,7 @@ OFFLINE_FLIGHTS = [
         planned_nm=241, planned_tailwind_kt=12, flown_nm=255,
         dep_metar="LFLL 050730Z 34008KT CAVOK 04/M01 Q1024",
         arr_metar="LFPG 050930Z 26012KT 9999 BKN030 07/03 Q1019",
-        track_json=_offline_track((45.73, 5.08), (49.01, 2.55), 8 * 3600 + 12 * 60, 62, 35000, 6720, 3350),
+        track=_offline_track((45.73, 5.08), (49.01, 2.55), 8 * 3600 + 12 * 60, 62, 35000, 6720, 3350),
     ),
     _offline_flight(
         "2026-12-06", "LFPG", "EGLL", 23 * 3600 + 30 * 60, 75, 50, 5600, 2700, 2600,
@@ -487,6 +490,6 @@ OFFLINE_FLIGHTS = [
         checklist_json="[]",
         flight_no="A124", cruise_fl=330, max_alt_ft=33000, alternate="EGKK",
         planned_nm=210, planned_tailwind_kt=-18, flown_nm=226,
-        track_json=_offline_track((49.01, 2.55), (51.47, -0.45), 23 * 3600 + 42 * 60, 50, 33000, 5420, 2600),
+        track=_offline_track((49.01, 2.55), (51.47, -0.45), 23 * 3600 + 42 * 60, 50, 33000, 5420, 2600),
     ),
 ]
