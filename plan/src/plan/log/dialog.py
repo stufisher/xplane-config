@@ -114,6 +114,8 @@ class FlightLogDialog:
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
             if not flights:
                 ui.label("No flights yet").classes("text-grey-6")
+            else:
+                _totals(flights, lambda f, chart: self._detail(f, dialog, chart))
             with ui.scroll_area().style("height: 70vh").classes("w-full"):
                 with ui.list().props("separator").classes("w-full"):
                     for flight in flights:
@@ -121,7 +123,9 @@ class FlightLogDialog:
         dialog.on("hide", dialog.delete)
         dialog.open()
 
-    def _detail(self, flight: Flight, log_dialog):
+    def _detail(self, flight: Flight, log_dialog, chart_dialog=None):
+        """chart_dialog, the landings chart it was opened from, closes with
+        the log when the flight is deleted"""
         with ui.dialog() as dialog, ui.card().classes("text-sm gap-3").style(
             "width: 960px; max-width: 95vw"
         ):
@@ -160,6 +164,8 @@ class FlightLogDialog:
             def delete():
                 self._store.delete(flight.id)
                 dialog.close()
+                if chart_dialog:
+                    chart_dialog.close()
                 log_dialog.close()
                 self.show()
 
@@ -209,6 +215,166 @@ def _header(flight: Flight, board, dialog):
                 " · ".join([flight.date or "-", _times(flight), f"{departure} → {arrival}"])
             ).classes("text-grey-6")
         ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+
+
+def _total(values):
+    """Sum of the known values; None when none are known"""
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
+
+
+def _totals(flights: list[Flight], open_detail):
+    """The whole log at a glance: flights, time, distance, fuel, landings
+    and checklists; open_detail(flight, chart dialog) opens a flight from
+    the landings chart"""
+    dates = sorted(f.date for f in flights if f.date)
+    airports = {a for f in flights for a in (f.dep, f.diverted_to or f.arr) if a}
+    flown = _total(f.flown_nm for f in flights)
+    planned = _total(f.planned_nm for f in flights)
+    used = _total(f.trip_used_kg for f in flights)
+    diff, colour = _difference(used, _total(f.trip_planned_kg for f in flights if f.trip_used_kg is not None))
+    scores = [f.touchdown.score for f in flights if f.touchdown]
+    go_arounds = _total(f.go_arounds for f in flights) or 0
+    checked = [f for f in flights if f.missed is not None]
+    with ui.grid(columns=3).classes("w-full gap-2"):
+        _stat(
+            "Flights", str(len(flights)),
+            f"{len(airports)} airports · since {dates[0]}" if dates else f"{len(airports)} airports",
+        )
+        _stat("Block", _hm(_total(f.block_s for f in flights)), f"air {_hm(_total(f.air_s for f in flights))}")
+        _stat(
+            "Flown", _v(flown, "{:,.0f} nm"), _v(planned, "{:,.0f} nm planned", none=""),
+        )
+        _stat("Trip fuel", _t(used), f"{diff} on plan", colour)
+        _stat(
+            "Landings",
+            f"{sum(scores) / len(scores):.0f}/100" if scores else "-",
+            " · ".join(filter(None, [
+                f"best {max(scores)}" if scores else "",
+                f"{go_arounds} go-around{'s' if go_arounds != 1 else ''}",
+            ])),
+            on_click=(lambda: _landings_dialog(flights, open_detail)) if scores else None,
+        )
+        _stat(
+            "Checklist",
+            f"{_total(f.missed for f in checked)} missed" if checked else "-",
+            f"{sum(1 for f in checked if not f.missed)} of {len(checked)} clean" if checked else "",
+            NOTE_COLOUR if checked and _total(f.missed for f in checked) else None,
+        )
+
+
+def _stat(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
+    """A compact figure: caption and value on one line, a detail under it"""
+    card = ui.card().props("flat bordered").classes("gap-0 px-3 py-2 min-w-0")
+    if on_click:
+        card.classes("cursor-pointer").on("click", on_click)
+    with card:
+        with ui.row().classes("w-full items-baseline no-wrap gap-2"):
+            ui.label(caption).classes("text-caption text-grey-6 flex-1")
+            label = ui.label(value).classes("text-subtitle1 text-weight-medium")
+            if colour:
+                label.style(f"color: {colour}")
+        ui.label(detail or "\u00a0").classes("text-caption text-grey-6 ellipsis w-full")
+
+
+# Landings shown at first; a slider reaches the earlier ones
+LANDINGS_SHOWN = 25
+
+
+def _landings_dialog(flights: list[Flight], open_detail):
+    """Every scored landing, oldest first: the score as a bar in its grade's
+    colour, with the descent rate and g at touchdown; the last
+    LANDINGS_SHOWN at first, with a slider over the rest. Clicking a
+    landing opens its flight."""
+    landed = sorted((f for f in flights if f.touchdown), key=lambda f: (f.date or "", f.out_z or f.off_z or 0))
+    labels = [f"{(f.date or '')[5:]}\n{f.dep or '?'}-{f.diverted_to or f.arr or '?'}" for f in landed]
+
+    def axis(name, colour, position, offset=0, **more):
+        return {
+            "type": "value",
+            "name": name,
+            "position": position,
+            "offset": offset,
+            "nameTextStyle": {"color": colour},
+            "axisLine": {"show": True, "lineStyle": {"color": colour}},
+            "axisLabel": {"color": colour},
+            "splitLine": {"show": False},
+            **more,
+        }
+
+    def line(name, values, colour, y_axis):
+        return {
+            "name": name,
+            "type": "line",
+            "yAxisIndex": y_axis,
+            "data": values,
+            "symbolSize": 6,
+            "lineStyle": {"width": 2, "color": colour},
+            "itemStyle": {"color": colour},
+        }
+
+    zoom = []
+    if len(landed) > LANDINGS_SHOWN:
+        window = {"startValue": len(landed) - LANDINGS_SHOWN, "endValue": len(landed) - 1}
+        zoom = [
+            {
+                "type": "slider",
+                "bottom": 8,
+                "height": 20,
+                "minValueSpan": 1,
+                "textStyle": {"color": AXIS_COLOUR},
+                # Dates only, as the axis labels carry the route on a second line
+                ":labelFormatter": "(index, value) => value.split('\\n')[0]",
+                **window,
+            },
+            {"type": "inside", **window},
+        ]
+    with ui.dialog() as dialog, ui.card().classes("text-sm").style("width: 720px; max-width: 95vw"):
+        with ui.row().classes("w-full items-center"):
+            ui.label("Landings").classes("text-h6 flex-1")
+            ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+        ui.echart({
+            "backgroundColor": "transparent",
+            "animation": False,
+            "grid": {"left": 48, "right": 104, "top": 40, "bottom": 48 + (40 if zoom else 0)},
+            "legend": {"top": 0, "left": "center", "textStyle": {"color": AXIS_COLOUR}},
+            "tooltip": {"trigger": "axis"},
+            "dataZoom": zoom,
+            "xAxis": {
+                "type": "category",
+                "data": labels,
+                "axisLabel": {"color": AXIS_COLOUR},
+                "axisLine": {"lineStyle": {"color": GRID_COLOUR}},
+            },
+            "yAxis": [
+                axis("score", AXIS_COLOUR, "left", min=0, max=100,
+                     splitLine={"show": True, "lineStyle": {"color": GRID_COLOUR}}),
+                axis("fpm", IAS_COLOUR, "right", min=0),
+                axis("g", GS_COLOUR, "right", offset=52, min=1),
+            ],
+            "series": [
+                {
+                    "name": "Score",
+                    "type": "bar",
+                    "barMaxWidth": 32,
+                    "itemStyle": {"color": AXIS_COLOUR},
+                    "data": [
+                        {
+                            "value": f.touchdown.score,
+                            "itemStyle": {"color": PART_COLOURS.get(f.touchdown.score_grade, AXIS_COLOUR)},
+                        }
+                        for f in landed
+                    ],
+                    "label": {"show": True, "position": "top", "color": AXIS_COLOUR},
+                },
+                line("Descent fpm", [round(f.touchdown.vs_fpm) for f in landed], IAS_COLOUR, 1),
+                line("g", [round(f.touchdown.g, 2) for f in landed], GS_COLOUR, 2),
+            ],
+        }).style("width: 100%; height: 360px; cursor: pointer").on_point_click(
+            lambda e: open_detail(landed[e.data_index], dialog)
+        )
+    dialog.on("hide", dialog.delete)
+    dialog.open()
 
 
 def _card_tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
