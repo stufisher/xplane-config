@@ -395,10 +395,9 @@ def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
     return Check(text, True, warning=fob_t > block_t + tolerance)
 
 
-def arrival_landing(plan, generator):
-    """The landing calc on the planned arrival runway in the destination
-    METAR, None without a runway, METAR or apt.dat entry"""
-    route = plan.current
+def arrival_landing(plan, generator, route):
+    """The landing calc on the route's arrival runway in its airport's METAR,
+    None without a runway, METAR or apt.dat entry"""
     if generator is None or not route or not route.DESRWY:
         return None
     metar = plan.weather.metar(route.ADES)
@@ -435,9 +434,16 @@ def plan_needs(name: str, plan) -> bool | None:
     return None
 
 
-def plan_check(name: str | None, plan, generator=None, fuel_plan=None) -> Check | None:
+def plan_check(
+    name: str | None, plan, generator=None, fuel_plan=None, arrival=None
+) -> Check | None:
     """The item's plan value against the sim, for the plan values checked so
-    far; fuel_plan gives the fuel plan for the route"""
+    far; fuel_plan gives the fuel plan for the route, arrival the arrival in
+    use, the diversion's while diverting"""
+
+    def in_use():
+        return arrival() if arrival else plan.current
+
     if name == "fuel_payload":
         fuel = fuel_plan() if fuel_plan else None
         cargo = [plan.dref_value(d) for d in (FWD_CARGO_SUB, AFT_CARGO_SUB)]
@@ -484,7 +490,7 @@ def plan_check(name: str | None, plan, generator=None, fuel_plan=None) -> Check 
         sid = route.sid_proc if route else None
         return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
     if name in ("departure_qnh", "arrival_qnh"):
-        route = plan.current
+        route = in_use() if name == "arrival_qnh" else plan.current
         icao = None if not route else (route.ADEP if name == "departure_qnh" else route.ADES)
         metar = plan.weather.metar(icao) if icao else None
         std = plan.dref_value(BARO_STD_DREF)
@@ -495,14 +501,14 @@ def plan_check(name: str | None, plan, generator=None, fuel_plan=None) -> Check 
             std_ok=name == "arrival_qnh",
         )
     if name == "autobrake":
-        return check_autobrake(arrival_landing(plan, generator), sim_autobrake(plan))
+        return check_autobrake(arrival_landing(plan, generator, in_use()), sim_autobrake(plan))
     if name in SIM_SPEEDS:
         label, dref, shown_in, minimum = SIM_SPEEDS[name]
         return show_speed(
             label, plan.dref_value(dref), shown_in, plan.dref_value(IAS_DREF), minimum
         )
     if name in ("departure_icing", "arrival_icing"):
-        route = plan.current
+        route = in_use() if name == "arrival_icing" else plan.current
         icao = None if not route else (route.ADEP if name == "departure_icing" else route.ADES)
         metar = plan.weather.metar(icao) if icao else None
         return check_anti_ice(metar, eng_anti_ice(plan))

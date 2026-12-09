@@ -34,11 +34,13 @@ class ChecklistDialog:
     tick themselves from the sim; a click ticks or unticks any item and wins
     over the sim. It turns to the phase's checklist as the flight moves on"""
 
-    def __init__(self, plan: Plan, generator: Generator, fuel_plan=None):
+    def __init__(self, plan: Plan, generator: Generator, fuel_plan=None, arrival=None):
         self._plan = plan
         self._generator = generator
         # The route's fuel plan, for the fuel check
         self._fuel_plan = fuel_plan
+        # The arrival in use, the diversion's while diverting, for the autobrake
+        self._arrival = arrival
         self._state = ChecklistState(load())
         plan.add_subscriptions(
             subscriptions(self._state.checklists) + checks.SUBSCRIPTIONS + phase.SUBSCRIPTIONS
@@ -71,7 +73,7 @@ class ChecklistDialog:
         return self._plan.dref_value(dref_key(dref))
 
     def _check(self, name):
-        return plan_check(name, self._plan, self._generator, self._fuel_plan)
+        return plan_check(name, self._plan, self._generator, self._fuel_plan, self._arrival)
 
     def _plan_ok(self, item) -> bool | None:
         """Whether the item's plan value matches the sim, None when unknown"""
