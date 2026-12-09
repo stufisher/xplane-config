@@ -26,15 +26,16 @@ MS_TO_KT = 1.94384449
 RATE_MIN, RATE_MAX = 70, 220
 FLOAT_MIN, FLOAT_MAX = 3.0, 7.5
 # Points out of 100 for each part. The script's own weights (40/20/15/15/10)
-# are scaled down to make room for touchdown point and centreline
+# are scaled down to make room for touchdown point, centreline and crab
 WEIGHTS = {
-    "Touchdown rate": 35,
+    "Touchdown rate": 30,
     "Peak G": 15,
     "Float": 10,
     "Flare": 10,
     "Nose lowering": 5,
-    "Touchdown point": 15,
-    "Centreline": 10,
+    "Touchdown point": 12,
+    "Centreline": 8,
+    "Crab": 10,
 }
 # Score bands, from the top
 RATINGS = (
@@ -61,6 +62,9 @@ AIM_FT = 1000
 FIRM_G, ROUGH_G = 1.4, 1.8
 GOOD_POINT_FT = 700
 GOOD_CENTRE_FT, FAIR_CENTRE_FT = 10, 25
+# Crab at contact, deg: full points up to the first, half at the second,
+# none at the third
+GOOD_CRAB, FAIR_CRAB, MAX_CRAB = 2.0, 5.0, 10.0
 # Rough landing grades, fpm
 FIRM_FPM = 360
 HARD_FPM = 600
@@ -93,9 +97,17 @@ class Touchdown:
     pitch: float | None = None
     bank: float | None = None
     groundspeed_kt: float | None = None
-    # Filled after locate(): Vapp for the runway and its headwind, kt
+    # Filled after locate(): Vapp for the runway and its METAR headwind, kt
     vapp: float | None = None
     headwind: float | None = None
+    # Heading less ground track at contact, deg, positive nose right
+    crab: float | None = None
+    # Sim wind at contact, from deg true and kt, and its components along and
+    # across the track, kt, crosswind positive from the right
+    wind_dir: float | None = None
+    wind_kt: float | None = None
+    wind_head_kt: float | None = None
+    wind_cross_kt: float | None = None
 
     @property
     def flare(self) -> tuple[str, int]:
@@ -125,6 +137,8 @@ class Touchdown:
         if self.runway:
             shares["Touchdown point"] = _point_share(self.past_threshold_ft)
             shares["Centreline"] = _centre_share(self.off_centre_ft)
+        if self.crab is not None:
+            shares["Crab"] = _crab_share(self.crab)
         return [(name, share * WEIGHTS[name], WEIGHTS[name]) for name, share in shares.items()]
 
     @property
@@ -203,6 +217,29 @@ class Touchdown:
         return "fair" if off <= FAIR_CENTRE_FT else "bad"
 
     @property
+    def crab_text(self) -> str:
+        """e.g. "1.5° R", the side the nose points; needs a crab"""
+        side = "R" if self.crab >= 0 else "L"
+        return f"{abs(self.crab):.1f}° {side}"
+
+    @property
+    def wind_text(self) -> str | None:
+        """e.g. "270°/15 kt, 8 kt cross from R"; None without the wind"""
+        if self.wind_kt is None:
+            return None
+        text = f"{self.wind_dir:03.0f}°/{self.wind_kt:.0f} kt"
+        if self.wind_cross_kt is not None and round(self.wind_cross_kt):
+            side = "R" if self.wind_cross_kt > 0 else "L"
+            text += f", {abs(self.wind_cross_kt):.0f} kt cross from {side}"
+        return text
+
+    @property
+    def crab_grade(self) -> str | None:
+        if self.crab is None:
+            return None
+        return share_grade(_crab_share(self.crab), 1)
+
+    @property
     def zone(self) -> str | None:
         """"short", "TDZ" or "long", None off a known runway"""
         if self.past_threshold_ft is None:
@@ -255,6 +292,8 @@ def compare(previous: "Touchdown", current: "Touchdown") -> dict[str, tuple[int,
         result["centre"] = move(
             round(abs(previous.off_centre_ft)), round(abs(current.off_centre_ft))
         )
+    if previous.crab is not None and current.crab is not None:
+        result["crab"] = move(round(abs(previous.crab), 1), round(abs(current.crab), 1))
     return {k: v for k, v in result.items() if v is not None}
 
 
@@ -331,6 +370,21 @@ def _centre_share(off_ft):
     return max(0.0, 0.5 * (1 - (off - FAIR_CENTRE_FT) / FAIR_CENTRE_FT))
 
 
+def _crab_share(crab):
+    """Full up to GOOD_CRAB, half at FAIR_CRAB, nothing from MAX_CRAB"""
+    off = abs(crab)
+    if off <= GOOD_CRAB:
+        return 1.0
+    if off <= FAIR_CRAB:
+        return 1 - 0.5 * (off - GOOD_CRAB) / (FAIR_CRAB - GOOD_CRAB)
+    return max(0.0, 0.5 * (1 - (off - FAIR_CRAB) / (MAX_CRAB - FAIR_CRAB)))
+
+
+def _angle(degrees):
+    """Wrapped to -180..180"""
+    return (degrees + 180) % 360 - 180
+
+
 def _nose_points(rate):
     """Out of 10: full up to 2.5 deg/s"""
     n = abs(rate)
@@ -372,7 +426,9 @@ class TouchdownMonitor:
     def update(
         self, on_ground, all_down, vs_fpm, g, agl_m, lat, lon,
         pitch=None, bank=None, groundspeed=None, q=None, qrad=None, now=None,
+        heading=None, track=None, wind_dir=None, wind_kt=None,
     ):
+        """heading and track deg true; wind from deg true and kt"""
         if None in (on_ground, vs_fpm, lat, lon):
             return None
         now = time.monotonic() if now is None else now
@@ -401,6 +457,7 @@ class TouchdownMonitor:
                     bank=bank,
                     groundspeed_kt=groundspeed * MS_TO_KT if groundspeed is not None else None,
                 )
+                _fill_crab_and_wind(self._touchdown, heading, track, wind_dir, wind_kt)
                 self._contact_time = now
         else:
             if g is not None and now - self._contact_time <= PEAK_G_S:
@@ -421,6 +478,22 @@ class TouchdownMonitor:
                 self._float_start = None
                 return done
         return None
+
+
+def _fill_crab_and_wind(touchdown: Touchdown, heading, track, wind_dir, wind_kt):
+    """Crab from heading and track, and the wind split along and across the
+    track, or the heading without one"""
+    if heading is not None and track is not None:
+        touchdown.crab = _angle(heading - track)
+    if wind_dir is None or wind_kt is None:
+        return
+    touchdown.wind_dir = wind_dir % 360
+    touchdown.wind_kt = wind_kt
+    along = track if track is not None else heading
+    if along is not None:
+        relative = math.radians(wind_dir - along)
+        touchdown.wind_head_kt = wind_kt * math.cos(relative)
+        touchdown.wind_cross_kt = wind_kt * math.sin(relative)
 
 
 def runway_at(ends, lat: float, lon: float, track_true: float):

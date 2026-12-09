@@ -24,7 +24,10 @@ def landing_detail_html(touchdown: Touchdown, previous: Touchdown | None) -> str
         "Flare": lambda t: round(abs(t.flare_q), 1),
         "Nose lowering": lambda t: round(abs(t.nose_rate), 1),
     }
-    keys = {"Touchdown rate": "vs", "Peak G": "g", "Touchdown point": "point", "Centreline": "centre"}
+    keys = {
+        "Touchdown rate": "vs", "Peak G": "g", "Touchdown point": "point", "Centreline": "centre",
+        "Crab": "crab",
+    }
     values = {
         "Touchdown rate": f"{touchdown.vs_fpm:.0f} fpm",
         "Peak G": f"{touchdown.g:.2f} g",
@@ -35,6 +38,8 @@ def landing_detail_html(touchdown: Touchdown, previous: Touchdown | None) -> str
     if touchdown.runway:
         values["Touchdown point"] = f"RW{touchdown.runway} {touchdown.point_text}"
         values["Centreline"] = touchdown.centre_text
+    if touchdown.crab is not None:
+        values["Crab"] = touchdown.crab_text
     cell = 'style="padding: 2px 8px"'
     rows = []
     for name, points, out_of in touchdown.parts:
@@ -76,6 +81,8 @@ def landing_detail_html(touchdown: Touchdown, previous: Touchdown | None) -> str
         extras.append(f"Bank {touchdown.bank:+.1f}°")
     if touchdown.bounces:
         extras.append(touchdown.bounces_text)
+    if touchdown.wind_text:
+        extras.append(f"Wind {touchdown.wind_text}")
     return (
         f"{head}<table>{''.join(rows)}</table>"
         f"<div>At touchdown: {' · '.join(extras)}</div>"

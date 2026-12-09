@@ -118,9 +118,23 @@ class Plan:
             groundspeed=value(location.GROUNDSPEED_DREF),
             q=value(touchdown_drefs.Q_DREF),
             qrad=value(touchdown_drefs.QRAD_DREF),
+            heading=value(touchdown_drefs.HEADING_DREF),
+            track=value(touchdown_drefs.TRACK_DREF),
+            wind_dir=self._wind_true(),
+            wind_kt=value(touchdown_drefs.WIND_KT_DREF),
         )
         if touchdown and self._on_touchdown:
             self._on_touchdown(touchdown, value(location.HEADING_DREF))
+
+    def _wind_true(self) -> float | None:
+        """The wind's magnetic direction turned true by the heading's
+        magnetic variation"""
+        value = self._drefs.get_dref_value
+        wind = value(touchdown_drefs.WIND_DIR_DREF)
+        psi, mag_psi = value(touchdown_drefs.HEADING_DREF), value(location.MAG_HEADING_DREF)
+        if None in (wind, psi, mag_psi):
+            return None
+        return (wind + psi - mag_psi) % 360
 
     async def _init(self):
         await self._rest._init()

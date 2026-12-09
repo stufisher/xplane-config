@@ -6,13 +6,15 @@ from typing import Optional
 
 import httpx
 
+from .paths import CACHE_DIR
+
 logger = logging.getLogger(__name__)
 
 # OpenFlights lists the city each airport serves, as a departure board shows it
 OPENFLIGHTS_URL = (
     "https://raw.githubusercontent.com/jpatokal/openflights/master/data/airports.dat"
 )
-DEFAULT_PATH = os.path.expanduser("~/.cache/plan/openflights_airports.dat")
+DEFAULT_PATH = os.path.join(CACHE_DIR, "openflights_airports.dat")
 
 
 def download_missing(path: str = DEFAULT_PATH):
