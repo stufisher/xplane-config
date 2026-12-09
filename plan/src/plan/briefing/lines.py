@@ -27,6 +27,7 @@ class RouteLines:
         on_departure: Callable,
         on_approach: Callable,
         on_arrival: Callable,
+        on_depart_here: Callable,
     ):
         self._plan = plan
         self._generator = generator
@@ -36,6 +37,7 @@ class RouteLines:
         self._on_departure = on_departure
         self._on_approach = on_approach
         self._on_arrival = on_arrival
+        self._on_depart_here = on_depart_here
         self._dep = None
         self._dep_rwy = None
         self._dep_tip = None
@@ -57,6 +59,10 @@ class RouteLines:
             # Bold marks the labels with a hover tooltip
             with ui.row().classes("w-full gap-x-1 gap-y-0"):
                 self._dep = ui.label("")
+                here = ui.button(icon="my_location", on_click=self._on_depart_here).props(
+                    "flat round dense size=xs"
+                )
+                here.tooltip("Local flight from the airport and runway the aircraft is on")
                 # Red when the wind favours another runway; a
                 # click shows the takeoff and lets another
                 # runway and SID be chosen
@@ -153,6 +159,9 @@ class RouteLines:
             return
         self._update_departure()
         plan = self._in_use.shown()
+        if not plan.ADES:
+            self._show_no_arrival()
+            return
         _, (arr_start, app, des_rwy, arr_end) = plan_detail(plan)
         # Diverting, the line names the diversion airport in the divert colour
         if self._divert_target():
@@ -182,3 +191,13 @@ class RouteLines:
             self._arr_changed_tip.set_text(
                 f"Changed for the weather, in plan only\nPlanned: {start} {app} · {rwy}"
             )
+
+    def _show_no_arrival(self):
+        """A local flight, until it diverts somewhere"""
+        self._arr.set_text("ARR no destination")
+        self._arr.style("color: inherit")
+        self._app.set_text("")
+        self._app_tip.set_text("")
+        self._des_rwy.set_text("")
+        self._arr_end.set_text("")
+        self._arr_changed.set_visibility(False)

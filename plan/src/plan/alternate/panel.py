@@ -68,7 +68,7 @@ class AlternatePanel:
         """The alternate picked for the current plan, else the nearest
         suitable one"""
         plan = self._plan.current
-        if not plan:
+        if not plan or not plan.ADES:
             return None
         picked = self._picks.get(plan.file_path)
         if picked:
@@ -96,6 +96,13 @@ class AlternatePanel:
         changes or force is set, as when the weather changes"""
         plan = self._plan.current
         if not plan:
+            return
+        if not plan.ADES:
+            # A local flight has nothing to find alternates for
+            self._found_for = None
+            self._alternates = []
+            self.update_line()
+            self._on_change()
             return
         if not force and self._found_for == plan.ADES:
             return

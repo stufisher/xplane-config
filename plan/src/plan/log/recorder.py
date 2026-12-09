@@ -6,7 +6,7 @@ import logging
 from typing import Callable
 
 from ..checklist import phase
-from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, lined_up_runway
+from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, airport_here
 from ..checklist.model import dref_key
 from ..core.feature import BaseFeature
 from ..core.location import ALTITUDE_DREF, LAT_DREF, LON_DREF
@@ -72,6 +72,7 @@ class FlightRecorder(BaseFeature):
         planned_route: Callable,
         checklist_audit: Callable[[], list[dict]],
         store: FlightStore | None = None,
+        departed_elsewhere: Callable[[str, str], None] | None = None,
     ):
         self._plan = plan
         self._generator = generator
@@ -87,6 +88,9 @@ class FlightRecorder(BaseFeature):
         # (ground distance nm, mean tailwind kt) of the planned route
         self._planned_route = planned_route
         self._checklist_audit = checklist_audit
+        # Called with (ICAO, runway 27L) for a takeoff roll away from the
+        # plan's departure, to switch to a local flight from there
+        self._departed_elsewhere = departed_elsewhere
         # Whether the flight's checklist is still being followed at the stand
         self._auditing = False
         self.store = store or FlightStore()
@@ -146,8 +150,7 @@ class FlightRecorder(BaseFeature):
         flight.cruise_fl = fl
         flight.alternate = self._alternate()
         route = self._planned_route()
-        if route:
-            flight.planned_nm, flight.planned_tailwind_kt = route
+        flight.planned_nm, flight.planned_tailwind_kt = route if route else (None, None)
 
     def _metar(self, icao) -> str | None:
         metar = self._plan.weather.metar(icao) if icao else None
@@ -226,9 +229,7 @@ class FlightRecorder(BaseFeature):
             if not s.on_ground:
                 self._airborne()
             elif s.groundspeed_kt > phase.ROLL_KT:
-                runway = lined_up_runway(self._plan, self._generator)
-                if runway:
-                    self._flight.dep_runway = runway
+                self._takeoff_roll()
         elif stage == OFF and s.on_ground and s.groundspeed_kt < phase.STOPPED_KT:
             # Stopped without a landing from the touchdown monitor
             self._landed(None)
@@ -243,6 +244,27 @@ class FlightRecorder(BaseFeature):
             self._stage = IN
             self._save()
             logger.info("Flight log: on-block")
+
+    def _takeoff_roll(self):
+        """The runway rolled on; at another airport than the plan's departure
+        the flight becomes a local flight from there"""
+        here = airport_here(self._plan, self._generator)
+        if not here or not here[1]:
+            return
+        icao, runway = here
+        flight = self._flight
+        flight.dep_runway = runway
+        if icao == flight.dep:
+            return
+        flight.dep = icao
+        flight.sid = flight.arr = flight.alternate = None
+        flight.block_planned_kg = flight.trip_planned_kg = None
+        flight.planned_nm = flight.planned_tailwind_kt = None
+        flight.dep_metar = self._metar(icao)
+        self._save()
+        logger.info(f"Flight log: departing {icao} {runway}, a local flight")
+        if self._departed_elsewhere:
+            self._departed_elsewhere(icao, runway)
 
     def _follow_divert(self, on_ground: bool):
         """Keeps the diversion while it's flown; stopping it in the air drops
@@ -368,7 +390,13 @@ class FlightRecorder(BaseFeature):
         flight.arr = flight.arr or (planned.ADES if planned else None)
         arrival = self._divert_arrival if flight.diverted_to else self._arrival()
         landed_at = touchdown.icao if touchdown else None
-        if landed_at and landed_at not in (flight.arr, flight.diverted_to):
+        if not flight.arr:
+            # A local flight arrives wherever it landed
+            flight.arr = landed_at or flight.diverted_to
+            if flight.arr != flight.diverted_to:
+                arrival = None
+            flight.diverted_to = None
+        elif landed_at and landed_at not in (flight.arr, flight.diverted_to):
             # Landed somewhere else than planned without the divert box, so
             # the arrival's procedures weren't flown
             flight.diverted_to = landed_at

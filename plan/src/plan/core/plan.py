@@ -4,7 +4,7 @@ import logging
 from nicegui import background_tasks
 
 from .apt import APT
-from .fms import FMS
+from .fms import FMS, Waypoint, airport_position
 from . import location
 from .location import Location
 from .rest import REST
@@ -159,6 +159,10 @@ class Plan:
     async def load_plan(self, file_path: str):
         self._plan = await self._fms.get_plan(file_path)
 
+    async def use_local_plan(self, icao: str, runway: str | None):
+        """Make a local flight from runway (RW27) at icao the current plan"""
+        self._plan = await self._fms.local_plan(icao, runway)
+
     async def with_fields(self, base, **fields):
         """A copy of base, the current plan or a copy of it, with other
         departure or arrival fields and their procedures; the current plan and
@@ -196,7 +200,7 @@ class Plan:
 
     @property
     def weather_des(self):
-        if not self._plan:
+        if not self._plan or not self._plan.ADES:
             return
         return self.weather.forecast(self._plan.ADES)
 
@@ -505,6 +509,10 @@ class Plan:
         """The aircraft from the sim; offline, the mock on the current plan,
         placed by PLAN_OFFLINE_AT"""
         waypoints = self._plan.waypoints if self._plan else []
+        if self._is_offline and self._plan and not waypoints:
+            # A local flight's mock sits at its departure airport
+            here = airport_position(self._plan.ADEP)
+            waypoints = [Waypoint(1, self._plan.ADEP, *here)] if here else []
         return Location.current(self._drefs.get_dref_value, waypoints, self._is_offline)
 
     async def shutdown(self):

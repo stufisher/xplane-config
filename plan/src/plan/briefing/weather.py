@@ -81,7 +81,11 @@ class WeatherBoxes:
             self._dep_time.set_text(f"{self._plan.current.ADEP} --:--")
             self._dep_weather.content = "N/A"
             self._dep_icons.set_text("")
-        if not self._divert_target():
+        if not self._divert_target() and not self._plan.current.ADES:
+            self._des_time.set_text("No destination")
+            self._des_weather.content = ""
+            self._des_icons.set_text("")
+        elif not self._divert_target():
             self._show_arrival_weather(
                 self._plan.current.ADES,
                 self._plan.weather_des,
