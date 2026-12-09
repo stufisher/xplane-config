@@ -145,7 +145,17 @@ class FlightLogDialog:
                 with ui.tab_panel(checklist).classes("p-0"):
                     _checklist(found)
             with tiles:
-                _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
+                tile_tabs = _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
+
+            def highlight(name):
+                for card, tab in tile_tabs:
+                    if tab.props["name"] == name:
+                        card.style(add=SELECTED_TILE_STYLE)
+                    else:
+                        card.style(remove=SELECTED_TILE_STYLE)
+
+            tabs.on_value_change(lambda e: highlight(e.value))
+            highlight(overview.props["name"])
 
             def delete():
                 self._store.delete(flight.id)
@@ -201,7 +211,7 @@ def _header(flight: Flight, board, dialog):
         ui.button(icon="close", on_click=dialog.close).props("flat round dense")
 
 
-def _tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
+def _card_tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
     """A headline figure with a caption above and a detail line under it; a
     click turns to its tab"""
     card = ui.card().props("flat bordered").classes("flex-1 gap-0 p-3")
@@ -227,22 +237,31 @@ def _difference(actual, planned, kg=True) -> tuple[str, str | None]:
     return text, WORSE_COLOUR if diff > 0 else BETTER_COLOUR
 
 
+# Marks the tiles of the open tab
+SELECTED_TILE_STYLE = "border-color: var(--q-primary); box-shadow: inset 0 0 0 1px var(--q-primary)"
+
+
 def _tiles(flight: Flight, go, overview, fuel, takeoff_landing, checklist):
     """Block, air, trip fuel, landing and checklist at a glance, each
-    turning to its tab"""
+    turning to its tab; returns (tile, tab) pairs"""
+    tiles = []
+
+    def _tile(*args, tab, **kwargs):
+        tiles.append((_card_tile(*args, on_click=lambda: go(tab), **kwargs), tab))
+
     _tile(
         "Block", _hm(flight.block_s),
         f"taxi {_hm(flight.taxi_out_s)} out · {_hm(flight.taxi_in_s)} in",
-        on_click=lambda: go(overview),
+        tab=overview,
     )
     _tile(
         "Air", _hm(flight.air_s), _v(flight.flown_nm, "{:.0f} nm flown", none=""),
-        on_click=lambda: go(overview),
+        tab=overview,
     )
     diff, colour = _difference(flight.trip_used_kg, flight.trip_planned_kg)
     _tile(
         "Trip fuel", _t(flight.trip_used_kg), f"plan {_t(flight.trip_planned_kg)} · {diff}", colour,
-        on_click=lambda: go(fuel),
+        tab=fuel,
     )
     touchdown = flight.touchdown
     if touchdown:
@@ -251,21 +270,22 @@ def _tiles(flight: Flight, go, overview, fuel, takeoff_landing, checklist):
             f"{touchdown.score}/100",
             f"{touchdown.vs_fpm:.0f} fpm · {touchdown.g:.2f} g",
             PART_COLOURS.get(touchdown.score_grade),
-            on_click=lambda: go(takeoff_landing),
+            tab=takeoff_landing,
         )
     else:
-        _tile("Landing", "-", on_click=lambda: go(takeoff_landing))
+        _tile("Landing", "-", tab=takeoff_landing)
     missed = flight.missed
     if missed is None:
-        _tile("Checklist", "-", on_click=lambda: go(checklist))
+        _tile("Checklist", "-", tab=checklist)
     elif missed:
-        _tile("Checklist", f"{missed} missed", "", NOTE_COLOUR, on_click=lambda: go(checklist))
+        _tile("Checklist", f"{missed} missed", "", NOTE_COLOUR, tab=checklist)
     else:
         unconfirmed = len(flight.checklist)
         _tile(
             "Checklist", "All done", f"{unconfirmed} not confirmed" if unconfirmed else "",
-            on_click=lambda: go(checklist),
+            tab=checklist,
         )
+    return tiles
 
 
 def _rows(rows):
@@ -426,8 +446,8 @@ def _checklist(found: list[dict] | None):
         return
     with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
         for status, colour, title in (
-            ("missed", NOTE_COLOUR, "Missed: the sim could have ticked these"),
-            ("unconfirmed", "grey", "Not confirmed: only a click ticks these"),
+            ("missed", NOTE_COLOUR, "Missed"),
+            ("unconfirmed", "grey", "Unconfirmed"),
         ):
             items = [f for f in found if f["status"] == status]
             if not items:
