@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 from typing import Callable
 
-from ..core.plan import AGL_DREF, ONGROUND_DREF, PUSHBACK_SUB
+from ..core.location import GROUNDSPEED_DREF
+from ..ground.drefs import PUSHBACK_SUB
+from ..touchdown.drefs import AGL_DREF, ONGROUND_DREF
 
 # Flight phases in order, the checklists' phase: values
 PHASES = [
@@ -25,7 +27,6 @@ DONE_BY_CHECKLIST = {"preflight", "before_start", "engine_start", "taxi"}
 # Ground phases that turn to line-up once the aircraft is on a departure runway
 LINEUP_FROM = {"engine_start", "taxi"}
 
-GROUNDSPEED_DREF = "sim/flightmodel/position/groundspeed,1"
 AP_PHASE_DREF = "AirbusFBW/APPhase,0"
 N2_DREFS = ["AirbusFBW/ENGN2Speed[0],2", "AirbusFBW/ENGN2Speed[1],2"]
 ENG_MODE_DREF = "AirbusFBW/ENGModeSwitch,2"

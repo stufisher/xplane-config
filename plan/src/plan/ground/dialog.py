@@ -19,22 +19,22 @@ class GroundDialog:
 
         def run(name):
             async def handler():
-                await self._plan.ground_command(name)
+                await self._plan.ground.command(name)
 
             return handler
 
         async def chocks_changed():
             if not following["on"] and chocks.value is not None:
-                await self._plan.set_chocks(chocks.value)
+                await self._plan.ground.set_chocks(chocks.value)
 
         async def power_changed():
-            state = self._plan.ground_state["ext_power"]
+            state = self._plan.ground.state["ext_power"]
             if not following["on"] and state is not None and power.value != state:
-                await self._plan.toggle_ext_power()
+                await self._plan.ground.toggle_ext_power()
 
         def refresh():
             """Switches and the tug status from the sim"""
-            state = self._plan.ground_state
+            state = self._plan.ground.state
             following["on"] = True
             for switch, key in ((chocks, "chocks"), (power, "ext_power")):
                 if state[key] is not None and switch.value != state[key]:

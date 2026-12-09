@@ -63,7 +63,7 @@ class FuelPanel:
     def fuel_plan(self, remaining_nm=None) -> FuelPlan | None:
         """Fuel for the current plan, or for remaining_nm of it, at the sim's
         ZFW; None without a ZFW, cruise level or route"""
-        zfw = self._plan.zfw_kg
+        zfw = self._plan.loading.zfw_kg
         fl = self.cruise_fl()
         if not self.route or not zfw or not fl:
             return None
@@ -84,7 +84,7 @@ class FuelPanel:
         """FUEL line: on the ground fuel on board against the block, fuel on
         board red when short of it less taxi; in flight the fuel expected at
         the destination, red when short of alternate and final reserve"""
-        fob = self._plan.fuel_kg
+        fob = self._plan.loading.fuel_kg
         plan = self.fuel_plan()
         block = f"BLOCK {plan.block:.1f}t" if plan and plan.block is not None else "BLOCK -"
         if fob is None:

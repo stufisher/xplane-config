@@ -1,168 +1,45 @@
 import asyncio
-from dataclasses import dataclass
 import logging
 
-from nicegui import background_tasks, run as ng_run
+from nicegui import background_tasks
 
 from .apt import APT
 from .fms import FMS
-from . import offline
+from . import location
+from .location import Location
 from .rest import REST
 from .udp import UDP
 from .weather import WeatherSource
 from .xplane import XPlanePaths
+from ..fuel import drefs as fuel_drefs
+from ..fuel.loading import Loading
+from ..ground import drefs as ground_drefs
+from ..ground.services import GroundServices
 from ..takeoff.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
-from ..touchdown.touchdown import Touchdown, TouchdownMonitor
-from ..fuel.model import Tank, layout, tanks_from_sim
+from ..touchdown import drefs as touchdown_drefs
+from ..touchdown.touchdown import TouchdownMonitor
 
 logger = logging.getLogger(__name__)
 
-# Offline stand-ins: a typical A320neo takeoff weight, kg (MTOW 79,000),
-# CG, % MAC, mid trim chart, and fuel on board, kg
-OFFLINE_WEIGHT_KG = 65000
-OFFLINE_CG_MAC = 28.0
-OFFLINE_FUEL_KG = 5000
-# Offline stand-in tanks: (lateral position m, capacity kg, fore and aft
-# position m from the CG, negative forward) for the left outer and inner,
-# centre, and right inner and outer tanks. Capacities are approximately the
-# A320's; the positions are rough
-OFFLINE_TANKS = (
-    (-14.0, 691.0, 1.5),
-    (-7.0, 5436.0, -0.3),
-    (0.0, 6476.0, -1.0),
-    (7.0, 5436.0, -0.3),
-    (14.0, 691.0, 1.5),
-)
-# Offline stand-in metres per % MAC, not the A320's measured MAC
-OFFLINE_M_PER_PCT = 0.042
+TIME_DREF = "sim/time/zulu_time_sec,0"
+# GPWS LDG FLAP 3 switch, non zero when landing in CONF 3
+FLAP3_DREF = "AirbusFBW/GPWSSwitchArray[3],0"
+# The aircraft's own VLS for its current config, green dot, and the flap
+# lever, 0 clean to 1 FULL in quarters, as the flaps panel writes it
+VLS_DREF = "toliss_airbus/pfdoutputs/general/VLS_value,0"
+GREEN_DOT_DREF = "toliss_airbus/pfdoutputs/general/VGreenDot_value,0"
+FLAP_LEVER_DREF = "AirbusFBW/FlapLeverRatio,2"
+# Subscribed for Plan's own reads
+SUBSCRIPTIONS = [
+    TIME_DREF,
+    WEIGHT_DREF,
+    CG_DREF,
+    FLAP3_DREF,
+    VLS_DREF,
+    GREEN_DOT_DREF,
+    FLAP_LEVER_DREF,
+]
 
-# The tanks' total capacity, kg, each tank's share of it, lateral position,
-# m, and count
-TANK_CAPACITY_DREF = "sim/aircraft/weight/acf_m_fuel_tot"
-TANK_RATIO_DREF = "sim/aircraft/overflow/acf_tank_rat"
-TANK_X_DREF = "sim/aircraft/overflow/acf_tank_X"
-TANK_COUNT_DREF = "sim/aircraft/overflow/acf_num_tanks"
-TANK_Z_DREF = "sim/aircraft/overflow/acf_tank_Z"
-# CG and zero fuel CG, m from the sim's reference
-CG_Z_DREF = "sim/flightmodel2/misc/cg_offset_z,3"
-ZFW_CG_Z_DREF = "sim/flightmodel2/misc/zfw_cg_offset_z,3"
-# X-Plane's most fuel tanks; each tank's contents is subscribed as an array
-# element
-MAX_TANKS = 9
-# ToLiss's own tank contents, kg, in the same tank order as m_fuel. Loading
-# writes these: ToLiss keeps m_fuel in step with them and only takes part
-# of a write to m_fuel itself, so they also give the fuel on board
-TOLISS_TANKS_DREF = "toliss_airbus/fuelTankContent_kgs"
-TOLISS_TANK_DREFS = [f"{TOLISS_TANKS_DREF}[{i}],0" for i in range(MAX_TANKS)]
-TANK_CAPACITY_SUB = TANK_CAPACITY_DREF + ",0"
-TANK_COUNT_SUB = TANK_COUNT_DREF + ",0"
-# ToLiss passenger count and their spread front to back; written, they take
-# effect with the SetWeightAndCG command
-PAX_DREF = "AirbusFBW/NoPax"
-PAX_DISTRIB_DREF = "AirbusFBW/PaxDistrib"
-SET_WEIGHT_CG_CMD = "AirbusFBW/SetWeightAndCG"
-PAX_SUB = PAX_DREF + ",0"
-PAX_DISTRIB_SUB = PAX_DISTRIB_DREF + ",2"
-# ToLiss hold cargo, kg, applied with SetWeightAndCG like the passengers
-FWD_CARGO_DREF = "AirbusFBW/FwdCargo"
-AFT_CARGO_DREF = "AirbusFBW/AftCargo"
-FWD_CARGO_SUB = FWD_CARGO_DREF + ",0"
-AFT_CARGO_SUB = AFT_CARGO_DREF + ",0"
-# Ground services: ToLiss's chocks and external power, and whether a
-# pushback tug is attached
-CHOCKS_DREF = "AirbusFBW/Chocks"
-CHOCKS_SUB = CHOCKS_DREF + ",2"
-EXT_POWER_SUB = "AirbusFBW/EnableExternalPower,2"
-PUSHBACK_SUB = "sim/aircraft/overflow/pushback_attached,0"
-EXT_POWER_TOGGLE_CMD = "toliss_airbus/elec_ground_power/toggle"
-# Ground service commands by name
-GROUND_COMMANDS = {
-    "jetway": "sim/ground_ops/jetway",
-    "service": "sim/ground_ops/service_plane",
-    "doors_open": "toliss_airbus/door_commands/all_to_mode_open",
-    "doors_auto": "toliss_airbus/door_commands/all_to_mode_auto",
-    "doors_close": "toliss_airbus/door_commands/all_to_mode_close",
-    "pushback_auto": "toliss_airbus/iscsinterface/startPushBack",
-    "pushback_straight": "sim/ground_ops/pushback_straight",
-    "pushback_left": "sim/ground_ops/pushback_left",
-    "pushback_right": "sim/ground_ops/pushback_right",
-    "pushback_stop": "sim/ground_ops/pushback_stop",
-    "deice_quick": "toliss_airbus/iscsinterface/quickDeice",
-    "deice_animated": "toliss_airbus/iscsinterface/animatedDeice",
-    "iscs": "toliss_airbus/iscs_open",
-}
-# Offline stand-in passengers, spread and hold cargo, kg
-OFFLINE_PAX = 150
-OFFLINE_PAX_DISTRIB = 0.5
-OFFLINE_FWD_CARGO = 1000
-OFFLINE_AFT_CARGO = 1500
-# Offline stand-in ZFWCG, % MAC
-OFFLINE_ZFWCG_MAC = 27.0
-# The CG has to move this far, % MAC, to measure the MAC length from it
-MAC_SAMPLE_PCT = 0.2
-# MAC lengths outside this are taken as a bad measurement, m
-MAC_RANGE_M = (1.0, 10.0)
-
-
-class OfflineValues:
-    """The sim's datarefs with the weight and CG mocked, for --offline"""
-
-    def __init__(self, drefs):
-        self._drefs = drefs
-
-    def get_dref_value(self, dref):
-        if isinstance(dref, list):
-            return [self.get_dref_value(d) for d in dref]
-        if dref == WEIGHT_DREF:
-            return OFFLINE_WEIGHT_KG
-        if dref == CG_DREF:
-            return OFFLINE_CG_MAC
-        return self._drefs.get_dref_value(dref)
-
-# Sampled at 20 Hz for the landing measures; "name,precision,hz"
-ONGROUND_DREF = "sim/flightmodel/failures/onground_any,2,20"
-ALL_DOWN_DREF = "sim/flightmodel/failures/onground_all,0,20"
-VS_DREF = "sim/flightmodel/position/vh_ind_fpm,0,20"
-G_DREF = "sim/flightmodel2/misc/gforce_normal,2,20"
-# Height above ground, m
-AGL_DREF = "sim/flightmodel/position/y_agl,2,20"
-# Pitch rate, deg/s and rad/s
-Q_DREF = "sim/flightmodel/position/Q,2,20"
-QRAD_DREF = "sim/flightmodel/position/Qrad,3,20"
-PITCH_DREF = "sim/flightmodel/position/theta,1,20"
-BANK_DREF = "sim/flightmodel/position/phi,1,20"
-
-
-@dataclass
-class Location:
-    latitude: float
-    longitude: float
-    elevation: float
-    theta: float
-    phi: float
-    psi: float
-    # m/s
-    groundspeed: float | None = None
-    mag_psi: float | None = None
-    # Captain's altimeter, ft, with its baro setting
-    indicated_ft: float | None = None
-    # Any wheel on the ground
-    on_ground: bool = False
-
-    @property
-    def altitude_ft(self):
-        """The altitude the pilot flies: the altimeter, or above sea level
-        until the sim sends it"""
-        if self.indicated_ft is not None:
-            return self.indicated_ft
-        return (self.elevation or 0) * 3.28084
-
-    @property
-    def variation(self):
-        """Magnetic minus true heading, degrees; 0 until both are known"""
-        if self.mag_psi is None or self.psi is None:
-            return 0.0
-        return (self.mag_psi - self.psi + 180) % 360 - 180
 
 
 class Plan:
@@ -178,7 +55,6 @@ class Plan:
         on_touchdown: callable = None,
         rest_port: int = 8086,
     ):
-        self._is_offline = is_offline
         self._fms = FMS(apt, paths)
         # MCDU input and display always go through REST
         self._rest = REST(host, on_drefs_changed=self.on_drefs_changed, port=rest_port)
@@ -194,153 +70,67 @@ class Plan:
         self._drefs = self._rest if rest_drefs else self.udp
         self.weather = WeatherSource(paths.real_weather)
         self._plan = None
-        # Offline, a typical aircraft's weight and CG stand in for the sim's
-        self._values = OfflineValues(self._drefs) if is_offline else self._drefs
-        self._to = TOCalculator(self._values, apt, self.weather.sim)
+        # Offline, a typical aircraft stands in for the sim
+        self._is_offline = is_offline
+        self.ground = GroundServices.create(is_offline, self._drefs, self._rest)
+        self.loading = Loading.create(
+            is_offline, self._drefs, self._rest, lambda: self.on_ground
+        )
+        self._to = TOCalculator(self.loading.values, apt, self.weather.sim)
         # Latest takeoff calculation, None until PERF has been calculated
         self.takeoff: FlexVSpeeds | None = None
 
-        self._time_dref = "sim/time/zulu_time_sec,0"
         # Subscribed for other features, e.g. the checklist's conditions
         self._extra_drefs: list[str] = []
         # Key -> the subscribed key with a rate it is read through
         self._read_as: dict[str, str] = {}
-        self._location_drefs = [
-            "sim/flightmodel/position/latitude,5",
-            "sim/flightmodel/position/longitude,5",
-            "sim/flightmodel/position/elevation,1",
-            PITCH_DREF,
-            BANK_DREF,
-            "sim/flightmodel/position/psi,1",
-            "sim/flightmodel/position/groundspeed,1",
-            "sim/flightmodel/position/mag_psi,1",
-            "sim/cockpit2/gauges/indicators/altitude_ft_pilot,0",
-            ONGROUND_DREF,
-        ]
-        # Gross weight, kg, for approach speeds
-        self._weight_dref = WEIGHT_DREF
-        # GPWS LDG FLAP 3 switch, non zero when landing in CONF 3
-        self._flap3_dref = "AirbusFBW/GPWSSwitchArray[3],0"
-        # The aircraft's own VLS for its current config, green dot, and the
-        # flap lever, 0 clean to 1 FULL in quarters, as the flaps panel writes it
-        self._vls_dref = "toliss_airbus/pfdoutputs/general/VLS_value,0"
-        self._green_dot_dref = "toliss_airbus/pfdoutputs/general/VGreenDot_value,0"
-        self._flap_lever_dref = "AirbusFBW/FlapLeverRatio,2"
         self._update_time = update_time
         self._update_location = update_location
         self._on_touchdown = on_touchdown
         self._touchdown = TouchdownMonitor()
-        # The sim's fuel tanks, read once when first needed
-        self._tanks: list[Tank] | None = None
-        self._tanks_key = None
-        # Offline stand-in chocks, external power and pushback
-        self._offline_ground = {"chocks": True, "ext_power": True, "pushback": False}
-        self._offline_payload = (
-            OFFLINE_PAX, OFFLINE_PAX_DISTRIB, OFFLINE_FWD_CARGO, OFFLINE_AFT_CARGO
-        )
-        # Metres per % MAC once measured, and the CG it is measured from
-        self._m_per_pct: float | None = None
-        self._mac_sample: tuple[float, float] | None = None
-        if is_offline:
-            self._tanks = [
-                Tank(i, x, capacity, z) for i, (x, capacity, z) in enumerate(OFFLINE_TANKS)
-            ]
-            fill = layout(self._tanks, OFFLINE_FUEL_KG)
-            self._offline_fuel = [fill[t.index] for t in self._tanks]
-        self._touchdown_drefs = {
-            ONGROUND_DREF, ALL_DOWN_DREF, VS_DREF, G_DREF, AGL_DREF, Q_DREF, QRAD_DREF
-        }
 
     def on_drefs_changed(self, drefs: dict[str, any]):
         for dref in drefs:
-            if dref == self._time_dref:
+            if dref == TIME_DREF:
                 if self._update_time:
                     self._update_time()
 
-            if dref in self._location_drefs:
+            if dref in location.SUBSCRIPTIONS:
                 if self._update_location:
                     self._update_location()
-        if self._touchdown_drefs.intersection(drefs):
+        if touchdown_drefs.TRIGGERS.intersection(drefs):
             self._check_touchdown()
-        if CG_DREF in drefs or CG_Z_DREF in drefs:
-            self._measure_mac()
-
-    def _measure_mac(self):
-        """Metres per % MAC, from the CG moving in both m and % MAC as fuel
-        changes; kept once measured"""
-        mac = self._drefs.get_dref_value(CG_DREF)
-        z = self._drefs.get_dref_value(CG_Z_DREF)
-        if mac is None or z is None:
-            return
-        if self._mac_sample is None:
-            self._mac_sample = (z, mac)
-            return
-        z0, mac0 = self._mac_sample
-        if abs(mac - mac0) < MAC_SAMPLE_PCT:
-            return
-        m_per_pct = (z - z0) / (mac - mac0)
-        self._mac_sample = (z, mac)
-        if MAC_RANGE_M[0] <= abs(m_per_pct * 100) <= MAC_RANGE_M[1]:
-            self._m_per_pct = m_per_pct
-            logger.info(f"MAC length measured as {abs(m_per_pct * 100):.2f} m")
-        else:
-            logger.info(
-                f"MAC: rejected {abs(m_per_pct * 100):.2f} m, CG {mac0}% -> {mac}% "
-                f"MAC, {z0} -> {z} m"
-            )
+        self.loading.on_drefs_changed(drefs)
 
     def _check_touchdown(self):
         """Hand a finished landing to on_touchdown with the aircraft's track"""
         value = self._drefs.get_dref_value
         touchdown = self._touchdown.update(
-            value(ONGROUND_DREF),
-            value(ALL_DOWN_DREF),
-            value(VS_DREF),
-            value(G_DREF),
-            value(AGL_DREF),
-            value("sim/flightmodel/position/latitude,5"),
-            value("sim/flightmodel/position/longitude,5"),
-            pitch=value(PITCH_DREF),
-            bank=value(BANK_DREF),
-            groundspeed=value("sim/flightmodel/position/groundspeed,1"),
-            q=value(Q_DREF),
-            qrad=value(QRAD_DREF),
+            value(touchdown_drefs.ONGROUND_DREF),
+            value(touchdown_drefs.ALL_DOWN_DREF),
+            value(touchdown_drefs.VS_DREF),
+            value(touchdown_drefs.G_DREF),
+            value(touchdown_drefs.AGL_DREF),
+            value(location.LAT_DREF),
+            value(location.LON_DREF),
+            pitch=value(touchdown_drefs.PITCH_DREF),
+            bank=value(touchdown_drefs.BANK_DREF),
+            groundspeed=value(location.GROUNDSPEED_DREF),
+            q=value(touchdown_drefs.Q_DREF),
+            qrad=value(touchdown_drefs.QRAD_DREF),
         )
         if touchdown and self._on_touchdown:
-            self._on_touchdown(touchdown, value("sim/flightmodel/position/psi,1"))
+            self._on_touchdown(touchdown, value(location.HEADING_DREF))
 
     async def _init(self):
         await self._rest._init()
         self._drefs.set_subscribed_drefs(self._merged(
-            self._location_drefs
-            + [
-                self._time_dref,
-                self._weight_dref,
-                self._flap3_dref,
-                self._vls_dref,
-                self._green_dot_dref,
-                self._flap_lever_dref,
-                CG_DREF,
-                CG_Z_DREF,
-                *self._extra_drefs,
-                ZFW_CG_Z_DREF,
-                TANK_CAPACITY_SUB,
-                TANK_COUNT_SUB,
-                PAX_SUB,
-                PAX_DISTRIB_SUB,
-                FWD_CARGO_SUB,
-                AFT_CARGO_SUB,
-                CHOCKS_SUB,
-                EXT_POWER_SUB,
-                PUSHBACK_SUB,
-                VS_DREF,
-                G_DREF,
-                AGL_DREF,
-                ALL_DOWN_DREF,
-                Q_DREF,
-                QRAD_DREF,
-            ]
-            + TOLISS_TANK_DREFS
+            SUBSCRIPTIONS
+            + location.SUBSCRIPTIONS
+            + fuel_drefs.SUBSCRIPTIONS
+            + ground_drefs.SUBSCRIPTIONS
+            + touchdown_drefs.SUBSCRIPTIONS
+            + self._extra_drefs
         ))
         background_tasks.create(self._drefs.socket_client())
 
@@ -580,7 +370,7 @@ class Plan:
         as self.takeoff; None, logged, without the weight, CG, weather or
         runway it needs"""
         self.takeoff = None
-        if self._values.get_dref_value(WEIGHT_DREF) is None:
+        if self.weight_kg is None:
             logger.error("TO Invalid, no weight from the sim")
             return None
         trim, cg_out_of_range = await self._to.calc_trim()
@@ -654,35 +444,12 @@ class Plan:
 
     @property
     def time(self):
-        seconds = self._drefs.get_dref_value("sim/time/zulu_time_sec,0")
-        return seconds
+        return self._drefs.get_dref_value(TIME_DREF)
 
     @property
     def weight_kg(self):
         """Gross weight, kg, None until the sim sends it"""
-        return self._values.get_dref_value(self._weight_dref)
-
-    @property
-    def fuel_kg(self):
-        """Fuel on board, kg, the ToLiss tanks' total; None until the sim
-        sends them"""
-        if self._is_offline:
-            return sum(self._offline_fuel)
-        contents = self._drefs.get_dref_value(TOLISS_TANK_DREFS)
-        if all(c is None for c in contents):
-            return None
-        return sum(c or 0 for c in contents)
-
-    @property
-    def zfw_kg(self):
-        """Zero fuel weight, kg: gross weight less fuel, None until the sim
-        sends both; offline, the stand-in weight less the stand-in fuel"""
-        if self._is_offline:
-            return OFFLINE_WEIGHT_KG - OFFLINE_FUEL_KG
-        weight, fuel = self.weight_kg, self.fuel_kg
-        if weight is None or fuel is None:
-            return None
-        return weight - fuel
+        return self.loading.weight_kg
 
     def add_subscriptions(self, drefs: list[str]):
         """Subscribe these "name,precision" keys too; call before the sim
@@ -694,185 +461,22 @@ class Plan:
         return self._drefs.get_dref_value(self._read_as.get(dref, dref))
 
     @property
-    def cg_mac(self):
-        """The aircraft's CG with its fuel, % MAC, None until the sim sends it"""
-        return self._values.get_dref_value(CG_DREF)
-
-    def _to_mac(self, z):
-        """% MAC of a position z, m, from the CG's; None until the MAC length
-        is measured"""
-        mac = self._drefs.get_dref_value(CG_DREF)
-        cg_z = self._drefs.get_dref_value(CG_Z_DREF)
-        if None in (mac, cg_z, z) or not self._m_per_pct:
-            return None
-        return mac + (z - cg_z) / self._m_per_pct
-
-    @property
-    def zfwcg_mac(self):
-        """Zero fuel CG, % MAC; None until the MAC length is measured, as
-        loading or unloading fuel does. Offline a stand-in"""
-        if self._is_offline:
-            return OFFLINE_ZFWCG_MAC
-        return self._to_mac(self._drefs.get_dref_value(ZFW_CG_Z_DREF))
-
-    def cg_preview(self, contents: list[float], wanted: dict[int, float]):
-        """Estimated CG, % MAC, once the tanks hold wanted (index -> kg)
-        instead of contents; None until the MAC length is measured. Offline
-        from the stand-in tanks, the CG at 0 m and OFFLINE_M_PER_PCT"""
-        weight = self.weight_kg
-        cg_z = 0.0 if self._is_offline else self._drefs.get_dref_value(CG_Z_DREF)
-        if weight is None or cg_z is None or not self._tanks:
-            return None
-        z = {t.index: t.z for t in self._tanks}
-        changes = {
-            i: kg - (contents[i] if i < len(contents) else 0) for i, kg in wanted.items()
-        }
-        moment = weight * cg_z + sum(kg * z.get(i, 0.0) for i, kg in changes.items())
-        new_weight = weight + sum(changes.values())
-        if new_weight <= 0:
-            return None
-        if self._is_offline:
-            return self.cg_mac + moment / new_weight / OFFLINE_M_PER_PCT
-        return self._to_mac(moment / new_weight)
-
-    @property
     def on_ground(self) -> bool:
         """Any wheel on the ground; offline, as PLAN_OFFLINE_AT places it"""
-        if self._is_offline:
-            return offline.mode() == offline.GATE
-        return bool(self._drefs.get_dref_value(ONGROUND_DREF))
-
-    async def fuel_tanks(self) -> tuple[list[Tank], list[float]] | None:
-        """The tanks that hold fuel and every tank's fuel, kg, or offline
-        stand-ins; None until the sim sends them. The layout is the
-        aircraft's, so it is read over REST, again only when the subscribed
-        capacity or tank count changes"""
-        if self._is_offline:
-            return self._tanks, list(self._offline_fuel)
-        value = self._drefs.get_dref_value
-        capacity, count = value(TANK_CAPACITY_SUB), value(TANK_COUNT_SUB)
-        if capacity is None or count is None:
-            return None
-        layout_key = (capacity, count)
-        if self._tanks is None or layout_key != self._tanks_key:
-            ratios = await self._rest.get_dataref(TANK_RATIO_DREF)
-            if not ratios:
-                return None
-            xs = await self._rest.get_dataref(TANK_X_DREF)
-            zs = await self._rest.get_dataref(TANK_Z_DREF)
-            self._tanks = tanks_from_sim(capacity, ratios, xs or [], int(count), zs or [])
-            self._tanks_key = layout_key
-        contents = [c or 0 for c in value(TOLISS_TANK_DREFS)]
-        return self._tanks, contents
-
-    async def payload(self) -> tuple[float, float, float, float] | None:
-        """(passengers, their spread front to back, forward and aft hold
-        cargo) from ToLiss, offline stand-ins; None until the sim sends them"""
-        if self._is_offline:
-            return self._offline_payload
-        values = self._drefs.get_dref_value(
-            [PAX_SUB, PAX_DISTRIB_SUB, FWD_CARGO_SUB, AFT_CARGO_SUB]
-        )
-        if None in values:
-            return None
-        # Logged to check the units and limits against ToLiss's loading page
-        logger.info(
-            "Payload: passengers {}, distribution {}, forward cargo {}, aft cargo {}".format(
-                *values
-            )
-        )
-        return tuple(values)
-
-    async def set_payload(self, count: int, distrib: float, fwd: float, aft: float) -> bool:
-        """Board count passengers spread by distrib and load fwd and aft
-        cargo, then have ToLiss apply them to its weight and CG; only on the
-        ground"""
-        if not self.on_ground:
-            logger.warning("Payload not changed in the air")
-            return False
-        if self._is_offline:
-            self._offline_payload = (count, distrib, fwd, aft)
-            return True
-        for dref, value in (
-            (PAX_DREF, count),
-            (PAX_DISTRIB_DREF, distrib),
-            (FWD_CARGO_DREF, fwd),
-            (AFT_CARGO_DREF, aft),
-        ):
-            await self._rest.set_dataref(dref, float(value))
-        await self._rest.execute_command(SET_WEIGHT_CG_CMD)
-        logger.info(
-            f"Payload set to passengers {count}, distribution {distrib}, "
-            f"forward cargo {fwd}, aft cargo {aft}"
-        )
-        return True
-
-    @property
-    def ground_state(self) -> dict[str, bool | None]:
-        """Chocks in, external power on and a pushback tug attached; None
-        until the sim sends each"""
-        if self._is_offline:
-            return dict(self._offline_ground)
-        value = self._drefs.get_dref_value
-        return {
-            name: None if v is None else bool(v)
-            for name, v in (
-                ("chocks", value(CHOCKS_SUB)),
-                ("ext_power", value(EXT_POWER_SUB)),
-                ("pushback", value(PUSHBACK_SUB)),
-            )
-        }
-
-    async def set_chocks(self, on: bool):
-        if self._is_offline:
-            self._offline_ground["chocks"] = on
-            return
-        await self._rest.set_dataref(CHOCKS_DREF, int(on))
-        logger.info(f"Chocks {'in' if on else 'removed'}")
-
-    async def toggle_ext_power(self):
-        if self._is_offline:
-            self._offline_ground["ext_power"] = not self._offline_ground["ext_power"]
-            return
-        await self._rest.execute_command(EXT_POWER_TOGGLE_CMD)
-        logger.info("External power toggled")
-
-    async def ground_command(self, name: str):
-        """Run one of GROUND_COMMANDS; offline only logged"""
-        command = GROUND_COMMANDS[name]
-        logger.info(f"Ground services: {command}")
-        if self._is_offline:
-            if name.startswith("pushback"):
-                self._offline_ground["pushback"] = name != "pushback_stop"
-            return
-        await self._rest.execute_command(command)
-
-    async def set_fuel(self, contents: dict[int, float]) -> bool:
-        """Write each tank's fuel, kg, by index; only on the ground"""
-        if not self.on_ground:
-            logger.warning("Fuel not changed in the air")
-            return False
-        if self._is_offline:
-            for index, kg in contents.items():
-                self._offline_fuel[index] = kg
-            return True
-        for index, kg in contents.items():
-            await self._rest.set_dataref(f"{TOLISS_TANKS_DREF}[{index}]", round(kg, 1))
-        logger.info(f"Fuel set to {sum(contents.values()):.0f} kg")
-        return True
+        return location.on_ground(self._drefs.get_dref_value, self._is_offline)
 
     @property
     def landing_conf(self):
         """Landing config for VLS: "3" with LDG FLAP 3 on, else FULL"""
-        return "3" if self._drefs.get_dref_value(self._flap3_dref) else "FULL"
+        return "3" if self._drefs.get_dref_value(FLAP3_DREF) else "FULL"
 
     @property
     def landing_vls(self):
         """The aircraft's VLS once the flap lever is in the landing config,
         None before then or until the sim sends it"""
-        lever = self._drefs.get_dref_value(self._flap_lever_dref)
+        lever = self._drefs.get_dref_value(FLAP_LEVER_DREF)
         landing_lever = 3 if self.landing_conf == "3" else 4
-        vls = self._drefs.get_dref_value(self._vls_dref)
+        vls = self._drefs.get_dref_value(VLS_DREF)
         if lever is None or round(lever * 4) != landing_lever or not vls:
             return None
         return vls
@@ -880,59 +484,14 @@ class Plan:
     @property
     def green_dot(self):
         """The aircraft's green dot speed, None until the sim sends it"""
-        return self._drefs.get_dref_value(self._green_dot_dref) or None
-
-    def _offline_location(self):
-        """The mock aircraft on the current plan, placed by PLAN_OFFLINE_AT"""
-        waypoints = self._plan.waypoints if self._plan else []
-        points = [(w.latitude, w.longitude) for w in waypoints]
-        elevations = [w.altitude or 0 for w in waypoints[:1] + waypoints[-1:]]
-        pos = offline.position(points, *elevations)
-        return Location(
-            latitude=pos.latitude,
-            longitude=pos.longitude,
-            elevation=pos.altitude_ft / 3.28084,
-            theta=0,
-            phi=0,
-            psi=pos.track,
-            groundspeed=pos.groundspeed_kt / 1.943844,
-            mag_psi=pos.track,
-            indicated_ft=pos.altitude_ft,
-            on_ground=pos.on_ground,
-        )
+        return self._drefs.get_dref_value(GREEN_DOT_DREF) or None
 
     @property
-    def location(self):
-        if self._is_offline:
-            return self._offline_location()
-
-        latitude = self._drefs.get_dref_value("sim/flightmodel/position/latitude,5")
-        longitude = self._drefs.get_dref_value("sim/flightmodel/position/longitude,5")
-        elevation = self._drefs.get_dref_value("sim/flightmodel/position/elevation,1")
-
-        theta = self._drefs.get_dref_value(PITCH_DREF)
-        phi = self._drefs.get_dref_value(BANK_DREF)
-        psi = self._drefs.get_dref_value("sim/flightmodel/position/psi,1")
-        groundspeed = self._drefs.get_dref_value("sim/flightmodel/position/groundspeed,1")
-        mag_psi = self._drefs.get_dref_value("sim/flightmodel/position/mag_psi,1")
-        indicated = self._drefs.get_dref_value(
-            "sim/cockpit2/gauges/indicators/altitude_ft_pilot,0"
-        )
-
-        return Location(
-            latitude=latitude,
-            longitude=longitude,
-            elevation=elevation,
-            theta=theta or 0,
-            phi=phi or 0,
-            psi=psi or 0,
-            groundspeed=groundspeed,
-            mag_psi=mag_psi,
-            indicated_ft=indicated,
-            on_ground=bool(
-                self._drefs.get_dref_value(ONGROUND_DREF)
-            ),
-        )
+    def location(self) -> Location:
+        """The aircraft from the sim; offline, the mock on the current plan,
+        placed by PLAN_OFFLINE_AT"""
+        waypoints = self._plan.waypoints if self._plan else []
+        return Location.current(self._drefs.get_dref_value, waypoints, self._is_offline)
 
     async def shutdown(self):
         logger.info("Plan: Shutdown")
