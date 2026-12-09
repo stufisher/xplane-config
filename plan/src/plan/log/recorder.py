@@ -23,6 +23,9 @@ LOCAL_TIME_DREF = "sim/time/local_time_sec,0"
 AP_DREFS = [dref_key("AirbusFBW/AP1Engage"), dref_key("AirbusFBW/AP2Engage")]
 # AP2 is only engaged with AP1 for an autoland
 AP2_DREF = AP_DREFS[1]
+# Seconds since ToLiss last reinitialised the aircraft, as loading a
+# situation does; the ISCS waypoint jump leaves it counting
+REINIT_DREF = "AirbusFBW/TimeSinceReinit_s,0"
 SUBSCRIPTIONS = [
     LOCAL_DATE_DREF,
     LOCAL_TIME_DREF,
@@ -31,6 +34,7 @@ SUBSCRIPTIONS = [
     *AUTOBRAKE_DREFS.values(),
     *ENG_ANTI_ICE_DREFS,
     IAS_DREF,
+    REINIT_DREF,
 ]
 # AirbusFBW/APPhase in a go-around
 AP_PHASE_GO_AROUND = 6
@@ -109,6 +113,11 @@ class FlightRecorder(BaseFeature):
         # the air, as either can go off between it and the touchdown report
         self._ap_on = None
         self._ap2_on = None
+        # TimeSinceReinit_s at the last update, to see it start again
+        self._reinit_s = None
+        # Whether the flight was joined in the air, so has nothing of the plan
+        # but its MCDU inputs
+        self._joined = False
 
     def _value(self, dref):
         return self._plan.dref_value(dref)
@@ -132,22 +141,28 @@ class FlightRecorder(BaseFeature):
     def _fob(self):
         return self._plan.loading.fuel_kg
 
-    def _start(self):
-        """A new flight, with the departure in use"""
+    def _start(self, joined=False):
+        """A new flight, with the departure in use; a flight joined in the air
+        takes only the MCDU inputs, as the plan may not be the one it flies,
+        and arrives wherever it lands"""
         self._auditing = False
         self._divert_arrival = None
         self._track_z = self._last_pos = self._ap_phase = self._ap_on = self._ap2_on = None
+        self._joined = joined
         flight = Flight(date=self._zulu_date())
-        self._fill_departure(flight)
-        self._fill_plan(flight)
+        if not joined:
+            self._fill_departure(flight)
+        self._fill_plan(flight, inputs_only=joined)
         self._flight = flight
 
-    def _fill_plan(self, flight: Flight):
+    def _fill_plan(self, flight: Flight, inputs_only=False):
         """What was planned: MCDU inputs, alternate and route"""
         flight_no, cost, fl = self._inputs()
         flight.flight_no = flight_no or None
         flight.cost_index = cost or None
         flight.cruise_fl = fl
+        if inputs_only:
+            return
         flight.alternate = self._alternate()
         route = self._planned_route()
         flight.planned_nm, flight.planned_tailwind_kt = route if route else (None, None)
@@ -189,6 +204,7 @@ class FlightRecorder(BaseFeature):
         s = phase.sample(self._value)
         if s is None:
             return
+        self._check_reinit()
         stage = self._stage
         if stage == IN and self._auditing:
             # The parking checklist is done at the stand, so it's followed
@@ -201,8 +217,9 @@ class FlightRecorder(BaseFeature):
             self._sample(s)
         if stage in (None, IN, ON) and not s.on_ground:
             # A flight joined in the air, or a touch-and-go, starts at takeoff
-            self._start()
-            self._airborne()
+            joined = stage != ON
+            self._start(joined)
+            self._airborne(joined)
         elif stage in (None, IN) and (s.pushback or s.groundspeed_kt > phase.TAXI_KT):
             self._start()
             fuel = self._fuel_plan()
@@ -244,6 +261,20 @@ class FlightRecorder(BaseFeature):
             self._stage = IN
             self._save()
             logger.info("Flight log: on-block")
+
+    def _check_reinit(self):
+        """A situation loaded ends the flight where it was; the next update
+        starts a new one, joined in the air when it loaded airborne"""
+        reinit = self._value(REINIT_DREF)
+        reloaded = reinit is not None and self._reinit_s is not None and reinit < self._reinit_s
+        self._reinit_s = reinit
+        if not reloaded or self._stage is None:
+            return
+        if self._stage in (OUT, OFF, ON):
+            self._save()
+            logger.info(f"Flight log: aircraft reinitialised, flight ended {self._stage}")
+        self._auditing = False
+        self._stage = None
 
     def _takeoff_roll(self):
         """The runway rolled on; at another airport than the plan's departure
@@ -346,13 +377,20 @@ class FlightRecorder(BaseFeature):
         self._ap_on = ap_on
         self._ap2_on = self._any_on([AP2_DREF])
 
-    def _airborne(self):
+    def _airborne(self, joined=False):
+        """Takeoff, or for a flight joined in the air where it was joined:
+        no takeoff weight or figures then, as there was no takeoff"""
         flight = self._flight
         flight.off_z = self._plan.time
         flight.fob_off_kg = self._fob()
+        flight.go_arounds = 0
+        if joined:
+            self._stage = OFF
+            self._save()
+            logger.info("Flight log: joined in the air")
+            return
         flight.tow_kg = self._plan.weight_kg
         flight.tocg_mac = self._plan.loading.cg_mac
-        flight.go_arounds = 0
         takeoff = self._plan.takeoff
         if takeoff:
             flight.to_flaps = takeoff.flaps
@@ -386,8 +424,9 @@ class FlightRecorder(BaseFeature):
             # A single autopilot flown to the ground
             flight.ap_off_ft = 0
         self._follow_divert(on_ground=True)
-        planned = self._route()
-        flight.arr = flight.arr or (planned.ADES if planned else None)
+        if not self._joined:
+            planned = self._route()
+            flight.arr = flight.arr or (planned.ADES if planned else None)
         arrival = self._divert_arrival if flight.diverted_to else self._arrival()
         landed_at = touchdown.icao if touchdown else None
         if not flight.arr:
@@ -400,6 +439,9 @@ class FlightRecorder(BaseFeature):
             # Landed somewhere else than planned without the divert box, so
             # the arrival's procedures weren't flown
             flight.diverted_to = landed_at
+            arrival = None
+        if self._joined and arrival and arrival.ADES != landed_at:
+            # Nor the plan's procedures when the landing wasn't placed at its arrival
             arrival = None
         if arrival:
             flight.arr_runway = _runway(arrival.DESRWY)
