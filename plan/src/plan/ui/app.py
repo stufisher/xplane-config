@@ -417,6 +417,8 @@ class UI:
 
         self._map.draw_route()
         self._map.fit_route()
+        # Offline the mock aircraft moves with the plan, with no sim to move it
+        self._map.update_location()
 
         route = []
         for waypoint in self._plan.current.waypoints:
