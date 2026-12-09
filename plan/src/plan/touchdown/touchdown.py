@@ -65,6 +65,9 @@ GOOD_CENTRE_FT, FAIR_CENTRE_FT = 10, 25
 # Crab at contact, deg: full points up to the first, half at the second,
 # none at the third
 GOOD_CRAB, FAIR_CRAB, MAX_CRAB = 2.0, 5.0, 10.0
+# Crab is scored only from this crosswind up, kt; below it holding the
+# centreline needs no de-crab
+CRAB_MIN_CROSS_KT = 5.0
 # Rough landing grades, fpm
 FIRM_FPM = 360
 HARD_FPM = 600
@@ -126,7 +129,7 @@ class Touchdown:
     @property
     def parts(self) -> list[tuple[str, float, int]]:
         """(measure, points, out of) for each part of the score; touchdown
-        point and centreline only on a known runway"""
+        point and centreline only on a known runway, crab only in a crosswind"""
         shares = {
             "Touchdown rate": _rate_points(self.vs_fpm) / 40,
             "Peak G": _g_points(self.g) / 20,
@@ -137,9 +140,16 @@ class Touchdown:
         if self.runway:
             shares["Touchdown point"] = _point_share(self.past_threshold_ft)
             shares["Centreline"] = _centre_share(self.off_centre_ft)
-        if self.crab is not None:
+        if self.crab_scored:
             shares["Crab"] = _crab_share(self.crab)
         return [(name, share * WEIGHTS[name], WEIGHTS[name]) for name, share in shares.items()]
+
+    @property
+    def crab_scored(self) -> bool:
+        """A crab was measured and the crosswind, when known, calls for a de-crab"""
+        if self.crab is None:
+            return False
+        return self.wind_cross_kt is None or abs(self.wind_cross_kt) >= CRAB_MIN_CROSS_KT
 
     @property
     def score(self) -> int:
