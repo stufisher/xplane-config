@@ -1,5 +1,6 @@
 """Flight log popup: past flights, each opening its details"""
 
+import json
 from types import SimpleNamespace as NS
 
 from metar import Metar
@@ -294,7 +295,8 @@ def _overview(flight: Flight, track: list[TrackPoint]):
         track_map.leaflet.classes("flex-1").style("min-height: 420px")
         track_map.show(_track_segments(flight, track))
         with ui.column().classes("flex-1 gap-0"):
-            _profile_chart(track)
+            chart = _profile_chart(track)
+    _link_hover(track_map, chart, track)
     _rows([
         ("Max altitude / GS", f"{_v(flight.max_alt_ft, '{:,.0f} ft')} / {_v(flight.max_gs_kt, '{:.0f} kt')}"),
         ("Go-arounds", _v(flight.go_arounds)),
@@ -447,6 +449,103 @@ def _track_segments(flight: Flight, track: list[TrackPoint]):
     return [("ENRT", points)]
 
 
+def _minutes(track: list[TrackPoint]) -> list[float]:
+    """Minutes since the first sample, across midnight"""
+    start = track[0].z
+    return [round(((p.z - start) % DAY_S) / 60, 1) for p in track]
+
+
+# Map pointer distance, in pixels, within which a track point is hovered
+HOVER_PX = 20
+
+# Links the map and chart in the browser, so hover follows the pointer
+# without a server round trip: the chart's axis pointer marks the point on
+# the map, and the track point nearest the map pointer shows its tooltip on
+# the chart. Waits for both to mount, as a map in a dialog inits first.
+LINK_HOVER_JS = """
+(mapId, chartId, points, minutes, colour, hoverPx) => {
+  const link = () => {
+    const map = getElement(mapId)?.map;
+    const chart = getElement(chartId)?.chart;
+    if (!map || !chart) return false;
+    if (map._trackHover) return true;
+    map._trackHover = true;
+    let marker = null;
+    const mark = (i) => {
+      if (i == null) {
+        marker?.remove();
+        marker = null;
+        return;
+      }
+      if (!marker) {
+        marker = L.circleMarker(points[i], {
+          radius: 6, color: "white", weight: 2, fillColor: colour, fillOpacity: 1, interactive: false,
+        }).addTo(map);
+      } else {
+        marker.setLatLng(points[i]);
+      }
+    };
+    const nearestMinute = (value) => {
+      let lo = 0, hi = minutes.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (minutes[mid] < value) lo = mid + 1; else hi = mid;
+      }
+      return lo > 0 && value - minutes[lo - 1] < minutes[lo] - value ? lo - 1 : lo;
+    };
+    chart.on("updateAxisPointer", (e) => {
+      const x = e.axesInfo?.find((a) => a.axisDim === "x");
+      mark(x ? nearestMinute(x.value) : null);
+    });
+    chart.on("globalout", () => mark(null));
+    let pending = null;
+    map.on("mousemove", (e) => {
+      if (pending) { pending = e; return; }
+      pending = e;
+      requestAnimationFrame(() => {
+        const at = pending.containerPoint;
+        pending = null;
+        let best = -1, bestDistance = hoverPx;
+        for (let i = 0; i < points.length; i++) {
+          const distance = at.distanceTo(map.latLngToContainerPoint(points[i]));
+          if (distance < bestDistance) { best = i; bestDistance = distance; }
+        }
+        if (best < 0) {
+          chart.dispatchAction({ type: "hideTip" });
+          mark(null);
+        } else {
+          chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: best });
+          mark(best);
+        }
+      });
+    });
+    map.on("mouseout", () => {
+      chart.dispatchAction({ type: "hideTip" });
+      mark(null);
+    });
+    return true;
+  };
+  let tries = 0;
+  const retry = () => { if (!link() && ++tries < 100) setTimeout(retry, 50); };
+  retry();
+}
+"""
+
+
+def _link_hover(track_map: RouteMap, chart: ui.echart, track: list[TrackPoint]):
+    """Hovering the map marks the point on the chart, and hovering the chart
+    marks it on the map; relinked each time the map inits"""
+    args = json.dumps([
+        track_map.leaflet.id,
+        chart.id,
+        [[p.lat, p.lon] for p in track],
+        _minutes(track),
+        ALT_COLOUR,
+        HOVER_PX,
+    ])[1:-1]
+    track_map.leaflet.on("init", lambda: ui.run_javascript(f"({LINK_HOVER_JS})({args})"))
+
+
 # Reference palette's dark-mode slots 1 to 4, validated on a dark surface
 ALT_COLOUR = "#338ced"
 IAS_COLOUR = "#e76624"
@@ -461,8 +560,7 @@ def _profile_chart(track: list[TrackPoint]):
     sample, on one chart: altitude on the left axis, speeds and fuel on the
     right, each axis in its series' colour; fuel and IAS only when the track
     has them"""
-    start = track[0].z
-    minutes = [round(((p.z - start) % DAY_S) / 60, 1) for p in track]
+    minutes = _minutes(track)
 
     def column(name, scale=1.0):
         values = (getattr(p, name) for p in track)
@@ -512,7 +610,7 @@ def _profile_chart(track: list[TrackPoint]):
         y_axes.append(axis("t", FUEL_COLOUR, "right", offset=48))
         series.append(line("FOB", column("fob_kg", 0.001), FUEL_COLOUR, 2))
         right += 48
-    ui.echart({
+    return ui.echart({
         "backgroundColor": "transparent",
         "animation": False,
         "grid": {"left": 56, "right": right, "top": 36, "bottom": 28},
