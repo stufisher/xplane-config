@@ -9,9 +9,10 @@ from nicegui import ui
 from ..briefing.weather import metar_summary
 from ..map.route_map import RouteMap
 from ..touchdown.score import landing_detail_html
+from ..touchdown.touchdown import share_grade
 from ..ui.style import BETTER_COLOUR, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
 from .recorder import MANUAL_APPROACH_FT
-from .store import DAY_S, Flight, FlightStore, TrackPoint
+from .store import DAY_S, Flight, FlightRow, FlightStore, Landing, TrackPoint
 
 
 def _hm(seconds) -> str:
@@ -56,10 +57,10 @@ def _route(flight: Flight, board) -> str:
     return text
 
 
-def _list_row(flight: Flight, board, open_detail):
+def _list_row(row: FlightRow, board, open_detail):
     """Two lines: flight and route with the landing score, then when, how
     long, trip fuel and missed checklist items"""
-    missed = flight.missed
+    flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         with ui.item_section():
             with ui.row().classes("w-full items-baseline no-wrap gap-2"):
@@ -67,10 +68,9 @@ def _list_row(flight: Flight, board, open_detail):
                     "text-subtitle2"
                 )
                 ui.space()
-                touchdown = flight.touchdown
-                if touchdown:
-                    ui.label(f"{touchdown.score}/100").style(
-                        f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
+                if row.score is not None:
+                    ui.label(f"{row.score}/100").style(
+                        f"color: {PART_COLOURS.get(share_grade(row.score, 100), 'inherit')}"
                     )
             with ui.row().classes("w-full items-baseline no-wrap gap-2 text-grey-6"):
                 ui.label(
@@ -98,6 +98,10 @@ def _breakdown(touchdown):
     dialog.open()
 
 
+# Flights listed per page
+PAGE_SIZE = 20
+
+
 class FlightLogDialog:
     def __init__(self, store: FlightStore, board):
         self._store = store
@@ -105,21 +109,39 @@ class FlightLogDialog:
         self._board = board
 
     def show(self):
-        flights = self._store.flights()
+        count = self._store.count()
+        pages = max(1, -(-count // PAGE_SIZE))
         with ui.dialog() as dialog, ui.card().classes("text-sm").style(
             "width: 720px; max-width: 95vw"
         ):
             with ui.row().classes("w-full items-center"):
                 ui.label("Flight log").classes("text-h6 flex-1")
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
-            if not flights:
+            if not count:
                 ui.label("No flights yet").classes("text-grey-6")
             else:
-                _totals(flights, lambda f, chart: self._detail(f, dialog, chart))
-            with ui.scroll_area().style("height: 70vh").classes("w-full"):
+                _totals(self._store, lambda flight_id, chart: self._detail(self._store.flight(flight_id), dialog, chart))
+
+            @ui.refreshable
+            def rows(page=1):
                 with ui.list().props("separator").classes("w-full"):
-                    for flight in flights:
-                        _list_row(flight, self._board, lambda f=flight: self._detail(f, dialog))
+                    for row in self._store.rows((page - 1) * PAGE_SIZE, PAGE_SIZE):
+                        _list_row(
+                            row, self._board,
+                            lambda i=row.flight.id: self._detail(self._store.flight(i), dialog),
+                        )
+
+            def turn(page):
+                rows.refresh(page)
+                scroll.scroll_to(percent=0)
+
+            with ui.scroll_area().style("height: 70vh").classes("w-full") as scroll:
+                rows()
+            if pages > 1:
+                with ui.row().classes("w-full justify-center"):
+                    ui.pagination(
+                        1, pages, direction_links=True, on_change=lambda e: turn(e.value)
+                    ).props("max-pages=7 boundary-numbers")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -217,49 +239,34 @@ def _header(flight: Flight, board, dialog):
         ui.button(icon="close", on_click=dialog.close).props("flat round dense")
 
 
-def _total(values):
-    """Sum of the known values; None when none are known"""
-    known = [v for v in values if v is not None]
-    return sum(known) if known else None
-
-
-def _totals(flights: list[Flight], open_detail):
+def _totals(store: FlightStore, open_detail):
     """The whole log at a glance: flights, time, distance, fuel, landings
-    and checklists; open_detail(flight, chart dialog) opens a flight from
+    and checklists; open_detail(flight id, chart dialog) opens a flight from
     the landings chart"""
-    dates = sorted(f.date for f in flights if f.date)
-    airports = {a for f in flights for a in (f.dep, f.diverted_to or f.arr) if a}
-    flown = _total(f.flown_nm for f in flights)
-    planned = _total(f.planned_nm for f in flights)
-    used = _total(f.trip_used_kg for f in flights)
-    diff, colour = _difference(used, _total(f.trip_planned_kg for f in flights if f.trip_used_kg is not None))
-    scores = [f.touchdown.score for f in flights if f.touchdown]
-    go_arounds = _total(f.go_arounds for f in flights) or 0
-    checked = [f for f in flights if f.missed is not None]
+    t = store.totals()
+    diff, colour = _difference(t.trip_used_kg, t.trip_planned_kg)
     with ui.grid(columns=3).classes("w-full gap-2"):
         _stat(
-            "Flights", str(len(flights)),
-            f"{len(airports)} airports · since {dates[0]}" if dates else f"{len(airports)} airports",
+            "Flights", str(t.flights),
+            f"{t.airports} airports · since {t.first_date}" if t.first_date else f"{t.airports} airports",
         )
-        _stat("Block", _hm(_total(f.block_s for f in flights)), f"air {_hm(_total(f.air_s for f in flights))}")
-        _stat(
-            "Flown", _v(flown, "{:,.0f} nm"), _v(planned, "{:,.0f} nm planned", none=""),
-        )
-        _stat("Trip fuel", _t(used), f"{diff} on plan", colour)
+        _stat("Block", _hm(t.block_s), f"air {_hm(t.air_s)}")
+        _stat("Flown", _v(t.flown_nm, "{:,.0f} nm"), _v(t.planned_nm, "{:,.0f} nm planned", none=""))
+        _stat("Trip fuel", _t(t.trip_used_kg), f"{diff} on plan", colour)
         _stat(
             "Landings",
-            f"{sum(scores) / len(scores):.0f}/100" if scores else "-",
+            _v(t.mean_score, "{:.0f}/100"),
             " · ".join(filter(None, [
-                f"best {max(scores)}" if scores else "",
-                f"{go_arounds} go-around{'s' if go_arounds != 1 else ''}",
+                _v(t.best_score, "best {}", none=""),
+                f"{t.go_arounds} go-around{'s' if t.go_arounds != 1 else ''}",
             ])),
-            on_click=(lambda: _landings_dialog(flights, open_detail)) if scores else None,
+            on_click=(lambda: _landings_dialog(store.landings(), open_detail)) if t.landings else None,
         )
         _stat(
             "Checklist",
-            f"{_total(f.missed for f in checked)} missed" if checked else "-",
-            f"{sum(1 for f in checked if not f.missed)} of {len(checked)} clean" if checked else "",
-            NOTE_COLOUR if checked and _total(f.missed for f in checked) else None,
+            f"{t.missed} missed" if t.checked else "-",
+            f"{t.clean} of {t.checked} clean" if t.checked else "",
+            NOTE_COLOUR if t.missed else None,
         )
 
 
@@ -281,13 +288,12 @@ def _stat(caption: str, value: str, detail: str = "", colour: str | None = None,
 LANDINGS_SHOWN = 25
 
 
-def _landings_dialog(flights: list[Flight], open_detail):
+def _landings_dialog(landed: list[Landing], open_detail):
     """Every scored landing, oldest first: the score as a bar in its grade's
     colour, with the descent rate and g at touchdown; the last
     LANDINGS_SHOWN at first, with a slider over the rest. Clicking a
     landing opens its flight."""
-    landed = sorted((f for f in flights if f.touchdown), key=lambda f: (f.date or "", f.out_z or f.off_z or 0))
-    labels = [f"{(f.date or '')[5:]}\n{f.dep or '?'}-{f.diverted_to or f.arr or '?'}" for f in landed]
+    labels = [f"{(l.date or '')[5:]}\n{l.dep or '?'}-{l.arr or '?'}" for l in landed]
 
     def axis(name, colour, position, offset=0, **more):
         return {
@@ -360,18 +366,18 @@ def _landings_dialog(flights: list[Flight], open_detail):
                     "itemStyle": {"color": AXIS_COLOUR},
                     "data": [
                         {
-                            "value": f.touchdown.score,
-                            "itemStyle": {"color": PART_COLOURS.get(f.touchdown.score_grade, AXIS_COLOUR)},
+                            "value": l.score,
+                            "itemStyle": {"color": PART_COLOURS.get(share_grade(l.score, 100), AXIS_COLOUR)},
                         }
-                        for f in landed
+                        for l in landed
                     ],
                     "label": {"show": True, "position": "top", "color": AXIS_COLOUR},
                 },
-                line("Descent fpm", [round(f.touchdown.vs_fpm) for f in landed], IAS_COLOUR, 1),
-                line("g", [round(f.touchdown.g, 2) for f in landed], GS_COLOUR, 2),
+                line("Descent fpm", [round(l.vs_fpm) for l in landed], IAS_COLOUR, 1),
+                line("g", [round(l.g, 2) for l in landed], GS_COLOUR, 2),
             ],
         }).style("width: 100%; height: 360px; cursor: pointer").on_point_click(
-            lambda e: open_detail(landed[e.data_index], dialog)
+            lambda e: open_detail(landed[e.data_index].flight_id, dialog)
         )
     dialog.on("hide", dialog.delete)
     dialog.open()
