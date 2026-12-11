@@ -6,6 +6,8 @@ from types import SimpleNamespace as NS
 from metar import Metar
 from nicegui import ui
 
+from ..approach.gate import Gate
+from ..approach.view import approach_part, gates_html
 from ..briefing.weather import metar_summary
 from ..map.route_map import RouteMap
 from ..touchdown.score import landing_detail_html
@@ -58,8 +60,9 @@ def _route(flight: Flight, board) -> str:
 
 
 def _list_row(row: FlightRow, board, open_detail):
-    """Two lines: flight and route with the landing score, then when, how
-    long, trip fuel and missed checklist items"""
+    """Two lines: flight and route with the landing score and whether its
+    last approach was stable, then when, how long, trip fuel and missed
+    checklist items"""
     flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         with ui.item_section():
@@ -68,6 +71,10 @@ def _list_row(row: FlightRow, board, open_detail):
                     "text-subtitle2"
                 )
                 ui.space()
+                if row.stable is not None:
+                    ui.label("Stable" if row.stable else "Unstable").style(
+                        f"color: {PART_COLOURS['good' if row.stable else 'fair']}"
+                    )
                 if row.score is not None:
                     ui.label(f"{row.score}/100").style(
                         f"color: {PART_COLOURS.get(share_grade(row.score, 100), 'inherit')}"
@@ -87,11 +94,13 @@ def _list_row(row: FlightRow, board, open_detail):
                     ui.label(f"{missed} missed").style(f"color: {NOTE_COLOUR}")
 
 
-def _breakdown(touchdown):
+def _breakdown(touchdown, gates: list[Gate]):
+    """The landing's score with its last approach's gates"""
+    last = [g for g in gates if g.approach == gates[-1].approach]
     with ui.dialog() as dialog, ui.card().classes("text-sm"):
         ui.label("Landing").classes("text-h6")
         # Built by landing_detail_html from escaped values
-        ui.html(landing_detail_html(touchdown, None), sanitize=False)
+        ui.html(landing_detail_html(touchdown, None, last), sanitize=False)
         with ui.row().classes("w-full justify-end"):
             ui.button("Close", on_click=dialog.close).props("flat")
     dialog.on("hide", dialog.delete)
@@ -166,8 +175,8 @@ class FlightLogDialog:
                     _overview(flight, self._store.track(flight.id))
                 with ui.tab_panel(fuel).classes("p-0"):
                     _fuel_and_load(flight)
-                with ui.tab_panel(takeoff_landing).classes("p-0"):
-                    _takeoff_and_landing(flight, self._board)
+                with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
+                    _takeoff_and_landing(flight, self._board, self._store.gates(flight.id))
                 with ui.tab_panel(checklist).classes("p-0"):
                     _checklist(found)
             with tiles:
@@ -258,6 +267,7 @@ def _totals(store: FlightStore, open_detail):
             _v(t.mean_score, "{:.0f}/100"),
             " · ".join(filter(None, [
                 _v(t.best_score, "best {}", none=""),
+                f"{t.stable_approaches}/{t.approaches} stable" if t.approaches else "",
                 f"{t.go_arounds} go-around{'s' if t.go_arounds != 1 else ''}",
             ])),
             on_click=(lambda: _landings_dialog(store.landings(), open_detail)) if t.landings else None,
@@ -364,13 +374,7 @@ def _landings_dialog(landed: list[Landing], open_detail):
                     "type": "bar",
                     "barMaxWidth": 32,
                     "itemStyle": {"color": AXIS_COLOUR},
-                    "data": [
-                        {
-                            "value": l.score,
-                            "itemStyle": {"color": PART_COLOURS.get(share_grade(l.score, 100), AXIS_COLOUR)},
-                        }
-                        for l in landed
-                    ],
+                    "data": [_landing_bar(l) for l in landed],
                     "label": {"show": True, "position": "top", "color": AXIS_COLOUR},
                 },
                 line("Descent fpm", [round(l.vs_fpm) for l in landed], IAS_COLOUR, 1),
@@ -381,6 +385,19 @@ def _landings_dialog(landed: list[Landing], open_detail):
         )
     dialog.on("hide", dialog.delete)
     dialog.open()
+
+
+def _landing_bar(landing: Landing) -> dict:
+    """The score's bar in its grade's colour; an unstable last approach is
+    outlined and labelled"""
+    bar = {
+        "value": landing.score,
+        "itemStyle": {"color": PART_COLOURS.get(share_grade(landing.score, 100), AXIS_COLOUR)},
+    }
+    if landing.stable is False:
+        bar["itemStyle"].update(borderColor=NOTE_COLOUR, borderWidth=2)
+        bar["label"] = {"formatter": "unstable\n{c}", "color": NOTE_COLOUR}
+    return bar
 
 
 def _card_tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
@@ -566,8 +583,9 @@ def _metar(raw: str | None, runway: str | None, date: str | None):
     box.tooltip(raw)
 
 
-def _takeoff_and_landing(flight: Flight, board):
-    """Side by side, each with its airport's METAR"""
+def _takeoff_and_landing(flight: Flight, board, gates: list[Gate]):
+    """Side by side, each with its airport's METAR; the approach gates
+    under them"""
     speeds = f"{flight.v1} / {flight.vr} / {flight.v2}" if flight.v1 is not None else "-"
     touchdown = flight.touchdown
     with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
@@ -601,10 +619,20 @@ def _takeoff_and_landing(flight: Flight, board):
                     ui.label(f"{touchdown.score}/100 {touchdown.rating}").style(
                         f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
                     )
-                    ui.button("Breakdown", on_click=lambda: _breakdown(touchdown)).props(
+                    ui.button("Breakdown", on_click=lambda: _breakdown(touchdown, gates)).props(
                         "flat dense no-caps size=sm"
                     )
             _metar(flight.arr_metar, flight.arr_runway, flight.date)
+    if gates:
+        last = [g for g in gates if g.approach == gates[-1].approach]
+        with _card("Approach gates").classes(remove="flex-1"):
+            with ui.row().classes("items-baseline gap-2"):
+                ui.label("Last approach").classes("text-grey-6")
+                # Built by approach_part from escaped values
+                ui.html(approach_part(last), sanitize=False)
+            # Built by gates_html from escaped values
+            ui.html(gates_html(gates), sanitize=False)
+            ui.label("Not part of the score").classes("text-caption text-grey-6")
 
 
 def _checklist(found: list[dict] | None):

@@ -5,6 +5,8 @@ import json
 import logging
 from typing import Callable
 
+from ..approach.gate import Gate, stable
+from ..approach.monitor import ApproachMonitor
 from ..checklist import phase
 from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, airport_here
 from ..checklist.model import dref_key
@@ -77,6 +79,7 @@ class FlightRecorder(BaseFeature):
         checklist_audit: Callable[[], list[dict]],
         store: FlightStore | None = None,
         departed_elsewhere: Callable[[str, str], None] | None = None,
+        on_gate: Callable[[int, list[Gate]], None] | None = None,
     ):
         self._plan = plan
         self._generator = generator
@@ -95,6 +98,10 @@ class FlightRecorder(BaseFeature):
         # Called with (ICAO, runway 27L) for a takeoff roll away from the
         # plan's departure, to switch to a local flight from there
         self._departed_elsewhere = departed_elsewhere
+        # Called with (approach, its gates so far) as each gate is passed and
+        # when a new approach starts
+        self._on_gate = on_gate
+        self._approach = ApproachMonitor(plan, generator, arrival)
         # Whether the flight's checklist is still being followed at the stand
         self._auditing = False
         self.store = store or FlightStore()
@@ -149,6 +156,8 @@ class FlightRecorder(BaseFeature):
         self._divert_arrival = None
         self._track_z = self._last_pos = self._ap_phase = self._ap_on = self._ap2_on = None
         self._joined = joined
+        self._approach.reset()
+        self._gates_changed()
         flight = Flight(date=self._zulu_date())
         if not joined:
             self._fill_departure(flight)
@@ -213,6 +222,7 @@ class FlightRecorder(BaseFeature):
         if stage == OFF:
             self._follow_divert(s.on_ground)
             self._sample_air(s)
+            self._sample_gates()
         if stage in (OUT, OFF, ON):
             self._sample(s)
         if stage in (None, IN, ON) and not s.on_ground:
@@ -364,6 +374,8 @@ class FlightRecorder(BaseFeature):
             flight.max_gs_kt = s.groundspeed_kt
         if s.ap_phase == AP_PHASE_GO_AROUND and self._ap_phase != AP_PHASE_GO_AROUND:
             flight.go_arounds = (flight.go_arounds or 0) + 1
+            self._approach.go_around()
+            self._gates_changed()
             self._save()
             logger.info("Flight log: go-around")
         self._ap_phase = s.ap_phase
@@ -376,6 +388,20 @@ class FlightRecorder(BaseFeature):
             logger.info(f"Flight log: autopilot off at {flight.ap_off_ft} ft")
         self._ap_on = ap_on
         self._ap2_on = self._any_on([AP2_DREF])
+
+    def _sample_gates(self):
+        """Saves each approach gate as it's passed"""
+        gate = self._approach.update()
+        if gate is None:
+            return
+        if self._flight.id is None:
+            self._save()
+        self.store.save_gate(self._flight.id, gate)
+        self._gates_changed()
+
+    def _gates_changed(self):
+        if self._on_gate:
+            self._on_gate(self._approach.approach, list(self._approach.gates))
 
     def _airborne(self, joined=False):
         """Takeoff, or for a flight joined in the air where it was joined:
@@ -464,10 +490,12 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
 
     def __init__(self, *args, store=None, **kwargs):
         super().__init__(*args, store=store or FlightStore(":memory:"), **kwargs)
-        for flight, track in OFFLINE_FLIGHTS:
+        for flight, track, gates in OFFLINE_FLIGHTS:
             saved = self.store.save(Flight(**vars(flight)))
             self.store.save_touchdown(saved.id, flight.touchdown)
             self.store.add_points(saved.id, track)
+            for gate in gates:
+                self.store.save_gate(saved.id, gate)
 
 
 def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
@@ -486,8 +514,22 @@ def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
     return track
 
 
-def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, used, touchdown, track, **more):
-    """(flight, track)"""
+def _offline_gate(gate_ft, z, airport, runway, **more) -> Gate:
+    """A gate on a FULL ILS approach, stable unless more says otherwise"""
+    gate = Gate(
+        approach=1, gate_ft=gate_ft, z=z, airport=airport, runway=runway, landing_conf="FULL",
+        height_ft=gate_ft - 6, agl_ft=gate_ft - 4, ias_kt=133, vapp_kt=130, vls_kt=125,
+        vs_fpm=-760, flap_lever=1.0, gear_down=True, gear_lever_down=True, bank_deg=1.5,
+        gs_dev_dots=-0.2, loc_dev_dots=0.05,
+    )
+    for name, value in more.items():
+        setattr(gate, name, value)
+    gate.stable = stable(gate)
+    return gate
+
+
+def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, used, touchdown, track, gates, **more):
+    """(flight, track, gates)"""
     off_z = out_z + 12 * 60
     flight = Flight(
         date=date,
@@ -531,7 +573,7 @@ def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, us
         touchdown=touchdown,
         **more,
     )
-    return flight, track
+    return flight, track, gates
 
 
 OFFLINE_FLIGHTS = [
@@ -551,6 +593,10 @@ OFFLINE_FLIGHTS = [
         dep_metar="LFLL 050730Z 34008KT CAVOK 04/M01 Q1024",
         arr_metar="LFPG 050930Z 26012KT 9999 BKN030 07/03 Q1019",
         track=_offline_track((45.73, 5.08), (49.01, 2.55), 8 * 3600 + 12 * 60, 62, 35000, 6720, 3350),
+        gates=[
+            _offline_gate(1000, 9 * 3600 + 13 * 60, "LFPG", "27R"),
+            _offline_gate(500, 9 * 3600 + 13 * 60 + 40, "LFPG", "27R", ias_kt=131, vs_fpm=-720),
+        ],
     ),
     _offline_flight(
         "2026-12-06", "LFPG", "EGLL", 23 * 3600 + 30 * 60, 75, 50, 5600, 2700, 2600,
@@ -563,5 +609,9 @@ OFFLINE_FLIGHTS = [
         flight_no="A124", cruise_fl=330, max_alt_ft=33000, alternate="EGKK",
         planned_nm=210, planned_tailwind_kt=-18, flown_nm=226,
         track=_offline_track((49.01, 2.55), (51.47, -0.45), 23 * 3600 + 42 * 60, 50, 33000, 5420, 2600),
+        gates=[
+            _offline_gate(1000, 31 * 60, "EGLL", "27L", ias_kt=138, vapp_kt=134),
+            _offline_gate(500, 31 * 60 + 38, "EGLL", "27L", ias_kt=146, vapp_kt=134, bank_deg=-4),
+        ],
     ),
 ]

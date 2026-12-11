@@ -1,5 +1,7 @@
 from html import escape
 
+from ..approach.gate import Gate
+from ..approach.view import approach_detail_html, approach_part
 from ..ui.style import BETTER_COLOUR, WORSE_COLOUR, coloured
 from .touchdown import Touchdown, compare, share_grade
 
@@ -13,10 +15,13 @@ def _change_arrow(change) -> str:
     return f' <span style="color: {colour}">{"▲" if direction > 0 else "▼"}</span>'
 
 
-def landing_detail_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
+def landing_detail_html(
+    touchdown: Touchdown, previous: Touchdown | None, gates: list[Gate] | None = None
+) -> str:
     """Score breakdown for the landing popup: each part's value and points,
     with arrows for which way the value moved since the previous landing,
-    green when better and red when worse; then groundspeed against Vapp"""
+    green when better and red when worse; then groundspeed against Vapp,
+    and the approach gates, which aren't scored"""
     changes = compare(previous, touchdown) if previous else {}
     before = {name: points for name, points, _ in previous.parts} if previous else {}
     measured = {
@@ -86,13 +91,17 @@ def landing_detail_html(touchdown: Touchdown, previous: Touchdown | None) -> str
     return (
         f"{head}<table>{''.join(rows)}</table>"
         f"<div>At touchdown: {' · '.join(extras)}</div>"
+        f"{approach_detail_html(gates or [])}"
     )
 
 
-def landing_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
+def landing_html(
+    touchdown: Touchdown, previous: Touchdown | None, gates: list[Gate] | None = None
+) -> str:
     """The landing line, each part coloured by its own grade, green good to
     red bad, with an arrow for which way it moved since the previous landing,
-    green when better and red when worse"""
+    green when better and red when worse; then whether the last approach's
+    gates were stable"""
 
     changes = compare(previous, touchdown) if previous else {}
 
@@ -113,4 +122,7 @@ def landing_html(touchdown: Touchdown, previous: Touchdown | None) -> str:
             f"{escape(touchdown.icao)} RW{escape(touchdown.runway)} {point}{arrow('point')}, "
             f"{centre}{arrow('centre')}"
         )
+    approach = approach_part(gates or [])
+    if approach:
+        parts.append(approach)
     return "Landing: " + " · ".join(parts)
