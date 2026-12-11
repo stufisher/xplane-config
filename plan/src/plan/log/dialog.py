@@ -1,5 +1,6 @@
 """Flight log popup: past flights, each opening its details"""
 
+import json
 from types import SimpleNamespace as NS
 
 from metar import Metar
@@ -8,9 +9,10 @@ from nicegui import ui
 from ..briefing.weather import metar_summary
 from ..map.route_map import RouteMap
 from ..touchdown.score import landing_detail_html
+from ..touchdown.touchdown import share_grade
 from ..ui.style import BETTER_COLOUR, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
 from .recorder import MANUAL_APPROACH_FT
-from .store import DAY_S, Flight, FlightStore, TrackPoint
+from .store import DAY_S, Flight, FlightRow, FlightStore, Landing, TrackPoint
 
 
 def _hm(seconds) -> str:
@@ -55,10 +57,10 @@ def _route(flight: Flight, board) -> str:
     return text
 
 
-def _list_row(flight: Flight, board, open_detail):
+def _list_row(row: FlightRow, board, open_detail):
     """Two lines: flight and route with the landing score, then when, how
     long, trip fuel and missed checklist items"""
-    missed = flight.missed
+    flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         with ui.item_section():
             with ui.row().classes("w-full items-baseline no-wrap gap-2"):
@@ -66,10 +68,9 @@ def _list_row(flight: Flight, board, open_detail):
                     "text-subtitle2"
                 )
                 ui.space()
-                touchdown = flight.touchdown
-                if touchdown:
-                    ui.label(f"{touchdown.score}/100").style(
-                        f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
+                if row.score is not None:
+                    ui.label(f"{row.score}/100").style(
+                        f"color: {PART_COLOURS.get(share_grade(row.score, 100), 'inherit')}"
                     )
             with ui.row().classes("w-full items-baseline no-wrap gap-2 text-grey-6"):
                 ui.label(
@@ -97,6 +98,10 @@ def _breakdown(touchdown):
     dialog.open()
 
 
+# Flights listed per page
+PAGE_SIZE = 20
+
+
 class FlightLogDialog:
     def __init__(self, store: FlightStore, board):
         self._store = store
@@ -104,23 +109,45 @@ class FlightLogDialog:
         self._board = board
 
     def show(self):
-        flights = self._store.flights()
+        count = self._store.count()
+        pages = max(1, -(-count // PAGE_SIZE))
         with ui.dialog() as dialog, ui.card().classes("text-sm").style(
             "width: 720px; max-width: 95vw"
         ):
             with ui.row().classes("w-full items-center"):
                 ui.label("Flight log").classes("text-h6 flex-1")
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
-            if not flights:
+            if not count:
                 ui.label("No flights yet").classes("text-grey-6")
-            with ui.scroll_area().style("height: 70vh").classes("w-full"):
+            else:
+                _totals(self._store, lambda flight_id, chart: self._detail(self._store.flight(flight_id), dialog, chart))
+
+            @ui.refreshable
+            def rows(page=1):
                 with ui.list().props("separator").classes("w-full"):
-                    for flight in flights:
-                        _list_row(flight, self._board, lambda f=flight: self._detail(f, dialog))
+                    for row in self._store.rows((page - 1) * PAGE_SIZE, PAGE_SIZE):
+                        _list_row(
+                            row, self._board,
+                            lambda i=row.flight.id: self._detail(self._store.flight(i), dialog),
+                        )
+
+            def turn(page):
+                rows.refresh(page)
+                scroll.scroll_to(percent=0)
+
+            with ui.scroll_area().style("height: 70vh").classes("w-full") as scroll:
+                rows()
+            if pages > 1:
+                with ui.row().classes("w-full justify-center"):
+                    ui.pagination(
+                        1, pages, direction_links=True, on_change=lambda e: turn(e.value)
+                    ).props("max-pages=7 boundary-numbers")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
-    def _detail(self, flight: Flight, log_dialog):
+    def _detail(self, flight: Flight, log_dialog, chart_dialog=None):
+        """chart_dialog, the landings chart it was opened from, closes with
+        the log when the flight is deleted"""
         with ui.dialog() as dialog, ui.card().classes("text-sm gap-3").style(
             "width: 960px; max-width: 95vw"
         ):
@@ -144,11 +171,23 @@ class FlightLogDialog:
                 with ui.tab_panel(checklist).classes("p-0"):
                     _checklist(found)
             with tiles:
-                _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
+                tile_tabs = _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
+
+            def highlight(name):
+                for card, tab in tile_tabs:
+                    if tab.props["name"] == name:
+                        card.style(add=SELECTED_TILE_STYLE)
+                    else:
+                        card.style(remove=SELECTED_TILE_STYLE)
+
+            tabs.on_value_change(lambda e: highlight(e.value))
+            highlight(overview.props["name"])
 
             def delete():
                 self._store.delete(flight.id)
                 dialog.close()
+                if chart_dialog:
+                    chart_dialog.close()
                 log_dialog.close()
                 self.show()
 
@@ -200,7 +239,151 @@ def _header(flight: Flight, board, dialog):
         ui.button(icon="close", on_click=dialog.close).props("flat round dense")
 
 
-def _tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
+def _totals(store: FlightStore, open_detail):
+    """The whole log at a glance: flights, time, distance, fuel, landings
+    and checklists; open_detail(flight id, chart dialog) opens a flight from
+    the landings chart"""
+    t = store.totals()
+    diff, colour = _difference(t.trip_used_kg, t.trip_planned_kg)
+    with ui.grid(columns=3).classes("w-full gap-2"):
+        _stat(
+            "Flights", str(t.flights),
+            f"{t.airports} airports · since {t.first_date}" if t.first_date else f"{t.airports} airports",
+        )
+        _stat("Block", _hm(t.block_s), f"air {_hm(t.air_s)}")
+        _stat("Flown", _v(t.flown_nm, "{:,.0f} nm"), _v(t.planned_nm, "{:,.0f} nm planned", none=""))
+        _stat("Trip fuel", _t(t.trip_used_kg), f"{diff} on plan", colour)
+        _stat(
+            "Landings",
+            _v(t.mean_score, "{:.0f}/100"),
+            " · ".join(filter(None, [
+                _v(t.best_score, "best {}", none=""),
+                f"{t.go_arounds} go-around{'s' if t.go_arounds != 1 else ''}",
+            ])),
+            on_click=(lambda: _landings_dialog(store.landings(), open_detail)) if t.landings else None,
+        )
+        _stat(
+            "Checklist",
+            f"{t.missed} missed" if t.checked else "-",
+            f"{t.clean} of {t.checked} clean" if t.checked else "",
+            NOTE_COLOUR if t.missed else None,
+        )
+
+
+def _stat(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
+    """A compact figure: caption and value on one line, a detail under it"""
+    card = ui.card().props("flat bordered").classes("gap-0 px-3 py-2 min-w-0")
+    if on_click:
+        card.classes("cursor-pointer").on("click", on_click)
+    with card:
+        with ui.row().classes("w-full items-baseline no-wrap gap-2"):
+            ui.label(caption).classes("text-caption text-grey-6 flex-1")
+            label = ui.label(value).classes("text-subtitle1 text-weight-medium")
+            if colour:
+                label.style(f"color: {colour}")
+        ui.label(detail or "\u00a0").classes("text-caption text-grey-6 ellipsis w-full")
+
+
+# Landings shown at first; a slider reaches the earlier ones
+LANDINGS_SHOWN = 25
+
+
+def _landings_dialog(landed: list[Landing], open_detail):
+    """Every scored landing, oldest first: the score as a bar in its grade's
+    colour, with the descent rate and g at touchdown; the last
+    LANDINGS_SHOWN at first, with a slider over the rest. Clicking a
+    landing opens its flight."""
+    labels = [f"{(l.date or '')[5:]}\n{l.dep or '?'}-{l.arr or '?'}" for l in landed]
+
+    def axis(name, colour, position, offset=0, **more):
+        return {
+            "type": "value",
+            "name": name,
+            "position": position,
+            "offset": offset,
+            "nameTextStyle": {"color": colour},
+            "axisLine": {"show": True, "lineStyle": {"color": colour}},
+            "axisLabel": {"color": colour},
+            "splitLine": {"show": False},
+            **more,
+        }
+
+    def line(name, values, colour, y_axis):
+        return {
+            "name": name,
+            "type": "line",
+            "yAxisIndex": y_axis,
+            "data": values,
+            "symbolSize": 6,
+            "lineStyle": {"width": 2, "color": colour},
+            "itemStyle": {"color": colour},
+        }
+
+    zoom = []
+    if len(landed) > LANDINGS_SHOWN:
+        window = {"startValue": len(landed) - LANDINGS_SHOWN, "endValue": len(landed) - 1}
+        zoom = [
+            {
+                "type": "slider",
+                "bottom": 8,
+                "height": 20,
+                "minValueSpan": 1,
+                "textStyle": {"color": AXIS_COLOUR},
+                # Dates only, as the axis labels carry the route on a second line
+                ":labelFormatter": "(index, value) => value.split('\\n')[0]",
+                **window,
+            },
+            {"type": "inside", **window},
+        ]
+    with ui.dialog() as dialog, ui.card().classes("text-sm").style("width: 720px; max-width: 95vw"):
+        with ui.row().classes("w-full items-center"):
+            ui.label("Landings").classes("text-h6 flex-1")
+            ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+        ui.echart({
+            "backgroundColor": "transparent",
+            "animation": False,
+            "grid": {"left": 48, "right": 104, "top": 40, "bottom": 48 + (40 if zoom else 0)},
+            "legend": {"top": 0, "left": "center", "textStyle": {"color": AXIS_COLOUR}},
+            "tooltip": {"trigger": "axis"},
+            "dataZoom": zoom,
+            "xAxis": {
+                "type": "category",
+                "data": labels,
+                "axisLabel": {"color": AXIS_COLOUR},
+                "axisLine": {"lineStyle": {"color": GRID_COLOUR}},
+            },
+            "yAxis": [
+                axis("score", AXIS_COLOUR, "left", min=0, max=100,
+                     splitLine={"show": True, "lineStyle": {"color": GRID_COLOUR}}),
+                axis("fpm", IAS_COLOUR, "right", min=0),
+                axis("g", GS_COLOUR, "right", offset=52, min=1),
+            ],
+            "series": [
+                {
+                    "name": "Score",
+                    "type": "bar",
+                    "barMaxWidth": 32,
+                    "itemStyle": {"color": AXIS_COLOUR},
+                    "data": [
+                        {
+                            "value": l.score,
+                            "itemStyle": {"color": PART_COLOURS.get(share_grade(l.score, 100), AXIS_COLOUR)},
+                        }
+                        for l in landed
+                    ],
+                    "label": {"show": True, "position": "top", "color": AXIS_COLOUR},
+                },
+                line("Descent fpm", [round(l.vs_fpm) for l in landed], IAS_COLOUR, 1),
+                line("g", [round(l.g, 2) for l in landed], GS_COLOUR, 2),
+            ],
+        }).style("width: 100%; height: 360px; cursor: pointer").on_point_click(
+            lambda e: open_detail(landed[e.data_index].flight_id, dialog)
+        )
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def _card_tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
     """A headline figure with a caption above and a detail line under it; a
     click turns to its tab"""
     card = ui.card().props("flat bordered").classes("flex-1 gap-0 p-3")
@@ -226,22 +409,31 @@ def _difference(actual, planned, kg=True) -> tuple[str, str | None]:
     return text, WORSE_COLOUR if diff > 0 else BETTER_COLOUR
 
 
+# Marks the tiles of the open tab
+SELECTED_TILE_STYLE = "border-color: var(--q-primary); box-shadow: inset 0 0 0 1px var(--q-primary)"
+
+
 def _tiles(flight: Flight, go, overview, fuel, takeoff_landing, checklist):
     """Block, air, trip fuel, landing and checklist at a glance, each
-    turning to its tab"""
+    turning to its tab; returns (tile, tab) pairs"""
+    tiles = []
+
+    def _tile(*args, tab, **kwargs):
+        tiles.append((_card_tile(*args, on_click=lambda: go(tab), **kwargs), tab))
+
     _tile(
         "Block", _hm(flight.block_s),
         f"taxi {_hm(flight.taxi_out_s)} out · {_hm(flight.taxi_in_s)} in",
-        on_click=lambda: go(overview),
+        tab=overview,
     )
     _tile(
         "Air", _hm(flight.air_s), _v(flight.flown_nm, "{:.0f} nm flown", none=""),
-        on_click=lambda: go(overview),
+        tab=overview,
     )
     diff, colour = _difference(flight.trip_used_kg, flight.trip_planned_kg)
     _tile(
         "Trip fuel", _t(flight.trip_used_kg), f"plan {_t(flight.trip_planned_kg)} · {diff}", colour,
-        on_click=lambda: go(fuel),
+        tab=fuel,
     )
     touchdown = flight.touchdown
     if touchdown:
@@ -250,21 +442,22 @@ def _tiles(flight: Flight, go, overview, fuel, takeoff_landing, checklist):
             f"{touchdown.score}/100",
             f"{touchdown.vs_fpm:.0f} fpm · {touchdown.g:.2f} g",
             PART_COLOURS.get(touchdown.score_grade),
-            on_click=lambda: go(takeoff_landing),
+            tab=takeoff_landing,
         )
     else:
-        _tile("Landing", "-", on_click=lambda: go(takeoff_landing))
+        _tile("Landing", "-", tab=takeoff_landing)
     missed = flight.missed
     if missed is None:
-        _tile("Checklist", "-", on_click=lambda: go(checklist))
+        _tile("Checklist", "-", tab=checklist)
     elif missed:
-        _tile("Checklist", f"{missed} missed", "", NOTE_COLOUR, on_click=lambda: go(checklist))
+        _tile("Checklist", f"{missed} missed", "", NOTE_COLOUR, tab=checklist)
     else:
         unconfirmed = len(flight.checklist)
         _tile(
             "Checklist", "All done", f"{unconfirmed} not confirmed" if unconfirmed else "",
-            on_click=lambda: go(checklist),
+            tab=checklist,
         )
+    return tiles
 
 
 def _rows(rows):
@@ -294,7 +487,8 @@ def _overview(flight: Flight, track: list[TrackPoint]):
         track_map.leaflet.classes("flex-1").style("min-height: 420px")
         track_map.show(_track_segments(flight, track))
         with ui.column().classes("flex-1 gap-0"):
-            _profile_chart(track)
+            chart = _profile_chart(track)
+    _link_hover(track_map, chart, track)
     _rows([
         ("Max altitude / GS", f"{_v(flight.max_alt_ft, '{:,.0f} ft')} / {_v(flight.max_gs_kt, '{:.0f} kt')}"),
         ("Go-arounds", _v(flight.go_arounds)),
@@ -424,8 +618,8 @@ def _checklist(found: list[dict] | None):
         return
     with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
         for status, colour, title in (
-            ("missed", NOTE_COLOUR, "Missed: the sim could have ticked these"),
-            ("unconfirmed", "grey", "Not confirmed: only a click ticks these"),
+            ("missed", NOTE_COLOUR, "Missed"),
+            ("unconfirmed", "grey", "Unconfirmed"),
         ):
             items = [f for f in found if f["status"] == status]
             if not items:
@@ -447,6 +641,103 @@ def _track_segments(flight: Flight, track: list[TrackPoint]):
     return [("ENRT", points)]
 
 
+def _minutes(track: list[TrackPoint]) -> list[float]:
+    """Minutes since the first sample, across midnight"""
+    start = track[0].z
+    return [round(((p.z - start) % DAY_S) / 60, 1) for p in track]
+
+
+# Map pointer distance, in pixels, within which a track point is hovered
+HOVER_PX = 20
+
+# Links the map and chart in the browser, so hover follows the pointer
+# without a server round trip: the chart's axis pointer marks the point on
+# the map, and the track point nearest the map pointer shows its tooltip on
+# the chart. Waits for both to mount, as a map in a dialog inits first.
+LINK_HOVER_JS = """
+(mapId, chartId, points, minutes, colour, hoverPx) => {
+  const link = () => {
+    const map = getElement(mapId)?.map;
+    const chart = getElement(chartId)?.chart;
+    if (!map || !chart) return false;
+    if (map._trackHover) return true;
+    map._trackHover = true;
+    let marker = null;
+    const mark = (i) => {
+      if (i == null) {
+        marker?.remove();
+        marker = null;
+        return;
+      }
+      if (!marker) {
+        marker = L.circleMarker(points[i], {
+          radius: 6, color: "white", weight: 2, fillColor: colour, fillOpacity: 1, interactive: false,
+        }).addTo(map);
+      } else {
+        marker.setLatLng(points[i]);
+      }
+    };
+    const nearestMinute = (value) => {
+      let lo = 0, hi = minutes.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (minutes[mid] < value) lo = mid + 1; else hi = mid;
+      }
+      return lo > 0 && value - minutes[lo - 1] < minutes[lo] - value ? lo - 1 : lo;
+    };
+    chart.on("updateAxisPointer", (e) => {
+      const x = e.axesInfo?.find((a) => a.axisDim === "x");
+      mark(x ? nearestMinute(x.value) : null);
+    });
+    chart.on("globalout", () => mark(null));
+    let pending = null;
+    map.on("mousemove", (e) => {
+      if (pending) { pending = e; return; }
+      pending = e;
+      requestAnimationFrame(() => {
+        const at = pending.containerPoint;
+        pending = null;
+        let best = -1, bestDistance = hoverPx;
+        for (let i = 0; i < points.length; i++) {
+          const distance = at.distanceTo(map.latLngToContainerPoint(points[i]));
+          if (distance < bestDistance) { best = i; bestDistance = distance; }
+        }
+        if (best < 0) {
+          chart.dispatchAction({ type: "hideTip" });
+          mark(null);
+        } else {
+          chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: best });
+          mark(best);
+        }
+      });
+    });
+    map.on("mouseout", () => {
+      chart.dispatchAction({ type: "hideTip" });
+      mark(null);
+    });
+    return true;
+  };
+  let tries = 0;
+  const retry = () => { if (!link() && ++tries < 100) setTimeout(retry, 50); };
+  retry();
+}
+"""
+
+
+def _link_hover(track_map: RouteMap, chart: ui.echart, track: list[TrackPoint]):
+    """Hovering the map marks the point on the chart, and hovering the chart
+    marks it on the map; relinked each time the map inits"""
+    args = json.dumps([
+        track_map.leaflet.id,
+        chart.id,
+        [[p.lat, p.lon] for p in track],
+        _minutes(track),
+        ALT_COLOUR,
+        HOVER_PX,
+    ])[1:-1]
+    track_map.leaflet.on("init", lambda: ui.run_javascript(f"({LINK_HOVER_JS})({args})"))
+
+
 # Reference palette's dark-mode slots 1 to 4, validated on a dark surface
 ALT_COLOUR = "#338ced"
 IAS_COLOUR = "#e76624"
@@ -461,8 +752,7 @@ def _profile_chart(track: list[TrackPoint]):
     sample, on one chart: altitude on the left axis, speeds and fuel on the
     right, each axis in its series' colour; fuel and IAS only when the track
     has them"""
-    start = track[0].z
-    minutes = [round(((p.z - start) % DAY_S) / 60, 1) for p in track]
+    minutes = _minutes(track)
 
     def column(name, scale=1.0):
         values = (getattr(p, name) for p in track)
@@ -512,7 +802,7 @@ def _profile_chart(track: list[TrackPoint]):
         y_axes.append(axis("t", FUEL_COLOUR, "right", offset=48))
         series.append(line("FOB", column("fob_kg", 0.001), FUEL_COLOUR, 2))
         right += 48
-    ui.echart({
+    return ui.echart({
         "backgroundColor": "transparent",
         "animation": False,
         "grid": {"left": 56, "right": right, "top": 36, "bottom": 28},

@@ -50,6 +50,10 @@ async def runway_length_ft(apt: APT, icao_code: str, runway: str):
     return int(hdg_len.length * 3.28084)
 
 
+# File path of a local flight, followed by its departure ICAO
+LOCAL_PREFIX = "local:"
+
+
 @dataclass
 class FMSPlan:
     file_path: str
@@ -58,8 +62,9 @@ class FMSPlan:
 
     departure: str
     ADEP: str
-    ADES: str
-    destination: str
+    # None for a local flight, which has no destination
+    ADES: str | None
+    destination: str | None
 
     waypoints: list[Waypoint]
 
@@ -88,6 +93,11 @@ class FMSPlan:
     # Threshold flown to visually when the approach ends short of the runway,
     # as at a missed approach point
     visual_threshold: Optional[Waypoint] = None
+
+    @property
+    def local(self) -> bool:
+        """Built in memory from where the aircraft is, with no plan file"""
+        return self.file_path.startswith(LOCAL_PREFIX)
 
     async def load_procedures(self, cifp, apt: APT):
         logger.info(f"Loading procedures for {self.ADEP} to {self.ADES}")
@@ -639,6 +649,26 @@ class FMS:
     async def plan_from_text(self, text: str):
         """An unsaved plan, from .fms text, with its procedures"""
         plan = self._parse_lines(io.StringIO(text), "")
+        await plan.load_procedures(self._cifp, self._apt)
+        return plan
+
+    async def local_plan(self, icao: str, runway: str | None) -> FMSPlan:
+        """A flight from runway (RW27) at icao with no SID, route or
+        destination, kept in memory only"""
+        found = get_airport_by_icao(icao)
+        airport = found[0] if found else {"airport": icao}
+        plan = FMSPlan(
+            file_path=LOCAL_PREFIX + icao,
+            CYCLE="",
+            NUMENR=0,
+            departure=airport["airport"],
+            ADEP=icao,
+            ADES=None,
+            destination=None,
+            waypoints=[],
+            DEPRWY=runway,
+            departure_board=self._board(icao, airport),
+        )
         await plan.load_procedures(self._cifp, self._apt)
         return plan
 

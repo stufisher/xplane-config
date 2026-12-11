@@ -11,7 +11,14 @@ from ..route.divert import Divert, runway_ends
 from .airport_diagram import read_diagram
 from .airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
 from .chart import approach_label, approach_names, chart_airports, read_approach, traffic_patterns
-from .chart_view import chart_svg
+from .chart_view import (
+    briefing_html,
+    chart_svg,
+    key_html,
+    plan_svg,
+    profile_svg,
+    profile_tables_html,
+)
 from .vfr import read_vfr
 from .vfr_view import vfr_svg
 
@@ -67,6 +74,8 @@ class ChartPanel:
         self._aircraft = None
         self._dialog = None
         self._card = None
+        # Approach chart layout, kept between showings
+        self._layout = "Classic"
 
     def build(self):
         with ui.dialog() as self._dialog:
@@ -152,6 +161,9 @@ class ChartPanel:
                     ),
                 )
                 kind = ui.toggle(["Approach", "VFR", "Airport"], value="Approach").props("dense")
+                # Split gives the approach chart's text as HTML around its
+                # plan and profile images, readable on small screens
+                layout = ui.toggle(["Classic", "Split"], value=self._layout).props("dense")
                 # Shaded relief from online elevation tiles, cached once drawn
                 relief = ui.checkbox("Relief", value=True)
                 approach_select = (
@@ -167,7 +179,7 @@ class ChartPanel:
             if not choose:
                 airport_select.set_visibility(False)
                 kind.set_options(["Approach", "Airport"], value="Approach")
-            image = ui.column().classes("shrink-0 gap-0")
+            image = ui.column().classes("w-full shrink-0 gap-0")
             with ui.row().classes("gap-1 items-center"):
                 # Shown while the chart is the saved drawing
                 cached_icon = ui.icon("cached", size="xs").classes("text-grey")
@@ -178,8 +190,8 @@ class ChartPanel:
                 ui.button("Close", on_click=self._dialog.close).props("flat dense")
 
         # Draws can overlap while a chart builds; only the latest is shown.
-        # path is the shown chart's saved SVG, cleared by Redraw
-        drawing = {"latest": 0, "path": None}
+        # paths are the shown chart's saved SVGs, cleared by Redraw
+        drawing = {"latest": 0, "paths": []}
 
         async def draw():
             drawing["latest"] += 1
@@ -188,6 +200,9 @@ class ChartPanel:
             vfr = kind.value == "VFR"
             diagram = kind.value == "Airport"
             approach_select.set_visibility(choose and kind.value == "Approach")
+            layout.set_visibility(kind.value == "Approach")
+            self._layout = layout.value
+            split = kind.value == "Approach" and layout.value == "Split"
             runway_select.set_visibility(choose and vfr)
             # The airport diagram has no relief
             relief.set_visibility(not diagram)
@@ -214,26 +229,42 @@ class ChartPanel:
                 chart = await self.approach_chart(icao, approach) if icao and approach else None
             # Airspace, reporting points and relief tiles are read or
             # downloaded, so off the UI thread
+            paths = []
             if chart is None:
-                svg = path = None
+                svg = None
                 cached = False
             elif diagram:
-                path = _cache_path("airport", icao)
-                svg, cached = await run.io_bound(_cached_svg, path, lambda: airport_svg(chart))
+                paths = [_cache_path("airport", icao)]
+                svg, cached = await run.io_bound(_cached_svg, paths[0], lambda: airport_svg(chart))
             elif vfr:
                 runway, shaded = runway_select.value, relief.value
-                path = _cache_path("vfr", icao, runway, shaded)
-                svg, cached = await run.io_bound(_cached_svg, path, lambda: vfr_svg(chart, shaded))
+                paths = [_cache_path("vfr", icao, runway, shaded)]
+                svg, cached = await run.io_bound(
+                    _cached_svg, paths[0], lambda: vfr_svg(chart, shaded)
+                )
+            elif split:
+                shaded = relief.value
+                paths = [
+                    _cache_path("approach-plan", icao, approach, shaded),
+                    _cache_path("approach-profile", icao, approach),
+                ]
+                plan_image, plan_cached = await run.io_bound(
+                    _cached_svg, paths[0], lambda: plan_svg(chart, shaded)
+                )
+                profile_image, profile_cached = await run.io_bound(
+                    _cached_svg, paths[1], lambda: profile_svg(chart)
+                )
+                svg, cached = plan_image, plan_cached and profile_cached
             else:
                 # The chart's own ICAO and title line shows when the selectors don't
                 shaded = relief.value
-                path = _cache_path("approach", icao, approach, not choose, shaded)
+                paths = [_cache_path("approach", icao, approach, not choose, shaded)]
                 svg, cached = await run.io_bound(
-                    _cached_svg, path, lambda: chart_svg(chart, not choose, shaded)
+                    _cached_svg, paths[0], lambda: chart_svg(chart, not choose, shaded)
                 )
             if mine != drawing["latest"]:
                 return
-            drawing["path"] = path
+            drawing["paths"] = paths
             redraw_button.set_visibility(svg is not None)
             cached_icon.set_visibility(cached)
             image.clear()
@@ -244,6 +275,19 @@ class ChartPanel:
                 if chart is None:
                     missing = f"{icao}" if vfr or diagram else f"{approach} at {icao}"
                     ui.label(f"No {missing} in the sim's navdata")
+                    return
+                if split:
+                    # Images scale to the width and the column scrolls, so
+                    # they aren't pan-zoomed
+                    self._aircraft = None
+                    with ui.element("div").classes("chart-split"):
+                        ui.html(briefing_html(chart, not choose), sanitize=False)
+                        ui.html(plan_image, sanitize=False).classes("chart-split-image")
+                        ui.html(profile_image, sanitize=False).classes("chart-split-image")
+                        ui.html(profile_tables_html(chart), sanitize=False).classes(
+                            "flex flex-col gap-1"
+                        )
+                        ui.html(key_html(), sanitize=False)
                     return
                 # Live SVG, drawn by plan itself, so it zooms and pans sharp by
                 # its viewBox
@@ -285,9 +329,9 @@ class ChartPanel:
                 await draw()
 
         async def redraw():
-            if drawing["path"]:
+            for path in drawing["paths"]:
                 try:
-                    os.remove(drawing["path"])
+                    os.remove(path)
                 except OSError:
                     pass
             await draw()
@@ -297,6 +341,7 @@ class ChartPanel:
         approach_select.on_value_change(draw)
         relief.on_value_change(draw)
         kind.on_value_change(draw)
+        layout.on_value_change(draw)
         runway_select.on_value_change(draw)
         self._dialog.open()
         await airport_picked(start_approach)

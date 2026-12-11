@@ -7,10 +7,13 @@ from pathlib import Path
 import uuid
 import webbrowser
 
-from nicegui import Client, ui, app, run
+from nicegui import Client, background_tasks, ui, app, run
 
 from ..core.plan import Plan
 from ..core.apt import APT
+from ..core.fms import LOCAL_PREFIX
+from ..core.weather import metar_wind
+from ..checklist.checks import airport_here
 from ..briefing.in_use import RouteInUse
 from ..briefing.lines import RouteLines
 from ..briefing.weather import WeatherBoxes
@@ -104,6 +107,7 @@ class UI:
             lambda: self._takeoff.show(),
             lambda: self._charts.show(choose=False),
             lambda: self._landing.show(),
+            self.depart_from_here,
         )
         # Charts popup
         self._charts = ChartPanel(
@@ -194,6 +198,7 @@ class UI:
             alternate=lambda: self._alternate.alternate().icao if self._alternate.alternate() else None,
             planned_route=lambda: self._fuel.route,
             checklist_audit=self._checklist.audit,
+            departed_elsewhere=self._departed_elsewhere,
         )
         self._flight_log_dialog = FlightLogDialog(self._flight_log.store, self._generator.board)
         # Widgets UI reads, set once the page is built
@@ -331,6 +336,13 @@ class UI:
         self._lines.update()
 
     async def init_mcdu(self, element):
+        if self._plan.current and self._plan.current.local:
+            ui.notify(
+                "A local flight has no destination for INIT; enter FROM/TO in the MCDU, "
+                "then use To MCDU in the takeoff popup",
+                type="warning",
+            )
+            return
         with disable(element):
             await self._plan.mcdu_init(
                 flt_number=self._controls.flight_no.value,
@@ -397,6 +409,10 @@ class UI:
         self._controls.clock.set_text(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
 
     async def select_plan(self, value):
+        # A local flight is already current and has no plan file
+        if value is None or value.startswith(LOCAL_PREFIX):
+            return
+        self._drop_local_option(value)
         self._takeoff.reset_wet()
         self._controls.spinner.set_visibility(True)
         await self._plan.load_plan(value)
@@ -417,11 +433,71 @@ class UI:
 
         self._map.draw_route()
         self._map.fit_route()
+        # Offline the mock aircraft moves with the plan, with no sim to move it
+        self._map.update_location()
 
         route = []
         for waypoint in self._plan.current.waypoints:
             route.append(waypoint.name)
         self._controls.route.value = " ".join(route)
+
+    async def depart_from_here(self):
+        """A local flight from the airport the aircraft is at, on the runway
+        it's on, else the one the wind favours"""
+        here = airport_here(self._plan, self._generator)
+        if not here:
+            ui.notify("The aircraft needs to be on the ground at an airport", type="warning")
+            return
+        icao, on_runway = here
+        if on_runway:
+            runway = f"RW{on_runway}"
+        else:
+            wind = metar_wind(self._plan.weather.metar(icao))
+            runway = self._generator.default_runway(icao, arrival=False, wind=wind)
+        await self._use_local_plan(icao, runway, new_flight=True)
+        ui.notify(f"Local flight from {icao} {runway or ''}".strip())
+
+    def _departed_elsewhere(self, icao, runway):
+        """The flight log saw a takeoff roll away from the plan's departure"""
+        background_tasks.create(self._use_local_plan(icao, f"RW{runway}", new_flight=False))
+
+    async def _use_local_plan(self, icao, runway, new_flight):
+        """Make a local flight current; new_flight starts the checklist and
+        log afresh as a newly chosen plan does, else the flight goes on"""
+        await self._plan.use_local_plan(icao, runway)
+        if new_flight:
+            self._takeoff.reset_wet()
+            self._flight_log.new_plan()
+            self._checklist.reset()
+        self._show_local_option()
+        self._controls.route.value = ""
+        self._weather.update()
+        self._progress.update_enroute()
+        self._lines.update()
+        await self._alternate.update()
+        self._map.draw_route()
+        self._map.update_location()
+
+    def _show_local_option(self):
+        """The plan list with the current local flight in it, selected, as
+        "GVA Geneva (LSGG) - Local Flight" """
+        plan = self._plan.current
+        iata, city = self._generator.board(plan.ADEP)
+        name = " ".join(part for part in (iata, city or plan.departure) if part)
+        select = self._controls.plan_select
+        current = select.options if isinstance(select.options, dict) else {}
+        opts = {k: v for k, v in current.items() if not k.startswith(LOCAL_PREFIX)}
+        opts[plan.file_path] = f"{name} ({plan.ADEP}) - Local Flight"
+        select.set_options(opts, value=plan.file_path)
+
+    def _drop_local_option(self, value):
+        """The plan list without a local flight once a plan file is chosen"""
+        select = self._controls.plan_select
+        if isinstance(select.options, dict) and any(
+            k.startswith(LOCAL_PREFIX) for k in select.options
+        ):
+            opts = {k: v for k, v in select.options.items() if not k.startswith(LOCAL_PREFIX)}
+            select.set_options(opts, value=value)
 
     async def move_aircraft_to_runway(self):
         runway = self._plan.current.DEPRWY

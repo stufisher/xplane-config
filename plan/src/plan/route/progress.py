@@ -67,7 +67,8 @@ class RouteProgress:
         """Winds aloft and cruise hazards along the current plan: one line of
         text and a progress bar with the aircraft's position"""
         plan = self._plan.current
-        if not plan:
+        # A local flight has no route to follow
+        if not plan or not plan.ADES:
             self._weather.set_text("")
             self._fuel.set_route(None, [])
             if not self._diverting():

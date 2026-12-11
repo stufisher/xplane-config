@@ -294,6 +294,24 @@ def lined_up_runway(plan, generator) -> str | None:
     return found[0].name if found else None
 
 
+def airport_here(plan, generator) -> tuple[str, str | None] | None:
+    """(ICAO, runway 27L or None) of the airport nearest the aircraft on the
+    ground and the runway there it is on and heading along; None in the air
+    or until the sim sends its position"""
+    # Location and on_ground give the offline mock aircraft too
+    if generator is None or not plan.on_ground:
+        return None
+    loc = plan.location
+    lat, lon, heading = loc.latitude, loc.longitude, loc.psi
+    if lat is None or lon is None:
+        return None
+    icao = generator.nearest_airport(lat, lon, scheduled_only=False)
+    if icao is None:
+        return None
+    found = runway_at(generator.runway_ends(icao), lat, lon, heading)
+    return icao, found[0].name if found else None
+
+
 def squawk_text(code: float | None) -> Check:
     """The code set, for reference; ATC gives it, so there's nothing to check
     it against"""

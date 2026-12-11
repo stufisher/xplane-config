@@ -146,6 +146,104 @@ class Flight:
         return self.fob_out_kg - self.fob_in_kg
 
 
+@dataclass
+class LogTotals:
+    """The whole log summed up; None for what no flight recorded"""
+
+    flights: int
+    airports: int
+    first_date: str | None
+    block_s: float | None
+    air_s: float | None
+    flown_nm: float | None
+    planned_nm: float | None
+    trip_used_kg: float | None
+    # Planned trip fuel of the flights whose trip fuel used is known
+    trip_planned_kg: float | None
+    go_arounds: int
+    landings: int
+    mean_score: float | None
+    best_score: int | None
+    # Flights with a checklist record, those with nothing missed, and the
+    # items missed across them
+    checked: int
+    clean: int
+    missed: int
+
+
+@dataclass
+class Landing:
+    """One scored landing, as the landings chart plots it"""
+
+    flight_id: int
+    date: str | None
+    dep: str | None
+    # Where it landed: the diversion airport when it diverted
+    arr: str | None
+    score: int
+    vs_fpm: float
+    g: float
+
+
+@dataclass
+class FlightRow:
+    """A flight as the log's list shows it: only the columns the list needs,
+    the rest None, with its landing score and missed checklist items"""
+
+    flight: Flight
+    score: int | None
+    missed: int | None
+
+
+# Flight columns the list shows
+ROW_COLUMNS = [
+    "id", "date", "flight_no", "dep", "arr", "diverted_to",
+    "out_z", "off_z", "on_z", "in_z", "fob_off_kg", "fob_on_kg", "trip_planned_kg",
+]
+
+
+def _span_sql(start: str, end: str) -> str:
+    """SQL for _span()"""
+    return f"CASE WHEN {end} >= {start} THEN {end} - {start} ELSE {end} - {start} + {DAY_S} END"
+
+
+# Missed checklist items of the flights row f
+MISSED_SQL = """(SELECT COUNT(*) FROM json_each(f.checklist_json)
+    WHERE json_extract(json_each.value, '$.status') = 'missed')"""
+
+ROWS_SQL = f"""
+SELECT {", ".join(f"f.{c}" for c in ROW_COLUMNS)}, t.score,
+    CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END AS missed
+FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
+ORDER BY f.date DESC, COALESCE(f.out_z, f.off_z) DESC, f.id DESC
+LIMIT ? OFFSET ?
+"""
+
+TOTALS_SQL = f"""
+SELECT
+    COUNT(*) AS flights,
+    (SELECT COUNT(*) FROM (
+        SELECT dep AS icao FROM flights
+        UNION SELECT COALESCE(diverted_to, arr) FROM flights
+    ) WHERE icao IS NOT NULL) AS airports,
+    MIN(date) AS first_date,
+    SUM({_span_sql("out_z", "in_z")}) AS block_s,
+    SUM({_span_sql("off_z", "on_z")}) AS air_s,
+    SUM(flown_nm) AS flown_nm,
+    SUM(planned_nm) AS planned_nm,
+    SUM(fob_off_kg - fob_on_kg) AS trip_used_kg,
+    SUM(CASE WHEN fob_off_kg - fob_on_kg IS NOT NULL THEN trip_planned_kg END) AS trip_planned_kg,
+    COALESCE(SUM(go_arounds), 0) AS go_arounds,
+    COUNT(t.score) AS landings,
+    AVG(t.score) AS mean_score,
+    MAX(t.score) AS best_score,
+    COUNT(f.checklist_json) AS checked,
+    COALESCE(SUM(f.checklist_json IS NOT NULL AND {MISSED_SQL} = 0), 0) AS clean,
+    COALESCE(SUM(CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END), 0) AS missed
+FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
+"""
+
+
 def _span(start, end) -> float | None:
     """Seconds from start to end, zulu seconds of the day, across midnight"""
     if start is None or end is None:
@@ -259,14 +357,41 @@ class FlightStore:
         ).fetchall()
         return [TrackPoint(*row) for row in rows]
 
-    def flights(self) -> list[Flight]:
-        """Newest first, each with its touchdown"""
-        touchdowns = {
-            row["flight_id"]: _touchdown(row)
-            for row in self._db.execute("SELECT * FROM touchdowns").fetchall()
-        }
-        rows = self._db.execute("SELECT * FROM flights ORDER BY id DESC").fetchall()
-        return [Flight(**dict(row), touchdown=touchdowns.get(row["id"])) for row in rows]
+    def count(self) -> int:
+        return self._db.execute("SELECT COUNT(*) FROM flights").fetchone()[0]
+
+    def rows(self, offset: int, limit: int) -> list[FlightRow]:
+        """A page of the list, newest first"""
+        rows = self._db.execute(ROWS_SQL, (limit, offset)).fetchall()
+        return [
+            FlightRow(
+                Flight(**{c: row[c] for c in ROW_COLUMNS}), row["score"], row["missed"]
+            )
+            for row in rows
+        ]
+
+    def flight(self, flight_id: int) -> Flight | None:
+        """One flight with its touchdown"""
+        row = self._db.execute("SELECT * FROM flights WHERE id = ?", (flight_id,)).fetchone()
+        if row is None:
+            return None
+        touchdown = self._db.execute(
+            "SELECT * FROM touchdowns WHERE flight_id = ?", (flight_id,)
+        ).fetchone()
+        return Flight(**dict(row), touchdown=_touchdown(touchdown) if touchdown else None)
+
+    def totals(self) -> LogTotals:
+        return LogTotals(**dict(self._db.execute(TOTALS_SQL).fetchone()))
+
+    def landings(self) -> list[Landing]:
+        """Scored landings, oldest first"""
+        rows = self._db.execute("""
+            SELECT f.id AS flight_id, f.date, f.dep, COALESCE(f.diverted_to, f.arr) AS arr,
+                t.score, t.vs_fpm, t.g
+            FROM flights f JOIN touchdowns t ON t.flight_id = f.id
+            ORDER BY f.date, COALESCE(f.out_z, f.off_z)
+        """).fetchall()
+        return [Landing(**dict(row)) for row in rows]
 
     def delete(self, flight_id: int):
         """The flight, its track and touchdown"""
