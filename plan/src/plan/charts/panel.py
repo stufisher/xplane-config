@@ -75,7 +75,7 @@ class ChartPanel:
         self._dialog = None
         self._card = None
         # Approach chart layout, kept between showings
-        self._layout = "Classic"
+        self._split = False
 
     def build(self):
         with ui.dialog() as self._dialog:
@@ -165,9 +165,7 @@ class ChartPanel:
                 kind = ui.toggle(["Approach", "VFR", "Airport"], value="Approach").props("dense")
                 # Split gives the approach chart's text as HTML around its
                 # plan and profile images, readable on small screens
-                layout = ui.toggle(["Classic", "Split"], value=self._layout).props("dense")
-                # Shaded relief from online elevation tiles, cached once drawn
-                relief = ui.checkbox("Relief", value=True)
+                layout = ui.switch("Split", value=self._split).props("dense")
                 approach_select = (
                     ui.select({}, label="Approach").props("dense").style("min-width: 220px")
                 )
@@ -204,11 +202,9 @@ class ChartPanel:
             diagram = kind.value == "Airport"
             approach_select.set_visibility(choose and kind.value == "Approach")
             layout.set_visibility(kind.value == "Approach")
-            self._layout = layout.value
-            split = kind.value == "Approach" and layout.value == "Split"
+            self._split = layout.value
+            split = kind.value == "Approach" and layout.value
             runway_select.set_visibility(choose and vfr)
-            # The airport diagram has no relief
-            relief.set_visibility(not diagram)
             # A spinner while the chart is read and drawn, which can take a
             # few seconds with new relief tiles or the airspace file to read
             if icao:
@@ -240,19 +236,18 @@ class ChartPanel:
                 paths = [_cache_path("airport", icao)]
                 svg, cached = await run.io_bound(_cached_svg, paths[0], lambda: airport_svg(chart))
             elif vfr:
-                runway, shaded = runway_select.value, relief.value
-                paths = [_cache_path("vfr", icao, runway, shaded)]
+                runway = runway_select.value
+                paths = [_cache_path("vfr", icao, runway, True)]
                 svg, cached = await run.io_bound(
-                    _cached_svg, paths[0], lambda: vfr_svg(chart, shaded)
+                    _cached_svg, paths[0], lambda: vfr_svg(chart, True)
                 )
             elif split:
-                shaded = relief.value
                 paths = [
-                    _cache_path("approach-plan", icao, approach, shaded),
+                    _cache_path("approach-plan", icao, approach, True),
                     _cache_path("approach-profile", icao, approach),
                 ]
                 plan_image, plan_cached = await run.io_bound(
-                    _cached_svg, paths[0], lambda: plan_svg(chart, shaded)
+                    _cached_svg, paths[0], lambda: plan_svg(chart, True)
                 )
                 profile_image, profile_cached = await run.io_bound(
                     _cached_svg, paths[1], lambda: profile_svg(chart)
@@ -260,10 +255,9 @@ class ChartPanel:
                 svg, cached = plan_image, plan_cached and profile_cached
             else:
                 # The chart's own ICAO and title line shows when the selectors don't
-                shaded = relief.value
-                paths = [_cache_path("approach", icao, approach, not choose, shaded)]
+                paths = [_cache_path("approach", icao, approach, not choose, True)]
                 svg, cached = await run.io_bound(
-                    _cached_svg, paths[0], lambda: chart_svg(chart, not choose, shaded)
+                    _cached_svg, paths[0], lambda: chart_svg(chart, not choose, True)
                 )
             if mine != drawing["latest"]:
                 return
@@ -363,7 +357,6 @@ class ChartPanel:
         redraw_button.on_click(redraw)
         airport_select.on_value_change(lambda: airport_picked())
         approach_select.on_value_change(draw)
-        relief.on_value_change(draw)
         kind.on_value_change(draw)
         layout.on_value_change(draw)
         runway_select.on_value_change(draw)
