@@ -160,6 +160,8 @@ class ChartPanel:
                         self._airport_options(airport_select.value, e.args)
                     ),
                 )
+                here_button = ui.button(icon="my_location").props("flat round dense")
+                here_button.tooltip("Airport chart of the airport nearest the aircraft")
                 kind = ui.toggle(["Approach", "VFR", "Airport"], value="Approach").props("dense")
                 # Split gives the approach chart's text as HTML around its
                 # plan and profile images, readable on small screens
@@ -178,6 +180,7 @@ class ChartPanel:
             # airport diagram the other choice
             if not choose:
                 airport_select.set_visibility(False)
+                here_button.set_visibility(False)
                 kind.set_options(["Approach", "Airport"], value="Approach")
             image = ui.column().classes("w-full shrink-0 gap-0")
             with ui.row().classes("gap-1 items-center"):
@@ -336,6 +339,27 @@ class ChartPanel:
                     pass
             await draw()
 
+        def show_here():
+            """Airport chart of the airport nearest the aircraft"""
+            loc = self._plan.location
+            if loc.latitude is None or loc.longitude is None:
+                ui.notify("No aircraft position from the sim", type="warning")
+                return
+            icao = self._generator.nearest_airport(
+                loc.latitude, loc.longitude, scheduled_only=False
+            )
+            if icao is None:
+                ui.notify("No airport near the aircraft", type="warning")
+                return
+            # The diagram comes from apt.dat, so airports without procedures
+            # are offered too
+            options = self._airport_options(icao)
+            name = self._generator.airports.get(icao, {}).get("airport", "")
+            options.setdefault(icao, f"{icao} {name}".strip())
+            kind.value = "Airport"
+            airport_select.set_options(options, value=icao)
+
+        here_button.on_click(show_here)
         redraw_button.on_click(redraw)
         airport_select.on_value_change(lambda: airport_picked())
         approach_select.on_value_change(draw)
