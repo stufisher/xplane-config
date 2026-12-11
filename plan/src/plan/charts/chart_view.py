@@ -331,8 +331,8 @@ def _strip(chart: ApproachChart) -> str:
 
 
 def _relief(project, left, top, right, bottom) -> str:
-    """Shaded relief under the plan view and its highest spot elevation;
-    nothing when the elevation tiles can't be had"""
+    """Shaded relief under the plan view and its spot elevations, the highest
+    in bold; nothing when the elevation tiles can't be had"""
     width, height = int(right - left), int(bottom - top)
     found = relief(
         lambda x, y: project.position(left + x, top + y),
@@ -342,14 +342,17 @@ def _relief(project, left, top, right, bottom) -> str:
     )
     if found is None:
         return ""
-    png, (lat, lon, feet) = found
-    x, y = project((lat, lon))
-    return (
+    png, spots = found
+    parts = [
         f'<image href="data:image/png;base64,{png}" x="{left}" y="{top}" '
         f'width="{width}" height="{height}" preserveAspectRatio="none"/>'
-        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="1.8" fill="{INK}"/>'
-        + _text(x + 4, y - 3, f"{round(feet, -1):.0f}", 9, weight="bold")
-    )
+    ]
+    for i, (lat, lon, feet) in enumerate(spots):
+        x, y = project((lat, lon))
+        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="1.8" fill="{INK}"/>')
+        weight = "bold" if i == 0 else "normal"
+        parts.append(_text(x + 4, y - 3, f"{round(feet, -1):.0f}", 9, weight=weight))
+    return "".join(parts)
 
 
 def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> str:

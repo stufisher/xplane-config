@@ -29,8 +29,16 @@ DOWNLOADS = 8
 M_TO_FT = 3.28084
 # Relief is kept light so the chart's ink stays readable: 1.0 is paper
 LIGHTEST, DARKEST = 1.0, 0.72
-# The spot height is looked for this far inside the view, px
+# Spot heights are looked for this far inside the view, px
 EDGE_PX = 50
+# Most spot heights marked in one view, the highest included
+MAX_SPOTS = 6
+# Spot heights are at least this far apart, px, so their labels don't clash
+SPOT_SPACING_PX = 120
+# Summits are found on blocks of this many px square
+SPOT_BLOCK_PX = 8
+# Spot heights other than the highest are left off below this, ft
+MIN_SPOT_FT = 300
 # Sea tint, pale blue as on charts; land stays paper, shaded
 SEA = (214, 232, 245)
 # Lakes are flat in the tiles to within this, m, where land never is
@@ -180,9 +188,9 @@ def _sample(mosaic, zoom, tiles, lat, lon):
 
 
 def relief(lat_lon, width, height, metres_per_px):
-    """(base64 PNG, (lat, lon, ft) of the highest point) of light shaded relief
-    for a width x height view, lat_lon(px, py) giving each pixel's position;
-    None when no tiles could be had"""
+    """(base64 PNG, [(lat, lon, ft) of spot heights, highest first]) of light
+    shaded relief for a width x height view, lat_lon(px, py) giving each
+    pixel's position; None when no tiles could be had"""
     corners = [lat_lon(x, y) for x in (0, width) for y in (0, height)]
     lats = [c[0] for c in corners]
     lons = [c[1] for c in corners]
@@ -237,9 +245,38 @@ def relief(lat_lon, width, height, metres_per_px):
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
 
-    # Highest point away from the edges, where the scale bar and north arrow sit
+    spots = [
+        (float(lat[r, c]), float(lon[r, c]), float(heights[r, c]) * M_TO_FT)
+        for r, c in _summits(heights)
+    ]
+    return base64.b64encode(buffer.getvalue()).decode(), spots
+
+
+def _summits(heights):
+    """(row, col) of the highest summits away from the edges, where the scale
+    bar and north arrow sit, spaced apart and highest first"""
     inner = np.full(heights.shape, -1.0)
     inner[EDGE_PX:-EDGE_PX, EDGE_PX:-EDGE_PX] = heights[EDGE_PX:-EDGE_PX, EDGE_PX:-EDGE_PX]
-    top = np.unravel_index(np.argmax(inner), heights.shape)
-    peak = (float(lat[top]), float(lon[top]), float(heights[top]) * M_TO_FT)
-    return base64.b64encode(buffer.getvalue()).decode(), peak
+    # Each block's highest pixel
+    rows, cols = (n // SPOT_BLOCK_PX for n in inner.shape)
+    blocks = inner[: rows * SPOT_BLOCK_PX, : cols * SPOT_BLOCK_PX]
+    blocks = blocks.reshape(rows, SPOT_BLOCK_PX, cols, SPOT_BLOCK_PX).transpose(0, 2, 1, 3)
+    blocks = blocks.reshape(rows, cols, -1)
+    best = blocks.argmax(axis=2)
+    tops = np.take_along_axis(blocks, best[..., None], axis=2)[..., 0]
+    # A summit is a block higher than every block around it
+    reach = max(1, SPOT_SPACING_PX // SPOT_BLOCK_PX // 2)
+    padded = np.pad(tops, reach, constant_values=-1.0)
+    window = np.lib.stride_tricks.sliding_window_view(padded, (2 * reach + 1,) * 2)
+    summit = (tops >= window.max(axis=(2, 3))) & (tops > 0)
+    found = []
+    for br, bc in sorted(zip(*np.nonzero(summit)), key=lambda b: -tops[b]):
+        r = br * SPOT_BLOCK_PX + best[br, bc] // SPOT_BLOCK_PX
+        c = bc * SPOT_BLOCK_PX + best[br, bc] % SPOT_BLOCK_PX
+        if found and heights[r, c] * M_TO_FT < MIN_SPOT_FT:
+            break
+        if all(math.hypot(r - fr, c - fc) >= SPOT_SPACING_PX for fr, fc in found):
+            found.append((r, c))
+            if len(found) == MAX_SPOTS:
+                break
+    return found
