@@ -70,7 +70,7 @@ class LandingScore:
             planned = planned_landing(
                 self._generator,
                 touchdown.icao,
-                touchdown.runway,
+                f"RW{touchdown.runway}",
                 self._metar(touchdown.icao),
                 self._plan.weight_kg or a20n.mlw,
                 self._plan.landing_conf,
