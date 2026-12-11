@@ -39,7 +39,8 @@ class ChecklistDialog:
         self._generator = generator
         # The route's fuel plan, for the fuel check
         self._fuel_plan = fuel_plan
-        # The arrival in use, the diversion's while diverting, for the autobrake
+        # The route in use, with the departure and arrival chosen in the
+        # popups and the diversion's arrival while diverting
         self._arrival = arrival
         self._state = ChecklistState(load())
         plan.add_subscriptions(
@@ -84,7 +85,9 @@ class ChecklistDialog:
         """Follows the flight phase and ticks from the sim, open or not;
         called every second"""
         state = self._state
-        changed = state.update_skips(self._value, lambda name: plan_needs(name, self._plan))
+        changed = state.update_skips(
+            self._value, lambda name: plan_needs(name, self._plan, self._arrival)
+        )
         current = state.phase
         sample = phase.sample(self._plan.dref_value)
         if sample:

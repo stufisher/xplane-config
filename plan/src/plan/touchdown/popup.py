@@ -3,6 +3,8 @@ from typing import Callable
 
 from nicegui import ui
 
+from ..approach.gate import Gate
+from ..approach.view import approach_live_html
 from ..core.plan import Plan
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
@@ -33,6 +35,11 @@ class LandingScore:
         self._divert_icao = divert_icao
         self.last: Touchdown | None = None
         self.previous: Touchdown | None = None
+        # Gates of the approach being flown, and of the last landing's
+        self._gates: list[Gate] = []
+        self.last_gates: list[Gate] = []
+        # The line shows the approach being flown, not the last landing
+        self._showing_approach = False
         self._row = None
         self._line = None
 
@@ -44,13 +51,27 @@ class LandingScore:
             self._line = (
                 ui.html("", sanitize=False)
                 .classes("text-xs cursor-pointer")
-                .on("click", lambda: self.show())
+                # The score of the last landing, not the approach being flown
+                .on("click", lambda: None if self._showing_approach else self.show())
             )
             self._line.tooltip("Score breakdown")
             ui.button(icon="close", on_click=self.hide).props(
                 "flat round dense size=xs"
             ).tooltip("Hide; the landing stays in the runway popup")
         self._row.set_visibility(False)
+
+    def on_gate(self, approach: int, gates: list[Gate]):
+        """The approach being flown: the line shows each gate as it's passed,
+        and after a go-around waits for the next approach's first gate"""
+        self._gates = gates
+        if gates or approach > 1:
+            self._showing_approach = True
+            self._line.set_content(approach_live_html(approach, gates))
+            self._row.set_visibility(True)
+        elif self._showing_approach:
+            # A new flight
+            self._showing_approach = False
+            self._row.set_visibility(False)
 
     def on_touchdown(self, touchdown: Touchdown, track_true):
         """Show the landing, placed on a runway of the destination, diversion
@@ -70,7 +91,7 @@ class LandingScore:
             planned = planned_landing(
                 self._generator,
                 touchdown.icao,
-                touchdown.runway,
+                f"RW{touchdown.runway}",
                 self._metar(touchdown.icao),
                 self._plan.weight_kg or a20n.mlw,
                 self._plan.landing_conf,
@@ -80,8 +101,10 @@ class LandingScore:
                 touchdown.vapp = planned.speeds.vapp
                 touchdown.headwind = planned.speeds.headwind
         self.previous, self.last = self.last, touchdown
+        self.last_gates, self._gates = self._gates, []
+        self._showing_approach = False
         logger.info(f"Landing: {touchdown.text()}")
-        self._line.set_content(landing_html(touchdown, self.previous))
+        self._line.set_content(landing_html(touchdown, self.previous, self.last_gates))
         self._row.set_visibility(True)
         self.show(close_after=LANDING_POPUP_S)
 
@@ -96,7 +119,9 @@ class LandingScore:
             with ui.dialog() as dialog, ui.card().classes("text-sm"):
                 ui.label("Landing").classes("text-h6")
                 # Built by landing_detail_html from escaped values
-                ui.html(landing_detail_html(touchdown, self.previous), sanitize=False)
+                ui.html(
+                    landing_detail_html(touchdown, self.previous, self.last_gates), sanitize=False
+                )
                 with ui.row().classes("w-full justify-end"):
                     ui.button("Close", on_click=dialog.close).props("flat")
                 if close_after:

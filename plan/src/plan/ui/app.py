@@ -199,6 +199,7 @@ class UI:
             planned_route=lambda: self._fuel.route,
             checklist_audit=self._checklist.audit,
             departed_elsewhere=self._departed_elsewhere,
+            on_gate=self._landing_score.on_gate,
         )
         self._flight_log_dialog = FlightLogDialog(self._flight_log.store, self._generator.board)
         # Widgets UI reads, set once the page is built
