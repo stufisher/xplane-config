@@ -447,11 +447,11 @@ def eng_anti_ice(plan) -> bool | None:
     return all(values)
 
 
-def plan_needs(name: str, plan) -> bool | None:
+def plan_needs(name: str, plan, arrival=None) -> bool | None:
     """Whether the plan needs an item with a "plan" when condition, None
-    when unknown"""
+    when unknown; arrival gives the arrival in use"""
     if name == "ls_approach":
-        route = plan.current
+        route = arrival() if arrival else plan.current
         if not route or not route.ADES:
             return None
         # Visual, or a localizer only approach (CIFP L, back course B)
@@ -463,8 +463,9 @@ def plan_check(
     name: str | None, plan, generator=None, fuel_plan=None, arrival=None
 ) -> Check | None:
     """The item's plan value against the sim, for the plan values checked so
-    far; fuel_plan gives the fuel plan for the route, arrival the arrival in
-    use, the diversion's while diverting"""
+    far; fuel_plan gives the fuel plan for the route, arrival the route in
+    use, with the departure and arrival chosen in the popups and the
+    diversion's arrival while diverting"""
 
     def in_use():
         return arrival() if arrival else plan.current
@@ -483,7 +484,7 @@ def plan_check(
         takeoff = plan.takeoff
         return check_trim(takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF))
     if name == "departure":
-        route = plan.current
+        route = in_use()
         return check_departure(
             route.DEPRWY if route else None,
             route.SID if route else None,
@@ -500,7 +501,7 @@ def plan_check(
     if name == "squawk":
         return squawk_text(plan.dref_value(SQUAWK_DREF))
     if name == "arrival":
-        return arrival_text(plan.current)
+        return arrival_text(in_use())
     if name == "landing_flaps":
         return check_landing_flaps(plan.landing_conf, flap_detent(plan.dref_value(FLAP_LEVER_DREF)))
     if name in ("speeds", "vr"):
@@ -511,7 +512,7 @@ def plan_check(
             takeoff.flaps if takeoff else None, flap_detent(plan.dref_value(FLAP_LEVER_DREF))
         )
     if name == "initial_alt":
-        route = plan.current
+        route = in_use()
         sid = route.sid_proc if route else None
         return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
     if name in ("departure_qnh", "arrival_qnh"):
