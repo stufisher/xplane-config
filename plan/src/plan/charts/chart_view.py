@@ -31,6 +31,8 @@ PLAN_BOTTOM = 500
 # Profile view
 PROFILE_TOP = 510
 PROFILE_BOTTOM = HEIGHT - MARGIN - KEY_HEIGHT - 6 - SPEED_HEIGHT - 6
+# Distance / altitude table along the profile's foot
+PROFILE_TABLE_HEIGHT = 36
 # Legs without a fix, such as CA or VM, are drawn this long along their course, nm
 OPEN_LEG_NM = 2.5
 # The plan view frames the final, missed approach and the last legs of each
@@ -254,17 +256,11 @@ def _transition(chart: ApproachChart) -> str:
     return " / ".join(parts) or "-"
 
 
-def _strip(chart: ApproachChart) -> str:
-    """Title, navaid, course, glide path, elevations, frequencies, missed
-    approach and minima"""
-    left, right = MARGIN, WIDTH - MARGIN
-    y = STRIP_TOP
-    parts = [
-        _text(left, y + 16, chart.icao, 16, weight="bold"),
-        _text(right, y + 16, chart.title, 16, anchor="end", weight="bold"),
-        _text(right, y + 30, chart.name, 10, anchor="end", fill=MUTED),
-    ]
-    y += 36
+def briefing(
+    chart: ApproachChart,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str, int]], str]:
+    """The briefing strip's labelled cells, each service's first frequency
+    and how many more it has, and the missed approach in words"""
     faf = next((leg for leg in chart.final if leg.role == "FAF"), None)
     gs_alt = next(
         (leg.glideslope_alt for leg in chart.final if leg.glideslope_alt), faf.alt1 if faf else None
@@ -286,6 +282,26 @@ def _strip(chart: ApproachChart) -> str:
         ("Apt elev", f"{chart.airport_elevation}" if chart.airport_elevation else "-"),
         ("Trans alt", _transition(chart)),
     ]
+    services = {}
+    for service, mhz, name in chart.frequencies:
+        services.setdefault(service, []).append(f"{mhz:.3f}")
+    order = ["ATIS", "APP", "TWR", "GND", "DEL", "DEP", "UNICOM"]
+    comms = [(s, services[s][0], len(services[s]) - 1) for s in order if s in services]
+    return cells, comms, missed_text(chart)
+
+
+def _strip(chart: ApproachChart) -> str:
+    """Title, navaid, course, glide path, elevations, frequencies, missed
+    approach and minima"""
+    left, right = MARGIN, WIDTH - MARGIN
+    y = STRIP_TOP
+    parts = [
+        _text(left, y + 16, chart.icao, 16, weight="bold"),
+        _text(right, y + 16, chart.title, 16, anchor="end", weight="bold"),
+        _text(right, y + 30, chart.name, 10, anchor="end", fill=MUTED),
+    ]
+    y += 36
+    cells, comms, missed = briefing(chart)
     width = (right - left) / len(cells)
     for i, (label, value) in enumerate(cells):
         x = left + i * width
@@ -293,22 +309,13 @@ def _strip(chart: ApproachChart) -> str:
         parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
         parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
     y += 34
-    # Frequencies, one cell per service
-    services = {}
-    for service, mhz, name in chart.frequencies:
-        services.setdefault(service, []).append(f"{mhz:.3f}")
-    order = ["ATIS", "APP", "TWR", "GND", "DEL", "DEP", "UNICOM"]
-    # One equal cell per service, ruled apart; the first frequency fits the
-    # cell and "+2" counts the rest
-    comms = [
-        f"{s} {services[s][0]}" + (f" +{len(services[s]) - 1}" if len(services[s]) > 1 else "")
-        for s in order
-        if s in services
-    ]
+    # One equal cell per service, ruled apart, "+2" counting its other
+    # frequencies
     parts.append(_box(left, y, right - left, STRIP_ROW))
     if comms:
         cell = (right - left) / len(comms)
-        for i, text in enumerate(comms):
+        for i, (service, mhz, more) in enumerate(comms):
+            text = f"{service} {mhz}" + (f" +{more}" if more else "")
             if i:
                 parts.append(_line(left + i * cell, y, left + i * cell, y + STRIP_ROW))
             parts.append(_text(left + i * cell + cell / 2, y + 15, text, 10, "middle"))
@@ -316,7 +323,7 @@ def _strip(chart: ApproachChart) -> str:
         parts.append(_text(left + 4, y + 15, "No frequencies in apt.dat", 10))
     y += STRIP_ROW
     parts.append(_box(left, y, right - left, STRIP_ROW))
-    parts.append(_text(left + 4, y + 15, f"MISSED APCH: {missed_text(chart)}", 10))
+    parts.append(_text(left + 4, y + 15, f"MISSED APCH: {missed}", 10))
     y += STRIP_ROW
     parts.append(_box(left, y, right - left, STRIP_ROW))
     parts.append(_text(left + 4, y + 15, "MINIMA: not in navdata", 10, fill=MUTED))
@@ -345,7 +352,7 @@ def _relief(project, left, top, right, bottom) -> str:
     )
 
 
-def _plan(chart: ApproachChart, terrain: bool = False) -> str:
+def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> str:
     left, right = MARGIN, WIDTH - MARGIN
     variation = _variation(chart)
     final_points = _route(chart.final, None, variation)
@@ -375,7 +382,8 @@ def _plan(chart: ApproachChart, terrain: bool = False) -> str:
     parts = []
     if terrain:
         parts.append(_relief(project, left, PLAN_TOP, right, PLAN_BOTTOM))
-    parts.append(_box(left, PLAN_TOP, right - left, PLAN_BOTTOM - PLAN_TOP))
+    if frame:
+        parts.append(_box(left, PLAN_TOP, right - left, PLAN_BOTTOM - PLAN_TOP))
     # Everything drawn on the plan view stays inside its frame
     parts.append(
         f'<clipPath id="plan"><rect x="{left}" y="{PLAN_TOP}" width="{right - left}" '
@@ -712,21 +720,15 @@ def _profile_entries(chart: ApproachChart, fixes, furthest):
     return [tuple(v) for v in found.values() if v[2]]
 
 
-def _speed_table(chart: ApproachChart) -> str:
-    """Groundspeed table under the profile: the descent rate on the glide
-    path and the time from the FAF to the MAPt at each speed"""
-    left, right = MARGIN, WIDTH - MARGIN
-    top = PROFILE_BOTTOM + 6
-    rows = 3
-    row = SPEED_HEIGHT / rows
-    label_w = 150
-    cell = (right - left - label_w) / len(SPEEDS_KT)
+def speed_rows(chart: ApproachChart) -> list[tuple[str, list[str]]]:
+    """Groundspeed, descent rate on the glide path and FAF to MAPt time
+    rows, each a label and one value per speed in SPEEDS_KT"""
     angle = chart.angle
     fixes = along_final(chart)
     faf = next((d for leg, d in fixes if leg.role == "FAF"), None)
     mapt = next((d for leg, d in fixes if leg.role == "MAPt"), 0.0)
     distance = faf - mapt if faf is not None else None
-    lines = [
+    return [
         ("Gnd speed kt", [str(kt) for kt in SPEEDS_KT]),
         (
             f"GP {angle:.1f}° fpm",
@@ -742,6 +744,18 @@ def _speed_table(chart: ApproachChart) -> str:
             ],
         ),
     ]
+
+
+def _speed_table(chart: ApproachChart) -> str:
+    """Groundspeed table under the profile: the descent rate on the glide
+    path and the time from the FAF to the MAPt at each speed"""
+    left, right = MARGIN, WIDTH - MARGIN
+    top = PROFILE_BOTTOM + 6
+    rows = 3
+    row = SPEED_HEIGHT / rows
+    label_w = 150
+    cell = (right - left - label_w) / len(SPEEDS_KT)
+    lines = speed_rows(chart)
     out = [_box(left, top, right - left, SPEED_HEIGHT)]
     for i in range(1, rows):
         out.append(_line(left, top + i * row, right, top + i * row, 0.5, colour=MUTED))
@@ -756,19 +770,9 @@ def _speed_table(chart: ApproachChart) -> str:
     return "".join(out)
 
 
-def _key() -> str:
-    """The key, a strip under the profile: two rows of symbol and meaning"""
-    left, right = MARGIN, WIDTH - MARGIN
-    top = HEIGHT - MARGIN - KEY_HEIGHT
-    columns, row = 7, KEY_HEIGHT / 2
-    col = (right - left) / columns
-    out = [_box(left, top, right - left, KEY_HEIGHT)]
-
-    def entry(i, symbol, meaning):
-        sx = left + (i % columns) * col + 4
-        sy = top + (i // columns) * row + row / 2
-        out.append(symbol(sx + 12, sy))
-        out.append(_text(sx + 28, sy + 3, meaning, 8))
+def _key_entries() -> list[tuple]:
+    """The key's symbols, each drawn by a function of its centre, and their
+    meanings"""
 
     def kind(fix_kind, role=""):
         leg = Leg.__new__(Leg)
@@ -808,8 +812,21 @@ def _key() -> str:
             "Localizer",
         ),
     ]
-    for i, (symbol, meaning) in enumerate(entries):
-        entry(i, symbol, meaning)
+    return entries
+
+
+def _key() -> str:
+    """The key, a strip under the profile: two rows of symbol and meaning"""
+    left, right = MARGIN, WIDTH - MARGIN
+    top = HEIGHT - MARGIN - KEY_HEIGHT
+    columns, row = 7, KEY_HEIGHT / 2
+    col = (right - left) / columns
+    out = [_box(left, top, right - left, KEY_HEIGHT)]
+    for i, (symbol, meaning) in enumerate(_key_entries()):
+        sx = left + (i % columns) * col + 4
+        sy = top + (i // columns) * row + row / 2
+        out.append(symbol(sx + 12, sy))
+        out.append(_text(sx + 28, sy + 3, meaning, 8))
     return "".join(out)
 
 
@@ -931,11 +948,43 @@ def _holds(legs: list[Leg], project, variation) -> list[str]:
     return out
 
 
-def _profile(chart: ApproachChart) -> str:
-    """Final approach against distance to the threshold, with the glide path,
-    fix altitudes and a distance/altitude table"""
+def _glide_path(chart: ApproachChart, fixes):
+    """The glide path's altitude at a distance in nm, the level altitude
+    flown to meet it and the distance where they meet"""
+    elevation = chart.threshold_elevation or 0
+    furthest = max(d for _, d in fixes) or 1
+    slope = math.tan(math.radians(chart.angle)) * 6076.12
+
+    def glide(d):
+        return elevation + TCH_FT + d * slope
+
+    faf = next((pair for pair in fixes if pair[0].role == "FAF"), None)
+    intercept = next((leg.glideslope_alt for leg, _ in fixes if leg.glideslope_alt), None)
+    if intercept is None and faf:
+        intercept = faf[0].alt1
+    level_alt = intercept or glide(furthest)
+    level_from = (level_alt - elevation - TCH_FT) / slope
+    return glide, level_alt, level_from
+
+
+def glide_table(chart: ApproachChart) -> list[tuple[int, str]]:
+    """Altitude on the glide path at each whole nm out to where it's met,
+    furthest first"""
+    fixes = along_final(chart)
+    if not fixes:
+        return []
+    glide, _, level_from = _glide_path(chart, fixes)
+    furthest = max(d for _, d in fixes) or 1
+    nms = range(1, int(min(level_from, furthest)) + 1)
+    return [(n, f"{round(glide(n), -1):.0f}") for n in reversed(nms)]
+
+
+def _profile(chart: ApproachChart, split: bool = False) -> str:
+    """Final approach against distance to the threshold, with the glide path
+    and fix altitudes; split leaves off the frame and the distance/altitude
+    table, which the split chart gives as HTML"""
     left, right = MARGIN, WIDTH - MARGIN
-    parts = [_box(left, PROFILE_TOP, right - left, PROFILE_BOTTOM - PROFILE_TOP)]
+    parts = [] if split else [_box(left, PROFILE_TOP, right - left, PROFILE_BOTTOM - PROFILE_TOP)]
     fixes = along_final(chart)
     if not fixes:
         return "".join(parts)
@@ -947,7 +996,7 @@ def _profile(chart: ApproachChart) -> str:
         + [iaf.alt1 or 0 for iaf, _, _ in entries]
         + [elevation + 1000]
     )
-    table_h = 36
+    table_h = 0 if split else PROFILE_TABLE_HEIGHT
     gx0, gx1 = left + 30, right - 70
     gy0, gy1 = PROFILE_TOP + 30, PROFILE_BOTTOM - table_h - 22
 
@@ -961,17 +1010,7 @@ def _profile(chart: ApproachChart) -> str:
     parts.append(_line(gx0, gy1, right - 8, gy1, 1))
     parts.append(_line(x_at(0), gy1, right - 20, gy1, 5))
     angle = chart.angle
-    slope = math.tan(math.radians(angle)) * 6076.12
-
-    def glide(d):
-        return elevation + TCH_FT + d * slope
-
-    faf = next((pair for pair in fixes if pair[0].role == "FAF"), None)
-    intercept = next((leg.glideslope_alt for leg, _ in fixes if leg.glideslope_alt), None)
-    if intercept is None and faf:
-        intercept = faf[0].alt1
-    level_alt = intercept or glide(furthest)
-    level_from = (level_alt - elevation - TCH_FT) / slope
+    glide, level_alt, level_from = _glide_path(chart, fixes)
     # Level segment to the glide path, then down it to the threshold
     if level_from < furthest:
         parts.append(_line(x_at(furthest), y_at(level_alt), x_at(level_from), y_at(level_alt), 2.5))
@@ -1055,17 +1094,17 @@ def _profile(chart: ApproachChart) -> str:
     parts.append(_text(mx + 44, my - 40, "MA", 9))
 
     # Distance / altitude table for each whole nm on the glide path
-    nms = [n for n in range(1, int(min(level_from, furthest)) + 1)]
+    rows = [] if split else glide_table(chart)
     ty = PROFILE_BOTTOM - table_h
-    if nms:
-        cell = min(70, (right - left - 60) / len(nms))
-        parts.append(_box(left + 4, ty, 52 + cell * len(nms), table_h - 4))
+    if rows:
+        cell = min(70, (right - left - 60) / len(rows))
+        parts.append(_box(left + 4, ty, 52 + cell * len(rows), table_h - 4))
         parts.append(_text(left + 8, ty + 13, "NM", 9, weight="bold"))
         parts.append(_text(left + 8, ty + 27, "ALT", 9, weight="bold"))
-        for i, n in enumerate(reversed(nms)):
+        for i, (n, alt) in enumerate(rows):
             cx = left + 56 + cell * i + cell / 2
             parts.append(_text(cx, ty + 13, n, 9, "middle"))
-            parts.append(_text(cx, ty + 27, f"{round(glide(n), -1):.0f}", 9, "middle"))
+            parts.append(_text(cx, ty + 27, alt, 9, "middle"))
     return "".join(parts)
 
 
@@ -1086,6 +1125,100 @@ def chart_svg(chart: ApproachChart, header: bool = True, terrain: bool = False) 
         f'<rect y="{top}" width="{WIDTH}" height="{height}" fill="{PAPER}"/>'
         f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}{_speed_table(chart)}{_key()}"
         "</svg>"
+    )
+
+
+
+def _svg(chart: ApproachChart, top, height, body) -> str:
+    """body in an SVG cropped to the box from top to top + height, with no
+    paper margin round it"""
+    width = WIDTH - 2 * MARGIN
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{MARGIN} {top} {width} {height}" '
+        f'width="{width}" height="{height}" role="img">'
+        f"<title>{escape(chart.icao + ' ' + chart.title)}</title>"
+        f'<rect x="{MARGIN}" y="{top}" width="{width}" height="{height}" fill="{PAPER}"/>'
+        f"{body}</svg>"
+    )
+
+
+def plan_svg(chart: ApproachChart, terrain: bool = False) -> str:
+    """The plan view alone and unframed, for the split chart"""
+    return _svg(chart, PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, _plan(chart, terrain, frame=False))
+
+
+def profile_svg(chart: ApproachChart) -> str:
+    """The profile alone and unframed, for the split chart"""
+    return _svg(chart, PROFILE_TOP, PROFILE_BOTTOM - PROFILE_TOP, _profile(chart, split=True))
+
+
+def _table(rows: list[tuple[str, list]], head: bool = False) -> str:
+    """A full-width table with a label leading each row; with head the first
+    row is its heading"""
+
+    def row(label, values, cell):
+        return (
+            f'<tr><th scope="row">{escape(str(label))}</th>'
+            + "".join(f"<{cell}>{escape(str(v))}</{cell}>" for v in values)
+            + "</tr>"
+        )
+
+    heading = f"<thead>{row(*rows[0], 'th')}</thead>" if head else ""
+    body = "".join(row(label, values, "td") for label, values in rows[1 if head else 0 :])
+    return f'<div class="cs-scroll"><table>{heading}<tbody>{body}</tbody></table></div>'
+
+
+def _cell(label: str, value: str, extra: str = "", wide: bool = False) -> str:
+    """A boxed cell, its label small over its value"""
+    more = f" <small>{escape(extra)}</small>" if extra else ""
+    return (
+        f'<div class="cs-cell{" cs-wide" if wide else ""}"><span>{escape(label)}</span>'
+        f"<b>{escape(value)}{more}</b></div>"
+    )
+
+
+def briefing_html(chart: ApproachChart, header: bool = True) -> str:
+    """The briefing strip as HTML, its cells wrapping to the width they're
+    given; without header the ICAO and title line is left off"""
+    cells, comms, missed = briefing(chart)
+    out = []
+    if header:
+        out.append(
+            f'<div class="cs-title"><b>{escape(chart.icao)} {escape(chart.title)}</b>'
+            f"<span>{escape(chart.name)}</span></div>"
+        )
+    grid = "".join(_cell(label, value) for label, value in cells)
+    grid += "".join(
+        _cell(service, mhz, f"+{more}" if more else "") for service, mhz, more in comms
+    )
+    if not comms:
+        grid += _cell("Frequencies", "none in apt.dat", wide=True)
+    grid += _cell("Missed approach", missed, wide=True)
+    grid += _cell("Minima", "not in navdata", wide=True)
+    out.append(f'<div class="cs-grid">{grid}</div>')
+    return "".join(out)
+
+
+def profile_tables_html(chart: ApproachChart) -> str:
+    """The glide path's distance/altitude and the groundspeed tables as HTML"""
+    glide = glide_table(chart)
+    out = []
+    if glide:
+        out.append(_table([("NM", [n for n, _ in glide]), ("ALT", [a for _, a in glide])], True))
+    out.append(_table(speed_rows(chart), True))
+    return "".join(out)
+
+
+def key_html() -> str:
+    """The key as HTML, each symbol a small SVG beside its meaning"""
+    return (
+        '<div class="cs-key">'
+        + "".join(
+            f'<span><svg viewBox="-14 -8 28 16" width="28" height="16">{symbol(0, 0)}</svg>'
+            f"{escape(meaning)}</span>"
+            for symbol, meaning in _key_entries()
+        )
+        + "</div>"
     )
 
 

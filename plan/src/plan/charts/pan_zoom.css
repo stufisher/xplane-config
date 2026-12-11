@@ -15,3 +15,120 @@
 .pan-zoom svg.dragging {
     cursor: grabbing;
 }
+/* Split approach chart: each image fills the width at its own aspect,
+   with the briefing and tables as HTML that wraps on narrow screens, in the
+   app's dark theme */
+.chart-split {
+    --cs-rule: #616161;
+    --cs-muted: #9e9e9e;
+    /* Fills the card when the selectors make it wider */
+    width: 100%;
+    min-width: min(760px, 92vw);
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 13px;
+    line-height: 1.3;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: calc(100vh - 150px);
+    overflow-y: auto;
+}
+.chart-split-image svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 2px;
+    /* Clicks on the chart don't select its text */
+    user-select: none;
+    -webkit-user-select: none;
+}
+.cs-title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    align-items: baseline;
+    font-size: 16px;
+}
+.cs-title span {
+    color: var(--cs-muted);
+    font-size: 12px;
+}
+/* Cells ruled by the 1px gaps showing the grid's background */
+.cs-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 1px;
+    background: var(--cs-rule);
+    border: 1px solid var(--cs-rule);
+}
+.cs-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px 6px;
+    background: var(--q-dark, #1d1d1d);
+}
+.cs-wide {
+    grid-column: 1 / -1;
+}
+.cs-cell span {
+    color: var(--cs-muted);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.cs-cell b {
+    font-size: 14px;
+}
+.cs-wide b {
+    font-size: 13px;
+    font-weight: normal;
+}
+.cs-cell small {
+    color: var(--cs-muted);
+    font-weight: normal;
+}
+.cs-scroll {
+    overflow-x: auto;
+}
+.chart-split table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+.chart-split th,
+.chart-split td {
+    border: 1px solid var(--cs-rule);
+    padding: 3px 6px;
+    text-align: center;
+    white-space: nowrap;
+}
+.chart-split thead th {
+    color: var(--cs-muted);
+    font-weight: normal;
+}
+.chart-split th[scope="row"] {
+    text-align: left;
+    width: 1%;
+}
+.chart-split thead th[scope="row"] {
+    color: var(--cs-muted);
+}
+.cs-key {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 4px 8px;
+    color: var(--cs-muted);
+    font-size: 11px;
+}
+.cs-key span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+/* Key symbols are drawn black for the paper chart, so light here */
+.cs-key svg {
+    flex: none;
+    filter: invert(1);
+}
