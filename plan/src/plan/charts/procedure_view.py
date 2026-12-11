@@ -1,0 +1,621 @@
+"""SVG SID and STAR chart: briefing strip, plan view of every transition
+with each fix's constraints beside it, and the route in words with a table
+of its constraints, black on white, drawn from the sim's navdata."""
+
+from html import escape
+import math
+
+from ..checklist.checks import sid_initial_alt
+from ..core.cifp import Leg
+from .chart_view import (
+    FOCUS_MIN_NM,
+    FOCUS_TRANSITION_LEGS,
+    FONT,
+    INK,
+    MARGIN,
+    MUTED,
+    OPEN_LEG_NM,
+    PAPER,
+    REFERENCED_NAVAID_NM,
+    STRIP_ROW,
+    WIDTH,
+    _Projection,
+    _altitude,
+    _arrow,
+    _bearing,
+    _box,
+    _clip_segment,
+    _curve,
+    _destination,
+    _edge_point,
+    _entry_label,
+    _fix_label,
+    _hold_corners,
+    _holds,
+    _inside,
+    _leg_end,
+    _line,
+    _navaid_fix,
+    _navaid_lines,
+    _nm,
+    _north_and_scale,
+    _overlaps,
+    _relief,
+    _symbol,
+    _text,
+    _transition,
+)
+from .procedure import (
+    HOLD_PATHS,
+    ProcedureChart,
+    position_texts,
+    route_texts,
+    speed_words,
+)
+
+# Plan view
+PLAN_TOP = 120
+PLAN_BOTTOM = 640
+# Stubs for legs with no end point, such as VA or CI, are drawn this long, px
+STUB_PX = 90
+# Legs flown on a heading or course with no fix to end at
+STUB_PATHS = ("CA", "VA", "FA", "CI", "VI", "VM", "FM", "CR", "VR")
+# A SID's plan view frames what lies within this of the airport, nm; routes
+# going further leave the frame, labelled where they cross it. A STAR is
+# framed whole.
+FOCUS_RADIUS_NM = 25
+# Legs ending at a DME distance
+DME_PATHS = ("CD", "FD", "VD")
+# Text block under the plan view
+ROUTE_LABEL_W = 86
+LINE_H = 14
+ROW_H = 18
+
+
+def _segments(legs: list[Leg], start, variation, stub_nm):
+    """([(from, to, leg, kind)], [(position, leg)] of fixes, end) for legs
+    flown from start; kind is "leg" between fixes or to an intercept, "dme"
+    for a leg ending at a DME distance, "stub" for one with no end point and
+    "inbound" for the course into a fix after a stub. An intercept leg
+    followed by a CF ends where it meets that course; other stubs leave a
+    gap, the next leg starting at its own fix."""
+    segments, fixes = [], []
+    position = start
+    after_stub = False
+    for i, leg in enumerate(legs):
+        here = (leg.lat, leg.lon) if leg.lat is not None else None
+        following = legs[i + 1] if i + 1 < len(legs) else None
+        meet = (
+            _intercept(position, leg.course + variation, following, variation)
+            if leg.path in ("CI", "VI") and position is not None and leg.course is not None
+            else None
+        )
+        if leg.path in DME_PATHS and leg.course is not None and leg.distance:
+            base = here if leg.path == "FD" and here else position
+            if base is None:
+                position, after_stub = None, True
+                continue
+            if here:
+                fixes.append((here, leg))
+            end = _leg_end(base, leg, variation)
+            segments.append((base, end, leg, "dme"))
+            position, after_stub = end, False
+        elif meet is not None:
+            segments.append((position, meet, leg, "leg"))
+            position, after_stub = meet, False
+        elif leg.path in STUB_PATHS:
+            base = here if leg.path in ("FA", "FM") and here else position
+            if here and leg.path in ("FA", "FM"):
+                fixes.append((here, leg))
+            if base is not None and leg.course is not None:
+                end = _destination(base, leg.course + variation, stub_nm)
+                segments.append((base, end, leg, "stub"))
+            position, after_stub = None, True
+        elif here:
+            if leg.path in HOLD_PATHS:
+                pass
+            elif position is not None and not after_stub and leg.path != "IF":
+                segments.append((position, here, leg, "leg"))
+            elif leg.path == "CF" and leg.course is not None:
+                back = leg.distance or OPEN_LEG_NM
+                begin = _destination(here, leg.course + variation + 180, back)
+                segments.append((begin, here, leg, "inbound"))
+            fixes.append((here, leg))
+            position, after_stub = here, False
+        else:
+            position, after_stub = None, True
+    return segments, fixes, position
+
+
+# Furthest an intercept is drawn from where its leg starts, nm
+INTERCEPT_MAX_NM = 60
+
+
+def _intercept(start, bearing, following: Leg | None, variation):
+    """Where a leg flown from start on a true bearing meets the following CF
+    leg's course into its fix, ahead of start and before the fix; None when
+    it doesn't"""
+    if (
+        following is None
+        or following.path != "CF"
+        or following.course is None
+        or following.lat is None
+    ):
+        return None
+    # Flat earth, nm east and north of start
+    k = math.cos(math.radians(start[0]))
+    qx = (following.lon - start[1]) * k * 60
+    qy = (following.lat - start[0]) * 60
+    ux, uy = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
+    inbound = math.radians(following.course + variation)
+    vx, vy = math.sin(inbound), math.cos(inbound)
+    det = vx * uy - ux * vy
+    if abs(det) < 1e-6:
+        return None
+    # start + t * u = fix + s * v
+    t = (vx * qy - vy * qx) / det
+    s = (ux * qy - uy * qx) / det
+    if not 0 < t <= INTERCEPT_MAX_NM or s >= 0:
+        return None
+    return _destination(start, bearing, t)
+
+
+def _runway_start(chart: ProcedureChart, transition: str | None):
+    """Where a SID's legs from a runway start: its departure end, the far end
+    of the runway transition's runway, else the chart's runway's"""
+    for name, (threshold, far_end) in chart.runways.items():
+        if transition and (name == transition or name[:4] == transition[:4]):
+            return far_end or threshold
+    if chart.runway in chart.runways:
+        threshold, far_end = chart.runways[chart.runway]
+        return far_end or threshold
+    return None
+
+
+def _routes(chart: ProcedureChart, stub_nm: float):
+    """[(group, name, segments, fixes, highlighted)] for every runway
+    transition, the common route and every en-route transition, each
+    starting where the one before it ends"""
+    variation = chart.variation
+    highlighted_rw = chart.runway_transition(chart.runway)
+    routes = []
+
+    def add(group, name, legs, start, lit):
+        segments, fixes, end = _segments(legs, start, variation, stub_nm)
+        routes.append((group, name, segments, fixes, lit))
+        return end
+
+    if chart.kind == "SID":
+        rw_end = None
+        for name, legs in chart.runway_transitions.items():
+            end = add("runway", name, legs, _runway_start(chart, name), name == highlighted_rw)
+            if name == highlighted_rw or rw_end is None:
+                rw_end = end
+        start = rw_end if chart.runway_transitions else _runway_start(chart, None)
+        common_end = add("common", "", chart.common, start, True) if chart.common else start
+        for name, legs in chart.enroute.items():
+            add("enroute", name, legs, common_end, name == chart.transition)
+    else:
+        trans_end = None
+        for name, legs in chart.enroute.items():
+            end = add("enroute", name, legs, None, name == chart.transition)
+            if name == chart.transition:
+                trans_end = end
+        common_end = add("common", "", chart.common, trans_end, True) if chart.common else trans_end
+        for name, legs in chart.runway_transitions.items():
+            add("runway", name, legs, common_end, name == highlighted_rw)
+    return routes
+
+
+def _fit_points(chart: ProcedureChart, routes) -> list:
+    """Points the plan view frames: the runways and a readable area round
+    them, the runway transitions and common route, the en-route transitions'
+    legs nearest the airport, holds and nearby navaids; for a SID each
+    within FOCUS_RADIUS_NM of the airport"""
+    sid = chart.kind == "SID"
+    every = []
+    for threshold, far_end in chart.runways.values():
+        every.append(threshold)
+        if far_end:
+            every.append(far_end)
+    for bearing in (0, 90, 180, 270):
+        every.append(_destination(chart.centre, bearing, FOCUS_MIN_NM / 2))
+    for group, _, segments, fixes, _ in routes:
+        points = [p for a, b, _, _ in segments for p in (a, b)] + [p for p, _ in fixes]
+        if group == "enroute":
+            fix_points = [p for p, _ in fixes]
+            near = fix_points[:FOCUS_TRANSITION_LEGS] if chart.kind == "SID" else fix_points[-FOCUS_TRANSITION_LEGS:]
+            points = near + [a for a, _, _, kind in segments if kind != "leg"]
+        every += [p for p in points if not sid or _nm(chart.centre, p) <= FOCUS_RADIUS_NM]
+    for hold in chart.holds.values():
+        if hold is None or hold.course is None:
+            continue
+        if not sid or _nm(chart.centre, (hold.lat, hold.lon)) <= FOCUS_RADIUS_NM:
+            every += _hold_corners(hold, chart.variation)
+    for nav in chart.navaids.values():
+        if nav.kind.startswith(("VOR", "NDB")) and _nm(chart.centre, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
+            every.append((nav.lat, nav.lon))
+    return every
+
+
+def _short_alt(leg: Leg) -> str:
+    """e.g. "↑1840" at or above, "↓5000" at or below, "3000" at"""
+    if leg.alt1 is None:
+        return ""
+    if leg.alt_kind == "+":
+        return f"↑{leg.alt1}"
+    if leg.alt_kind == "-":
+        return f"↓{leg.alt1}"
+    if leg.alt_kind == "B" and leg.alt2 is not None:
+        return f"{leg.alt2}-{leg.alt1}"
+    return str(leg.alt1)
+
+
+def stub_label(leg: Leg) -> str:
+    """e.g. "268° ↑1000", "HDG 133° intercept", "HDG 268° vectors" or
+    "268° D3.0 GUR ↑1840" for a leg drawn without an end fix"""
+    course = f"{leg.course:03.0f}°" if leg.course is not None else ""
+    if leg.path.startswith("V"):
+        course = f"HDG {course}"
+    words = [course]
+    if leg.path in DME_PATHS and leg.distance:
+        words.append(f"D{leg.distance:.1f} {leg.navaid}".strip())
+    if leg.path in ("CI", "VI", "CR", "VR"):
+        words.append("intercept")
+    elif leg.path in ("VM", "FM"):
+        words.append("vectors")
+    words.append(_short_alt(leg))
+    return " ".join(w for w in words if w)
+
+
+def _hold_text(hold: Leg) -> str:
+    """e.g. "HOLD 088° L 1 MIN MAX 210" """
+    parts = ["HOLD"]
+    if hold.course is not None:
+        parts.append(f"{hold.course:03.0f}°")
+    parts.append("L" if hold.turn == "L" else "R")
+    if hold.distance:
+        parts.append(f"{hold.distance:g} MIN" if hold.distance_is_time else f"{hold.distance:g} NM")
+    if hold.speed:
+        parts.append(speed_words(hold).upper().replace(" KT", ""))
+    return " ".join(parts)
+
+
+def _label_along(a, b, label, colour, taken, size=9) -> str:
+    """label along the segment a-b, at its middle or slid along it or to its
+    other side clear of taken, which it's added to; "" when no place is
+    clear"""
+    (ax, ay), (bx, by) = a, b
+    angle = math.degrees(math.atan2(by - ay, bx - ax))
+    if angle > 90 or angle < -90:
+        angle += 180
+    rad = math.radians(angle)
+    # Up the upright text, perpendicular to the line
+    ux, uy = math.sin(rad), -math.cos(rad)
+    w, h = len(label) * size * 0.58, size + 2
+    half_w = (abs(w * math.cos(rad)) + abs(h * math.sin(rad))) / 2
+    half_h = (abs(w * math.sin(rad)) + abs(h * math.cos(rad))) / 2
+    for t in (0.5, 0.35, 0.65, 0.2, 0.8):
+        mx, my = ax + (bx - ax) * t, ay + (by - ay) * t
+        for dy, lift in ((-3, 7), (size + 1, -7)):
+            cx, cy = mx + ux * lift, my + uy * lift
+            area = (cx - half_w, cy - half_h, cx + half_w, cy + half_h)
+            if not any(_overlaps(area, other) for other in taken):
+                taken.append(area)
+                return _text(mx, my + dy, label, size, "middle", fill=colour,
+                             extra=f'transform="rotate({angle:.1f} {mx:.1f} {my:.1f})"')
+    return ""
+
+
+def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
+    left, right = MARGIN, WIDTH - MARGIN
+    top, bottom = PLAN_TOP, PLAN_BOTTOM
+    box = (left, top, right, bottom)
+    variation = chart.variation
+    # Fitted first with stubs at their nm length, then redrawn with stubs a
+    # fixed length on screen, as stubs have no end point to fit
+    project = _Projection(_fit_points(chart, _routes(chart, OPEN_LEG_NM)), left, top, right, bottom)
+    routes = _routes(chart, STUB_PX / project.px_per_nm)
+    sid = chart.kind == "SID"
+    parts = []
+    if terrain:
+        parts.append(_relief(project, left, top, right, bottom))
+    parts.append(_box(left, top, right - left, bottom - top))
+    parts.append(
+        f'<clipPath id="procedure-plan"><rect x="{left}" y="{top}" width="{right - left}" '
+        f'height="{bottom - top}"/></clipPath><g clip-path="url(#procedure-plan)">'
+    )
+    # The north arrow, scale bar and runways are kept clear of labels
+    taken = [(right - 40, top, right, top + 64), (left, bottom - 44, left + 120, bottom)]
+    drawn = set()
+    for threshold, far_end in chart.runways.values():
+        if far_end and frozenset((threshold, far_end)) not in drawn:
+            drawn.add(frozenset((threshold, far_end)))
+            (tx, ty), (fx, fy) = project(threshold), project(far_end)
+            parts.append(_line(tx, ty, fx, fy, 5))
+            taken.append((min(tx, fx) - 3, min(ty, fy) - 3, max(tx, fx) + 3, max(ty, fy) + 3))
+
+    # Lines first, highlighted over the others; their labels are placed
+    # once the fixes are, clear of them
+    labels = []
+    dme_ends = []
+    # Every line drawn, on screen, which fix labels keep off
+    segments_drawn = []
+    for group, name, segments, fixes, lit in sorted(routes, key=lambda r: r[4]):
+        colour = INK if lit else MUTED
+        width = 2.0 if lit else 1.0
+        for a, b, leg, kind in segments:
+            (px, py), (x, y) = project(a), project(b)
+            segments_drawn.append(((px, py), (x, y)))
+            curve = _curve(px, py, x, y, leg, None, project, variation) if kind == "leg" else ""
+            if curve:
+                parts.append(
+                    f'<path d="M {px:.1f} {py:.1f} {curve}" fill="none" stroke="{colour}" '
+                    f'stroke-width="{width}"/>'
+                )
+                continue
+            parts.append(_line(px, py, x, y, width, "5 3" if kind == "stub" else "", colour))
+            if kind == "stub":
+                parts.append(_arrow(px, py, x, y).replace(f'fill="{INK}"', f'fill="{colour}"'))
+                labels.append(((px, py), (x, y), stub_label(leg), colour))
+                continue
+            if kind == "dme":
+                parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>')
+                if _inside((x, y), box):
+                    dme_ends.append(((x, y), leg))
+                continue
+            visible = _clip_segment((px, py), (x, y), box, 30)
+            if not visible or math.hypot(visible[1][0] - visible[0][0], visible[1][1] - visible[0][1]) < 50:
+                continue
+            if leg.path in ("CI", "VI") and leg.course is not None:
+                prefix = "HDG " if leg.path == "VI" else ""
+                labels.append((visible[0], visible[1], f"{prefix}{leg.course:03.0f}° {_nm(a, b):.1f}", colour))
+                course = None
+            elif leg.path == "CF" and leg.course is not None:
+                course = leg.course
+            elif leg.path == "TF":
+                course = (_bearing(a, b) - variation) % 360
+            else:
+                course = None
+            if course is not None and leg.fix_kind == "VOR":
+                # Into a VOR, as the radial flown inbound and its track
+                radial = (course + 180) % 360
+                label = f"{leg.fix} R{round(radial) % 360:03d} ({course:03.0f}°) {_nm(a, b):.1f}"
+                labels.append((visible[0], visible[1], label, colour))
+            elif course is not None:
+                labels.append((visible[0], visible[1], f"{course:03.0f}° {_nm(a, b):.1f}", colour))
+            # Direction of flight, three quarters along the visible part
+            (ax, ay), (bx, by) = visible
+            mx, my = ax + (bx - ax) * 0.75, ay + (by - ay) * 0.75
+            parts.append(_arrow(ax, ay, mx, my, 5).replace(f'fill="{INK}"', f'fill="{colour}"'))
+    parts += _holds([h for h in chart.holds.values() if h is not None], project, variation)
+    for hold in chart.holds.values():
+        if hold is not None and hold.lat is not None and hold.course is not None:
+            fix, outbound_start, outbound_end, abeam = (
+                project(p) for p in _hold_corners(hold, variation)
+            )
+            segments_drawn += [(outbound_start, fix), (abeam, outbound_end)]
+
+    # Each fix labelled once, from the highlighted routes first and the leg
+    # carrying the most constraints
+    chosen: dict[str, tuple] = {}
+    for group, name, segments, fixes, lit in sorted(routes, key=lambda r: not r[4]):
+        for position, leg in fixes:
+            if not leg.fix or leg.fix_kind == "RWY":
+                continue
+            score = (leg.alt1 is not None) + bool(leg.speed)
+            if leg.fix not in chosen or score > chosen[leg.fix][2]:
+                chosen[leg.fix] = (project(position), leg, score)
+    fixes = [(xy, leg) for xy, leg, _ in chosen.values() if _inside(xy, box)]
+    for nav in chart.navaids.values():
+        xy = project((nav.lat, nav.lon))
+        if nav.kind.startswith(("VOR", "NDB")) and nav.ident not in chosen and _inside(xy, box):
+            fixes.append((xy, _navaid_fix(nav)))
+    taken += [(x - 8, y - 8, x + 8, y + 8) for (x, y), _ in fixes]
+
+    # A route leaving the frame is named where it crosses it, with the fix it
+    # goes to (SID) or comes from (STAR); an en-route transition on the
+    # chart is named at that fix
+    names: dict[str, list[str]] = {}
+    for group, name, segments, route_fixes, lit in routes:
+        if not route_fixes:
+            continue
+        projected = [project(p) for p, _ in route_fixes]
+        inside = [_inside(xy, box) for xy in projected]
+        end_leg = route_fixes[-1][1] if sid else route_fixes[0][1]
+        if inside[-1 if sid else 0]:
+            if group == "enroute" and name != end_leg.fix:
+                names.setdefault(end_leg.fix, []).append(name)
+            continue
+        if True not in inside:
+            continue
+        if sid:
+            i = len(inside) - 1 - inside[::-1].index(True)
+            ex, ey = _edge_point(projected[i + 1], projected[i], box)
+        else:
+            i = inside.index(True)
+            ex, ey = _edge_point(projected[i - 1], projected[i], box)
+        parts.append(
+            _entry_label(ex, ey, name if group == "enroute" else end_leg.fix, end_leg, box, taken,
+                         chart.navaids.get(end_leg.fix), "to" if sid else "from")
+        )
+
+    for (x, y), leg in fixes:
+        parts.append(_symbol(x, y, leg))
+        nav = chart.navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
+        lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
+        role = " ".join(([f"({leg.role})"] if leg.role else []) + names.get(leg.fix, []))
+        if role:
+            lines.append((role, 8, "normal", MUTED))
+        for text in position_texts(chart, leg):
+            lines.append((text, 8, "normal", MUTED))
+        if leg.alt1 is not None:
+            lines.append((None, 9, "normal", INK))
+        if leg.speed:
+            lines.append((speed_words(leg).upper(), 8, "normal", INK))
+        if leg.fix in chart.holds:
+            hold = chart.holds[leg.fix]
+            lines.append((_hold_text(hold) if hold else "HOLD", 8, "bold", INK))
+            if leg.fix in chart.hold_sources:
+                lines.append((f"as {chart.hold_sources[leg.fix]}", 8, "normal", MUTED))
+        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box))
+    # Where a leg ends at a DME distance, labelled as a fix would be
+    for (x, y), leg in dme_ends:
+        lines = [(f"D{leg.distance:.1f} {leg.navaid}".strip(), 9, "bold", INK)]
+        if leg.course is not None:
+            lines.append((f"{leg.course:03.0f}°", 8, "normal", MUTED))
+        if leg.alt1 is not None:
+            lines.append((None, 9, "normal", INK))
+        if leg.speed:
+            lines.append((speed_words(leg).upper(), 8, "normal", INK))
+        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box))
+    for a, b, label, colour in labels:
+        parts.append(_label_along(a, b, label, colour, taken))
+
+    parts.append("</g>")
+    parts.append(_north_and_scale(project, left, top, right, bottom, variation))
+    return "".join(parts)
+
+
+def _wrap(text: str, size: int, width: float) -> list[str]:
+    """text broken into lines no wider than width at font size"""
+    most = max(int(width / (size * 0.55)), 10)
+    lines, line = [], ""
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > most:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}" if line else word
+    if line:
+        lines.append(line)
+    return lines
+
+
+def title_for(chart: ProcedureChart) -> str:
+    """e.g. "DIN2W SID RWY 27", "BEVA1G STAR" """
+    runways = [name.removeprefix("RW") for name in chart.runway_transitions]
+    return f"{chart.name} {chart.kind}" + (f" RWY {'/'.join(runways)}" if runways else "")
+
+
+def briefing(chart: ProcedureChart) -> list[tuple[str, str]]:
+    """The briefing strip's labelled cells: initial climb for a SID,
+    transition altitude, airport elevation and the DEP and APP frequencies"""
+    cells = []
+    if chart.kind == "SID":
+        legs = chart.flown() or chart.legs
+        initial = sid_initial_alt(legs)
+        if initial:
+            kind, where, alt = initial
+            # where is the leg's type, such as CA, for a leg without a fix
+            where = where if where in {leg.fix for leg in legs} else ""
+            value = f"{alt}{'+' if kind == '+' else ''} {where}".strip()
+        else:
+            value = "-"
+        cells.append(("Initial climb", value))
+    cells.append(("Trans alt", _transition(chart)))
+    cells.append(("Apt elev", f"{chart.airport_elevation}" if chart.airport_elevation else "-"))
+    services: dict[str, list[str]] = {}
+    for service, mhz, _ in chart.frequencies:
+        services.setdefault(service, []).append(f"{mhz:.3f}")
+    for service in ("DEP", "APP") if chart.kind == "SID" else ("APP", "DEP"):
+        found = services.get(service, [])
+        value = found[0] + (f" +{len(found) - 1}" if len(found) > 1 else "") if found else "-"
+        cells.append((service, value))
+    return cells
+
+
+def _strip(chart: ProcedureChart) -> str:
+    left, right = MARGIN, WIDTH - MARGIN
+    y = MARGIN
+    lit = [
+        f"RWY {chart.runway.removeprefix('RW')}" if chart.runway_transition(chart.runway) else "",
+        f"{chart.transition} transition" if chart.transition else "",
+    ]
+    parts = [
+        _text(left, y + 16, chart.icao, 16, weight="bold"),
+        _text(right, y + 16, title_for(chart), 16, anchor="end", weight="bold"),
+        _text(right, y + 30, " · ".join(w for w in lit if w), 10, anchor="end", fill=MUTED),
+    ]
+    y += 36
+    cells = briefing(chart)
+    width = (right - left) / len(cells)
+    for i, (label, value) in enumerate(cells):
+        x = left + i * width
+        parts.append(_box(x, y, width, 34))
+        parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
+        parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
+    y += 34
+    parts.append(_box(left, y, right - left, STRIP_ROW))
+    parts.append(
+        _text(left + 4, y + 15, "MSA, climb gradients and chart notes: not in navdata", 10, fill=MUTED)
+    )
+    return "".join(parts)
+
+
+def constraint_rows(chart: ProcedureChart) -> list[tuple[str, str, Leg, str]]:
+    """(fix, its radial and DME, the leg for its altitude, speed) for each
+    fix or fixless leg with a constraint, the highlighted route first, each
+    once"""
+    rows, seen = [], set()
+    for leg in chart.flown() + chart.legs:
+        if leg.alt1 is None and not leg.speed:
+            continue
+        name = leg.fix or stub_label(leg).replace(_short_alt(leg), "").strip()
+        if name in seen:
+            continue
+        seen.add(name)
+        rows.append((name, ", ".join(position_texts(chart, leg)), leg, speed_words(leg)))
+    return rows
+
+
+def _text_block(chart: ProcedureChart, top: float) -> tuple[str, float]:
+    """The route in words per runway and transition, then the constraints
+    table; the SVG and the y it ends at"""
+    left, right = MARGIN, WIDTH - MARGIN
+    parts = []
+    y = top
+    parts.append(_text(left + 4, y + 12, "ROUTE", 9, weight="bold", fill=MUTED))
+    y += 18
+    route_top = y - 18
+    for label, text in route_texts(chart):
+        parts.append(_text(left + 4, y + 10, label, 10, weight="bold"))
+        for line in _wrap(text, 10, right - left - ROUTE_LABEL_W - 8):
+            parts.append(_text(left + ROUTE_LABEL_W, y + 10, line, 10))
+            y += LINE_H
+        y += 4
+    parts.insert(0, _box(left, route_top, right - left, y - route_top + 2))
+    y += 8
+
+    rows = constraint_rows(chart)
+    if not rows:
+        return "".join(parts), y
+    columns = (left + 4, left + 150, left + 330, left + 470)
+    heads = ("FIX", "POSITION", "ALTITUDE", "SPEED")
+    table_top = y
+    for x, head in zip(columns, heads):
+        parts.append(_text(x, y + 13, head, 9, weight="bold", fill=MUTED))
+    y += ROW_H
+    for name, position, leg, speed in rows:
+        parts.append(_line(left, y, right, y, 0.5, colour=MUTED))
+        parts.append(_text(columns[0], y + 13, name, 10, weight="bold"))
+        parts.append(_text(columns[1], y + 13, position, 10))
+        parts.append(_altitude(columns[2], y + 13, leg, 10, "start"))
+        parts.append(_text(columns[3], y + 13, speed.upper(), 10))
+        y += ROW_H + (12 if leg.alt_kind == "B" else 0)
+    parts.append(_box(left, table_top, right - left, y - table_top))
+    return "".join(parts), y
+
+
+def procedure_svg(chart: ProcedureChart, terrain: bool = False) -> str:
+    """The whole SID or STAR chart; terrain shades the plan view's relief"""
+    block, end = _text_block(chart, PLAN_BOTTOM + 8)
+    height = math.ceil(end + MARGIN)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" '
+        f'width="{WIDTH}" height="{height}" role="img">'
+        f"<title>{escape(chart.icao + ' ' + title_for(chart))}</title>"
+        f'<rect width="{WIDTH}" height="{height}" fill="{PAPER}"/>'
+        f'<g font-family="{FONT}">{_strip(chart)}{_plan(chart, terrain)}{block}</g>'
+        "</svg>"
+    )

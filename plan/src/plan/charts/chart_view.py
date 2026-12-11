@@ -162,12 +162,12 @@ def _variation(chart: ApproachChart) -> float:
 
 
 def _leg_end(base, leg: Leg, variation):
-    """Where a leg flown on its course from base ends: an FD or CD leg where
+    """Where a leg flown on its course from base ends: an FD, CD or VD leg where
     it reaches its DME distance from the navaid, an FC leg after its
     distance; without the navaid the distance counts from base"""
     bearing = leg.course + variation
     distance = leg.distance or OPEN_LEG_NM
-    if leg.path in ("FD", "CD") and leg.navaid_lat is not None and leg.distance:
+    if leg.path in ("FD", "CD", "VD") and leg.navaid_lat is not None and leg.distance:
         # Flat earth round base: solve |base + t * course - navaid| = distance
         k = math.cos(math.radians(base[0]))
         nx = (leg.navaid_lon - base[1]) * k * 60
@@ -532,23 +532,7 @@ def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> st
             lines.append((None, 9, "normal", INK))
         if leg.speed:
             lines.append((f"MAX {leg.speed} KT", 8, "normal", INK))
-        width = max(len(t or str(leg.alt1)) * size * 0.62 for t, size, _, _ in lines)
-        height = sum(size + 3 for _, size, _, _ in lines) + (leg.alt_kind == "B") * 12
-        for dx, dy, anchor in ((10, -16, "start"), (-10, -16, "end"), (10, 8, "start"), (-10, 8, "end"),
-                               (10, -height - 8, "start"), (-10, -height - 8, "end")):
-            x0 = x + dx if anchor == "start" else x + dx - width
-            box = (x0, y + dy, x0 + width, y + dy + height)
-            if not any(_overlaps(box, other) for other in taken):
-                break
-        taken.append(box)
-        line_y = y + dy + 10
-        for text, size, weight, colour in lines:
-            if text is None:
-                parts.append(_altitude(x + dx, line_y, leg, size, anchor))
-                line_y += 13 + (leg.alt_kind == "B") * 12
-            else:
-                parts.append(_line_text(x + dx, line_y, text, size, anchor, weight, colour))
-                line_y += size + 3
+        parts.append(_fix_label(x, y, leg, lines, taken))
 
     # The localizer's box beside the outer end of its feather
     loc = chart.navaids.get(chart.localizer.ident) if chart.localizer else None
@@ -568,22 +552,73 @@ def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> st
             line_y += size + 3
 
     parts.append("</g>")
-    # North arrow and scale bar
-    nx, ny = right - 24, PLAN_TOP + 34
+    parts.append(_north_and_scale(project, left, PLAN_TOP, right, PLAN_BOTTOM, variation))
+    return "".join(parts)
+
+
+def _north_and_scale(project, left, top, right, bottom, variation) -> str:
+    """North arrow in the top right corner, scale bar and variation bottom left"""
+    parts = []
+    nx, ny = right - 24, top + 34
     parts.append(_line(nx, ny + 14, nx, ny - 14, 1.2))
     parts.append(_arrow(nx, ny + 14, nx, ny - 14))
     parts.append(_text(nx, ny + 26, "N", 10, "middle", "bold"))
     nm = next((n for n in (1, 2, 5, 10, 20, 50) if n * project.px_per_nm >= 40), 100)
     bar = nm * project.px_per_nm
-    sx, sy = left + 12, PLAN_BOTTOM - 14
+    sx, sy = left + 12, bottom - 14
     parts.append(_line(sx, sy, sx + bar, sy, 2))
     parts.append(_line(sx, sy - 4, sx, sy + 4))
     parts.append(_line(sx + bar, sy - 4, sx + bar, sy + 4))
     parts.append(_text(sx + bar / 2, sy - 6, f"{nm} NM", 9, "middle"))
     parts.append(
-        _text(left + 12, PLAN_BOTTOM - 30, f"VAR {abs(variation):.0f}°{'E' if variation >= 0 else 'W'}",
+        _text(left + 12, bottom - 30, f"VAR {abs(variation):.0f}°{'E' if variation >= 0 else 'W'}",
               8, fill=MUTED)
     )
+    return "".join(parts)
+
+
+def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None) -> str:
+    """Label lines beside the fix at x, y, in the first place round it inside
+    frame (left, top, right, bottom) and clear of taken, which it's added
+    to, and of the drawn segments ((x1, y1), (x2, y2)); failing that clear
+    of taken alone, then just inside frame. A None line is the leg's
+    altitude."""
+    width = max(len(t or str(leg.alt1)) * size * 0.62 for t, size, _, _ in lines)
+    height = sum(size + 3 for _, size, _, _ in lines) + (leg.alt_kind == "B") * 12
+    places = []
+    for dx, dy, anchor in ((10, -16, "start"), (-10, -16, "end"), (10, 8, "start"), (-10, 8, "end"),
+                           (10, -height - 8, "start"), (-10, -height - 8, "end")):
+        x0 = x + dx if anchor == "start" else x + dx - width
+        places.append(((x0, y + dy, x0 + width, y + dy + height), dx, dy, anchor))
+
+    def inside(box):
+        return frame is None or (
+            box[0] >= frame[0] and box[1] >= frame[1] and box[2] <= frame[2] and box[3] <= frame[3]
+        )
+
+    def clear(box):
+        return not any(_overlaps(box, other) for other in taken)
+
+    def off_lines(box):
+        return not any(_clip_segment(a, b, box) for a, b in segments)
+
+    box, dx, dy, anchor = next(
+        (p for p in places if inside(p[0]) and clear(p[0]) and off_lines(p[0])),
+        next(
+            (p for p in places if inside(p[0]) and clear(p[0])),
+            next((p for p in places if inside(p[0])), places[-1]),
+        ),
+    )
+    taken.append(box)
+    parts = []
+    line_y = y + dy + 10
+    for text, size, weight, colour in lines:
+        if text is None:
+            parts.append(_altitude(x + dx, line_y, leg, size, anchor))
+            line_y += 13 + (leg.alt_kind == "B") * 12
+        else:
+            parts.append(_line_text(x + dx, line_y, text, size, anchor, weight, colour))
+            line_y += size + 3
     return "".join(parts)
 
 
@@ -870,11 +905,12 @@ def _edge_point(outside, inside, box):
     return x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
 
 
-def _entry_label(x, y, name, first: Leg, box, taken, nav=None) -> str:
+def _entry_label(x, y, name, first: Leg, box, taken, nav=None, word="from") -> str:
     """Transition name, its first fix and altitude in a box just inside the
     frame where the transition enters, slid along the edge clear of other
     labels and fixes, with a leader back to the entry when moved; a navaid
-    first fix gets its type and frequency"""
+    first fix gets its type and frequency. word "to" names the fix a
+    transition leaving the frame goes to."""
     role = f" ({first.role})" if first.role else ""
     if nav and first.fix_kind in ("VOR", "NDB"):
         role = f" {nav.kind} {nav.frequency_text}{role}"
@@ -882,7 +918,7 @@ def _entry_label(x, y, name, first: Leg, box, taken, nav=None) -> str:
     if name == first.fix:
         lines = [name] + ([role.strip()] if role else [])
     else:
-        lines = [name, f"from {first.fix}{role}"]
+        lines = [name, f"{word} {first.fix}{role}"]
     width = max(len(t) for t in lines) * 6 + 8
     height = 18 + 12 * (len(lines) - 1) + (14 if first.alt1 is not None else 0)
     on_side = min(x - box[0], box[2] - x) < min(y - box[1], box[3] - y)

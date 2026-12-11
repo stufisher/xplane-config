@@ -11,6 +11,8 @@ from ..route.divert import Divert, runway_ends
 from .airport_diagram import read_diagram
 from .airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
 from .chart import approach_label, approach_names, chart_airports, read_approach, traffic_patterns
+from .procedure import procedures_for, read_procedure
+from .procedure_view import procedure_svg
 from .chart_view import (
     briefing_html,
     chart_svg,
@@ -22,6 +24,8 @@ from .chart_view import (
 from .vfr import read_vfr
 from .vfr_view import vfr_svg
 
+# Chart kinds drawn from a SID or STAR
+PROCEDURE_KINDS = ("SID", "STAR")
 # Most airports offered while typing in the chart's airport search
 AIRPORT_MATCHES = 50
 
@@ -50,7 +54,7 @@ def _cached_svg(path: str, build: Callable[[], str]) -> tuple[str, bool]:
 
 
 class ChartPanel:
-    """Approach, VFR and airport charts popup"""
+    """Approach, SID, STAR, VFR and airport charts popup"""
 
     def __init__(
         self,
@@ -125,7 +129,7 @@ class ChartPanel:
         return matches
 
     async def show(self, choose=True):
-        """Approach, VFR or airport chart drawn from the sim's navdata,
+        """Approach, SID, STAR, VFR or airport chart drawn from the sim's navdata,
         starting on the arrival in use, the diversion's while diverting; with
         choose any airport and approach can be picked at the top, else they
         stay the arrival's"""
@@ -162,17 +166,30 @@ class ChartPanel:
                 )
                 here_button = ui.button(icon="my_location").props("flat round dense")
                 here_button.tooltip("Airport chart of the airport nearest the aircraft")
-                kind = ui.toggle(["Approach", "VFR", "Airport"], value="Approach").props("dense")
-                # Split gives the approach chart's text as HTML around its
-                # plan and profile images, readable on small screens
-                layout = ui.switch("Split", value=self._split).props("dense")
-                approach_select = (
-                    ui.select({}, label="Approach").props("dense").style("min-width: 220px")
+                kind = (
+                    ui.select(
+                        ["Approach", "SID", "STAR", "VFR", "Airport"], value="Approach", label="Chart"
+                    )
+                    .props("dense")
+                    .classes("shrink-0")
+                    .style("width: 110px")
                 )
-                # The runway whose circuit the VFR chart shows
-                runway_select = (
-                    ui.select({}, label="Runway").props("dense").style("min-width: 110px")
-                )
+                # Fixed-width slots, so the header keeps its layout whichever
+                # controls the chart type shows
+                with ui.element("div").classes("shrink-0").style("width: 220px"):
+                    approach_select = ui.select({}, label="Approach").props("dense").classes("w-full")
+                    # SIDs or STARs serving the runway picked
+                    procedure_select = (
+                        ui.select({}, label="Procedure").props("dense").classes("w-full")
+                    )
+                with ui.element("div").classes("shrink-0").style("width: 90px"):
+                    # The runway whose circuit the VFR chart shows, or whose
+                    # SIDs or STARs are offered
+                    runway_select = ui.select({}, label="Runway").props("dense").classes("w-full")
+                with ui.element("div").classes("shrink-0").style("width: 80px"):
+                    # Split gives the approach chart's text as HTML around its
+                    # plan and profile images, readable on small screens
+                    layout = ui.switch("Split", value=self._split).props("dense")
                 runway_select.set_visibility(False)
             # The arrival's own charts keep its airport and approach, with its
             # airport diagram the other choice
@@ -200,11 +217,14 @@ class ChartPanel:
             icao, approach = airport_select.value, approach_select.value
             vfr = kind.value == "VFR"
             diagram = kind.value == "Airport"
+            which = kind.value if kind.value in PROCEDURE_KINDS else None
+            procedure = procedure_select.value
             approach_select.set_visibility(choose and kind.value == "Approach")
             layout.set_visibility(kind.value == "Approach")
             self._split = layout.value
             split = kind.value == "Approach" and layout.value
-            runway_select.set_visibility(choose and vfr)
+            runway_select.set_visibility(choose and (vfr or which is not None))
+            procedure_select.set_visibility(choose and which is not None)
             # A spinner while the chart is read and drawn, which can take a
             # few seconds with new relief tiles or the airspace file to read
             if icao:
@@ -212,10 +232,23 @@ class ChartPanel:
                 with image:
                     with ui.row().classes("items-center").style("width: 760px; height: 200px"):
                         ui.spinner(size="lg")
-                        what = "VFR" if vfr else "airport" if diagram else approach or ""
+                        what = "VFR" if vfr else "airport" if diagram else (procedure if which else approach) or ""
                         ui.label(f"Drawing {icao} {what} chart...")
             if diagram:
                 chart = await run.io_bound(self._airport_diagram, icao) if icao else None
+            elif which:
+                chart = (
+                    await run.io_bound(
+                        self._procedure_chart,
+                        icao,
+                        which,
+                        procedure,
+                        runway_select.value,
+                        planned(which, icao, procedure)[2],
+                    )
+                    if icao and procedure
+                    else None
+                )
             elif vfr:
                 chart = (
                     await run.io_bound(
@@ -235,6 +268,15 @@ class ChartPanel:
             elif diagram:
                 paths = [_cache_path("airport", icao)]
                 svg, cached = await run.io_bound(_cached_svg, paths[0], lambda: airport_svg(chart))
+            elif which:
+                paths = [
+                    _cache_path(
+                        which.lower(), icao, procedure, runway_select.value, chart.transition, True
+                    )
+                ]
+                svg, cached = await run.io_bound(
+                    _cached_svg, paths[0], lambda: procedure_svg(chart, True)
+                )
             elif vfr:
                 runway = runway_select.value
                 paths = [_cache_path("vfr", icao, runway, True)]
@@ -270,7 +312,12 @@ class ChartPanel:
                     ui.label("Choose an airport")
                     return
                 if chart is None:
-                    missing = f"{icao}" if vfr or diagram else f"{approach} at {icao}"
+                    if vfr or diagram:
+                        missing = icao
+                    elif which:
+                        missing = f"{procedure} at {icao}" if procedure else f"{which} at {icao}"
+                    else:
+                        missing = f"{approach} at {icao}"
                     ui.label(f"No {missing} in the sim's navdata")
                     return
                 if split:
@@ -312,9 +359,56 @@ class ChartPanel:
                 start = start if start in names else names[0]
             return {name: name for name in names}, start
 
+        def planned(which, icao, procedure=None):
+            """(runway e.g. 27, SID or STAR, transition) the plan flies at icao,
+            Nones when it doesn't; the transition only for procedure"""
+            if not plan or which not in PROCEDURE_KINDS:
+                return None, None, None
+            if which == "SID" and plan.ADEP == icao:
+                found = (plan.DEPRWY, plan.SID, plan.SIDTRANS)
+            elif which == "STAR" and plan.ADES == icao:
+                found = (plan.DESRWY, plan.STAR, plan.STARTRANS)
+            else:
+                return None, None, None
+            runway, name, transition = found
+            runway = runway.removeprefix("RW") if runway else None
+            return runway, name, transition if procedure is None or procedure == name else None
+
+        async def procedures_changed() -> bool:
+            """Offer the airport's SIDs or STARs serving the runway, starting
+            on the plan's; whether the one shown changed, which redraws"""
+            icao, which = airport_select.value, kind.value
+            if which not in PROCEDURE_KINDS or not icao:
+                return False
+            names = await run.io_bound(
+                procedures_for, self._paths, icao, which, runway_select.value
+            )
+            options = {name: name for name in names}
+            wanted = planned(which, icao)[1]
+            value = wanted if wanted in options else next(iter(options), None)
+            changed = value != procedure_select.value
+            procedure_select.set_options(options, value=value)
+            return changed
+
+        async def kind_changed():
+            # A SID or STAR starts on the plan's runway at this airport
+            runway = planned(kind.value, airport_select.value)[0]
+            if runway in runway_select.options and runway != runway_select.value:
+                # Redraws through the runway's own change handler
+                runway_select.value = runway
+                return
+            if not await procedures_changed():
+                await draw()
+
+        async def runway_changed():
+            if not await procedures_changed():
+                await draw()
+
         async def airport_picked(wanted=None):
             icao = airport_select.value
             runways, start = await run.io_bound(runways_for, icao)
+            runway = planned(kind.value, icao)[0]
+            start = runway if runway in runways else start
             runway_select.set_options(runways, value=start)
             names = await run.io_bound(approach_names, self._paths, icao) if icao else []
             options = {name: approach_label(name) for name in names}
@@ -322,6 +416,8 @@ class ChartPanel:
             changed = value != approach_select.value
             approach_select.set_options(options, value=value)
             # A new value redraws through the select's own change handler
+            if kind.value in PROCEDURE_KINDS:
+                changed = await procedures_changed()
             if not changed:
                 await draw()
 
@@ -357,9 +453,10 @@ class ChartPanel:
         redraw_button.on_click(redraw)
         airport_select.on_value_change(lambda: airport_picked())
         approach_select.on_value_change(draw)
-        kind.on_value_change(draw)
+        kind.on_value_change(kind_changed)
         layout.on_value_change(draw)
-        runway_select.on_value_change(draw)
+        procedure_select.on_value_change(draw)
+        runway_select.on_value_change(runway_changed)
         self._dialog.open()
         await airport_picked(start_approach)
 
@@ -369,6 +466,19 @@ class ChartPanel:
         if found is not None:
             found.name = self._generator.airports.get(icao, {}).get("airport", "")
         return found
+
+    def _procedure_chart(self, icao, which, name, runway, transition):
+        """ProcedureChart for icao's SID or STAR with runway (27) and
+        transition highlighted, None when the navdata lacks it"""
+        return read_procedure(
+            self._paths,
+            icao,
+            which,
+            name,
+            f"RW{runway}" if runway else None,
+            transition,
+            self._generator.field_elevation(icao),
+        )
 
     async def approach_chart(self, icao, approach):
         """ApproachChart for icao's approach, None when the navdata lacks it"""
