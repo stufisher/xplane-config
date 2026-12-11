@@ -625,14 +625,13 @@ def _takeoff_and_landing(flight: Flight, board, gates: list[Gate]):
             _metar(flight.arr_metar, flight.arr_runway, flight.date)
     if gates:
         last = [g for g in gates if g.approach == gates[-1].approach]
-        with _card("Approach gates").classes(remove="flex-1"):
+        with _card("Approach gates").classes("w-full", remove="flex-1"):
             with ui.row().classes("items-baseline gap-2"):
                 ui.label("Last approach").classes("text-grey-6")
                 # Built by approach_part from escaped values
                 ui.html(approach_part(last), sanitize=False)
             # Built by gates_html from escaped values
             ui.html(gates_html(gates), sanitize=False)
-            ui.label("Not part of the score").classes("text-caption text-grey-6")
 
 
 def _checklist(found: list[dict] | None):

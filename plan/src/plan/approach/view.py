@@ -54,8 +54,27 @@ def _summary(gate: Gate) -> str:
     return ", ".join(f"{c.name} {c.value}" for c in failures(gate))
 
 
-def gates_html(gates: list[Gate]) -> str:
-    """One row per gate, each approach after a go-around numbered"""
+def _short_summary(gate: Gate) -> str:
+    """e.g. "FULL, gear down, +4 kt, 760 fpm" when stable, else the failed
+    checks' reasons"""
+    if not gate.stable:
+        return ", ".join(c.failure for c in failures(gate))
+    by_name = {c.name: c for c in checks(gate)}
+    parts = []
+    if by_name["Flaps"].ok:
+        parts.append(by_name["Flaps"].value.split(" ")[0])
+    if by_name["Gear"].ok:
+        parts.append("gear down")
+    if by_name["Speed"].ok:
+        parts.append(by_name["Speed"].failure)
+    if by_name["Sink"].ok:
+        parts.append(by_name["Sink"].value)
+    return ", ".join(parts)
+
+
+def gates_html(gates: list[Gate], compact=False) -> str:
+    """One row per gate, each approach after a go-around numbered; compact
+    gives short reasons and leaves out the height, for the landing popup"""
     cell = 'style="padding: 2px 8px"'
     numbered = len({g.approach for g in gates}) > 1
     rows = []
@@ -67,9 +86,11 @@ def gates_html(gates: list[Gate]) -> str:
         where = f"{gate.height_ft:.0f} ft above {gate.airport}" if gate.height_ft is not None else ""
         rows.append(
             f"<tr><td {cell}>{name}</td><td {cell}>{verdict}</td>"
-            f"<td {cell}>{escape(_summary(gate))}</td>"
-            f'<td style="padding: 2px 8px; color: grey">{escape(where)}</td></tr>'
+            f"<td {cell}>{escape(_short_summary(gate) if compact else _summary(gate))}</td>"
         )
+        if not compact:
+            rows[-1] += f'<td style="padding: 2px 8px; color: grey">{escape(where)}</td>'
+        rows[-1] += "</tr>"
     return f"<table>{''.join(rows)}</table>"
 
 
@@ -79,6 +100,5 @@ def approach_detail_html(gates: list[Gate]) -> str:
         return ""
     return (
         f'<div style="margin-top: 8px; color: {ECAM_CYAN}; font-weight: 500">Approach</div>'
-        f"{gates_html(gates)}"
-        '<div style="color: grey">Not part of the score.</div>'
+        f"{gates_html(gates, compact=True)}"
     )
