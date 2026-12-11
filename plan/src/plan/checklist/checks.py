@@ -390,11 +390,16 @@ def check_autobrake(planned, sim: str | None) -> Check:
     return Check(text, False, warning=higher, alert=not higher)
 
 
+# FOB this far over the block is unplanned fuel, e.g. the sim's default load
+FUEL_EXCESS_KG = 500
+
+
 def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
     """The fuel plan's block against the fuel on board, and a payload
     boarded. The block follows the sim's ZFW, so the payload has no planned
     value, only loaded or not. Short of the block less taxi, the FUEL line's
-    rule, isn't loaded; more than the block is safe, a warning"""
+    rule, isn't loaded; more than the block is safe, a warning, but
+    FUEL_EXCESS_KG over it, likely the sim's default load, isn't loaded"""
     if pax is None or cargo_kg is None:
         payload, loaded = f"{SIM} -", None
     else:
@@ -410,6 +415,8 @@ def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
     fob_t = fob_kg / 1000
     if not loaded or fob_t < block_t - taxi_t - tolerance:
         return Check(text, False)
+    if fob_t > block_t + FUEL_EXCESS_KG / 1000:
+        return Check(text, False, warning=True)
     return Check(text, True, warning=fob_t > block_t + tolerance)
 
 
