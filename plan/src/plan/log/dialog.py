@@ -274,7 +274,7 @@ def _totals(store: FlightStore, open_detail):
         )
         _stat(
             "Checklist",
-            f"{t.missed} missed" if t.checked else "-",
+            f"{round(t.missed / t.checked)} missed avg" if t.checked else "-",
             f"{t.clean} of {t.checked} clean" if t.checked else "",
             NOTE_COLOUR if t.missed else None,
         )
