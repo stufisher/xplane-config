@@ -626,6 +626,12 @@ class Divert:
             if info.get("type") in ("large_airport", "medium_airport")
             and (info.get("iata") or generator.board(icao)[0])
         }
+        # With small airfields on: every land airport, IATA code or not
+        self._all = {
+            icao: info
+            for icao, info in generator.airports.items()
+            if info.get("type") in ("large_airport", "medium_airport", "small_airport")
+        }
 
     def choices(self):
         """ICAO -> "City IATA (ICAO) name" for the search box, by label"""
@@ -671,12 +677,20 @@ class Divert:
         )
 
     def nearby(
-        self, lat, lon, altitude_ft, ground_speed_kt=None, count=NEARBY_COUNT
+        self,
+        lat,
+        lon,
+        altitude_ft,
+        ground_speed_kt=None,
+        count=NEARBY_COUNT,
+        small=False,
     ) -> list[Nearby]:
-        """Closest airports to the aircraft, nearest first"""
+        """Closest airports to the aircraft, nearest first; small also lists
+        small airfields and those without an IATA code"""
         here = (lat, lon)
         close = []
-        for icao, info in self._airports.items():
+        airports = self._all if small else self._airports
+        for icao, info in airports.items():
             distance = nm(here, (info["latitude"], info["longitude"]))
             if distance <= NEARBY_RADIUS:
                 close.append((distance, icao))
