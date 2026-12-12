@@ -26,7 +26,7 @@ TIME_DREF = "sim/time/zulu_time_sec,0"
 FLAP3_DREF = "AirbusFBW/GPWSSwitchArray[3],0"
 # The aircraft's own VLS for its current config, green dot, and the flap
 # lever, 0 clean to 1 FULL in quarters, as the flaps panel writes it
-VLS_DREF = "toliss_airbus/pfdoutputs/general/VLS_value,0"
+VLS_DREF = "AirbusFBW/VLS,0"
 GREEN_DOT_DREF = "toliss_airbus/pfdoutputs/general/VGreenDot_value,0"
 FLAP_LEVER_DREF = "AirbusFBW/FlapLeverRatio,2"
 # Subscribed for Plan's own reads

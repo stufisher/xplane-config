@@ -15,6 +15,7 @@ from ..core.location import ALTITUDE_DREF, LAT_DREF, LON_DREF
 from ..core.plan import Plan
 from ..fuel import drefs as fuel_drefs
 from ..planner.generate import Generator, nm
+from ..takeoff.airframe import a20n
 from ..touchdown.touchdown import Touchdown
 from .store import DAY_S, Flight, FlightStore, TrackPoint
 
@@ -441,7 +442,12 @@ class FlightRecorder(BaseFeature):
         flight.landing_weight_kg = self._plan.weight_kg
         flight.touchdown = touchdown
         flight.landing_conf = self._plan.landing_conf
-        flight.vls = self._plan.landing_vls
+        # The estimated table when the aircraft's VLS isn't available
+        flight.vls = self._plan.landing_vls or (
+            a20n.vls(flight.landing_conf, flight.landing_weight_kg)
+            if flight.landing_weight_kg
+            else None
+        )
         flight.autobrake = next(
             (name for name, dref in AUTOBRAKE_DREFS.items() if self._any_on([dref])), None
         )
