@@ -68,7 +68,7 @@ class DivertDialog:
                     .props("dense")
                     .classes("flex-1")
                 )
-                self._small = ui.switch(
+                self._small = ui.checkbox(
                     "Small airfields", on_change=self._load_nearby
                 ).props("dense")
                 self._small.tooltip("Also list small airfields near the aircraft")
