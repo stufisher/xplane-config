@@ -39,6 +39,7 @@ from ..log.dialog import FlightLogDialog
 from ..log.recorder import FlightRecorder
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 from .layout import Controls, build_page
+from .style import PART_COLOURS
 from .widgets import disable
 
 
@@ -295,7 +296,13 @@ class UI:
         if touchdown and touchdown.wind_head_kt is not None:
             wind = (touchdown.wind_head_kt, touchdown.wind_cross_kt)
         data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind)
-        return data if data is not None else "This landing was on no runway the app knows"
+        if data is None:
+            return "This landing was on no runway the app knows"
+        if touchdown:
+            data["score"] = {
+                "value": touchdown.score, "rating": touchdown.rating, "colour": PART_COLOURS[touchdown.score_grade]
+            }
+        return data
 
     def open_flight_log(self):
         self._flight_log_dialog.show()

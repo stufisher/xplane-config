@@ -62,7 +62,9 @@
   .lamp { border: 1px solid #444; border-radius: 3px; color: #666; }
   .lamp.lit { color: #111; background: #4cd964; border-color: #4cd964; }
   #summary { right: 10px; top: 10px; min-width: 230px; }
-  #summary h3 { margin: 0 0 4px; font: 600 12px system-ui, sans-serif; color: #aeb7c2; }
+  #summary h3 { margin: 0 0 4px; font: 600 12px system-ui, sans-serif; color: #aeb7c2;
+    display: flex; justify-content: space-between; gap: 16px; }
+  #summary h3 .score { font-size: 14px; }
   #summary div { white-space: pre; }
   #charts { border-top: 1px solid #2b3138; }
   #charts { width: 100%; height: 100%; display: block; cursor: crosshair; background: #101317; }
@@ -1035,7 +1037,10 @@ const idealEst = () => (DATA.ideal && DATA.ideal.estimated.length ? ` (${DATA.id
   const g = name => grade(name, st, "flare");
   const gGrade = gPeak <= LIM.gOk ? "ok" : gPeak <= LIM.gHard ? "warn" : "bad";
   const wind = windText();
-  box.innerHTML = "<h3>Touchdown</h3><div>" + [
+  // The app's landing score, in its grade's colour
+  const sc = DATA.score;
+  const head = sc ? `<span class="score" style="color: ${sc.colour}" title="${sc.rating}">${sc.value}/100</span>` : "";
+  box.innerHTML = `<h3><span>Touchdown</span>${head}</h3><div>` + [
     `runway    ${[DATA.icao, RW.name].filter(Boolean).join(" ")}${glideText()}`,
     `order     ${order}`,
     `IAS       ${graded(fmt(st.ias) + " kt", g("ias"))}${DATA.vapp_kt != null ? `   Vapp ${fmt(DATA.vapp_kt)} (${signed(st.ias - DATA.vapp_kt)})` : ""}`,
