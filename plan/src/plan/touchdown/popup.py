@@ -132,10 +132,18 @@ class LandingScore:
                     if self._replay:
                         replay = ui.button("Replay", icon="3d_rotation", on_click=self._replay).props("flat")
                         if self._replay_saved:
-                            # Greyed out until the rollout ends and the replay is saved
+                            # Greyed out until the rollout ends and the replay is
+                            # saved, then pulsing if that happens while it's open
                             replay.tooltip("Saved once the rollout ends")
                             replay.set_enabled(self._replay_saved())
-                            ui.timer(1, lambda: replay.set_enabled(self._replay_saved()))
+
+                            def refresh():
+                                saved = self._replay_saved()
+                                if saved and not replay.enabled:
+                                    replay.classes("animate-pulse").props("color=primary")
+                                replay.set_enabled(saved)
+
+                            ui.timer(1, refresh)
                     ui.button("Close", on_click=dialog.close).props("flat")
                 if close_after:
                     ui.timer(close_after, dialog.close, once=True)

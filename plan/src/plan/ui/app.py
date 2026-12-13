@@ -235,7 +235,11 @@ class UI:
         if flight_id is None or not self._flight_log.store.has_landing(flight_id):
             ui.notify("The replay is saved once the rollout ends")
             return
-        with ui.dialog().props("maximized") as dialog, ui.card().classes("p-0 gap-0 w-full h-full no-wrap"):
+        # Made on the page, not in the popup it's opened from: the touchdown
+        # popup closes itself and deletes what's inside it
+        with ui.context.client.layout, ui.dialog().props("maximized") as dialog, ui.card().classes(
+            "p-0 gap-0 w-full h-full no-wrap"
+        ):
             with ui.row().classes("w-full items-center px-3 py-1"):
                 ui.label("Landing replay").classes("text-h6 flex-1")
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
