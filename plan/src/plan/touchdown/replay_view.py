@@ -177,10 +177,11 @@ def _events(samples: list[dict]) -> list[dict]:
 
 
 def replay_data(
-    paths: XPlanePaths, recording: LandingRecording, icaos: list[str], vapp_kt=None
+    paths: XPlanePaths, recording: LandingRecording, icaos: list[str], vapp_kt=None, wind=None
 ) -> dict | None:
     """The viewer's data for a recording on a runway of the first of icaos it
-    landed on; None when it touched down on none of them"""
+    landed on; None when it touched down on none of them. wind is the
+    touchdown's (headwind, crosswind from the right) in kt"""
     samples = recording.samples
     contact = next(
         (s for s in samples if any((v or 0) > STRUT_CONTACT_M for v in (s.strut0, s.strut1, s.strut2))),
@@ -339,6 +340,7 @@ def replay_data(
             "tdz_m": tdz,
         },
         "vapp_kt": vapp_kt,
+        "wind": {"head_kt": wind[0], "cross_kt": wind[1]} if wind else None,
         "gear": GEAR,
         "aircraft": AIRCRAFT,
         "events": _events(out),

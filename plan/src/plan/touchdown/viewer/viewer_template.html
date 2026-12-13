@@ -38,12 +38,14 @@
     font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   #hud { left: 10px; top: 10px; display: grid; grid-template-columns: auto auto; gap: 1px 12px; }
   #hud .k { color: #8a94a0; }
+  .ok { color: #4cd964; } .warn { color: #ffb340; } .bad { color: #ff5a52; }
   #hud .v { text-align: right; font-variant-numeric: tabular-nums; }
   #hud .ev { grid-column: 1 / 3; margin-top: 4px; color: #ffd24d; }
   #hud .gear { grid-column: 1 / 3; margin-top: 6px; display: grid; grid-template-columns: repeat(3, 26px);
     gap: 2px 6px; text-align: center; }
   #hud .gear .down { color: #4cd964; font-size: 15px; line-height: 15px; }
   #hud .gear .off { visibility: hidden; }
+  #hud .gear .down.bad { color: #ff5a52; visibility: visible; }
   .lamp { border: 1px solid #444; border-radius: 3px; color: #666; }
   .lamp.lit { color: #111; background: #4cd964; border-color: #4cd964; }
   #summary { right: 10px; top: 10px; min-width: 230px; }
@@ -828,24 +830,97 @@ function thrustText(st) {
   return a === b ? a : `${a} / ${b}`;
 }
 // Per gear: ▼ when down and locked, over a lamp lit while that wheel is on the ground.
-function gearIndicator(st) {
-  const arrows = GEAR.map((_, k) => `<span class="down${st.gearInd[k] >= 2 ? "" : " off"}">▼</span>`);
+// Targets the colours use: green within, amber close, red outside. Airbus
+// figures except the touchdown sink, g, pitch band and reverse rule, which are
+// typical values; LANDING_REPLAY.md lists the sources
+const LIM = {
+  gateFt: 1000, flareFt: 50, iasLo: -5, iasHi: 10, iasNear: 5, sinkGate: 1000, sinkOk: 360, sinkHard: 600,
+  pitchLo: 3, pitchHi: 9, tailstrike: 11.7, bank: 7, gOk: 2.0, gHard: 2.6, gAfterTdS: 5, maxRevKt: 70,
+};
+// approach below the gate, flare below 50 ft up to first contact, then rollout
+function phaseOf(st, ht) {
+  if (FIRST_TD != null && st.t > FIRST_TD) return "rollout";
+  if (ht < LIM.flareFt) return "flare";
+  return ht <= LIM.gateFt ? "approach" : null;
+}
+const flying = ph => ph === "approach" || ph === "flare";
+function grade(name, st, ph) {
+  const sink = -st.vs;
+  switch (name) {
+    case "ias": {
+      if (!flying(ph) || DATA.vapp_kt == null) return null;
+      const d = st.ias - DATA.vapp_kt;
+      if (d >= LIM.iasLo && d <= LIM.iasHi) return "ok";
+      return d >= LIM.iasLo - LIM.iasNear && d <= LIM.iasHi + LIM.iasNear ? "warn" : "bad";
+    }
+    case "vs":
+      if (ph === "approach") return sink <= LIM.sinkGate ? "ok" : "bad";
+      if (ph === "flare") return sink <= LIM.sinkOk ? "ok" : sink <= LIM.sinkHard ? "warn" : "bad";
+      return null;
+    case "pitch":
+      if (ph === "flare") {
+        if (st.pitch < 0) return "bad";
+        if (st.pitch < LIM.pitchLo) return "warn";
+        if (st.pitch <= LIM.pitchHi) return "ok";
+        return st.pitch < LIM.tailstrike ? "warn" : "bad";
+      }
+      return ph && st.pitch >= LIM.tailstrike ? "bad" : null;
+    case "bank":
+      return flying(ph) ? (Math.abs(st.bank) <= LIM.bank ? "ok" : "bad") : null;
+    case "g":
+      if (ph === "flare" || (ph === "rollout" && st.t <= FIRST_TD + LIM.gAfterTdS))
+        return st.g <= LIM.gOk ? "ok" : st.g <= LIM.gHard ? "warn" : "bad";
+      return null;
+    case "flap":
+      return flying(ph) ? (Math.round(st.flap) >= 3 ? "ok" : "bad") : null;
+    case "thrust": {
+      // From first contact: forward thrust above idle is wrong, reverse right,
+      // max reverse below 70 kt too much
+      if (FIRST_TD == null || st.t < FIRST_TD) return null;
+      const levers = [st.thr1, st.thr2];
+      if (levers.some(v => v > 0.02)) return "bad";
+      if (levers.some(v => v < -0.02)) return levers.some(v => v < -0.9) && st.ias < LIM.maxRevKt ? "warn" : "ok";
+      return null;
+    }
+  }
+  return null;
+}
+const graded = (text, g) => (g ? `<span class="${g}">${text}</span>` : text);
+// Wind at touchdown, e.g. "13 tail · 6 from R"
+function windText() {
+  const w = DATA.wind;
+  if (!w || w.head_kt == null) return null;
+  const along = `${fmt(Math.abs(w.head_kt))} ${w.head_kt < 0 ? "tail" : "head"}`;
+  const cross = w.cross_kt != null && Math.round(w.cross_kt) ? ` · ${fmt(Math.abs(w.cross_kt))} from ${w.cross_kt > 0 ? "R" : "L"}` : "";
+  return along + cross;
+}
+
+function gearIndicator(st, ph) {
+  const missing = flying(ph);
+  const arrows = GEAR.map((_, k) => `<span class="down${st.gearInd[k] >= 2 ? "" : missing ? " bad" : " off"}">▼</span>`);
   const contact = GEAR.map((n, k) => `<span class="lamp${st.gnd[k] ? " lit" : ""}">${n}</span>`);
   return `<div class="gear">${arrows.join("")}${contact.join("")}</div>`;
 }
 function drawHud(st) {
   const ht = Math.max(0, Math.min(...MAINS.map(k => wheelZ(st.h, st.pitch, st.bank, k) + st.strut[k]))) / FT;
   const ev = lastEvent(st.t);
+  const ph = phaseOf(st, ht);
+  const g = name => grade(name, st, ph);
+  const vapp = DATA.vapp_kt != null && flying(ph) ? ` (${signed(st.ias - DATA.vapp_kt)})` : "";
+  const wind = windText();
   const rows = [
-    ["IAS", fmt(st.ias) + " kt"], ["GS", fmt(st.gs) + " kt"], ["V/S", signed(st.vs) + " fpm"],
-    ["Height", fmt(ht) + " ft"], ["Pitch", signed(st.pitch, 1) + "°"], ["Bank", signed(st.bank, 1) + "°"],
-    ["Crab", signed(st.hdg, 1) + "°"], ["g", fmt(st.g, 2)],
-    ["Flaps", ["0", "1", "2", "3", "FULL"][Math.round(THREE.MathUtils.clamp(st.flap, 0, 4))]],
+    ["IAS", graded(fmt(st.ias) + " kt" + vapp, g("ias"))], ["GS", fmt(st.gs) + " kt"],
+    wind ? ["Wind", wind] : null,
+    ["V/S", graded(signed(st.vs) + " fpm", g("vs"))],
+    ["Height", fmt(ht) + " ft"], ["Pitch", graded(signed(st.pitch, 1) + "°", g("pitch"))],
+    ["Bank", graded(signed(st.bank, 1) + "°", g("bank"))],
+    ["Crab", signed(st.hdg, 1) + "°"], ["g", graded(fmt(st.g, 2), g("g"))],
+    ["Flaps", graded(["0", "1", "2", "3", "FULL"][Math.round(THREE.MathUtils.clamp(st.flap, 0, 4))], g("flap"))],
     ["Spoilers", fmt(st.sb * 100) + " %"],
-    ["Thrust", thrustText(st)],
-  ];
+    ["Thrust", graded(thrustText(st), g("thrust"))],
+  ].filter(Boolean);
   hud.innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("")
-    + gearIndicator(st)
+    + gearIndicator(st, ph)
     + `<div class="ev">${ev ? ev.label : "&nbsp;"}</div>`;
 }
 
@@ -865,12 +940,18 @@ if (DATA.icao) document.title = `Landing replay · ${DATA.icao} ${RW.name}`;
   for (let i = 0; i < N; i++) if (C.t[i] >= FIRST_TD - 0.2 && C.t[i] <= FIRST_TD + 5) gPeak = Math.max(gPeak, C.g[i]);
   const bounces = CONTACTS.length - firsts.length;
   const side = st.y < 0 ? "left" : "right";
+  // Graded as at first contact, the g peak as anywhere in the touchdown
+  const g = name => grade(name, st, "flare");
+  const gGrade = gPeak <= LIM.gOk ? "ok" : gPeak <= LIM.gHard ? "warn" : "bad";
+  const wind = windText();
   box.innerHTML = "<h3>Touchdown</h3><div>" + [
     `runway    ${[DATA.icao, RW.name].filter(Boolean).join(" ")}${glideText()}`,
     `order     ${order}`,
-    `V/S       ${fmt(st.vs)} fpm`,
-    `g peak    ${fmt(gPeak, 2)}`,
-    `pitch     ${fmt(st.pitch, 1)}°   bank ${signed(st.bank, 1)}°`,
+    `IAS       ${graded(fmt(st.ias) + " kt", g("ias"))}${DATA.vapp_kt != null ? `   Vapp ${fmt(DATA.vapp_kt)} (${signed(st.ias - DATA.vapp_kt)})` : ""}`,
+    wind ? `wind      ${wind}` : null,
+    `V/S       ${graded(fmt(st.vs) + " fpm", g("vs"))}`,
+    `g peak    ${graded(fmt(gPeak, 2), gGrade)}`,
+    `pitch     ${graded(fmt(st.pitch, 1) + "°", g("pitch"))}   bank ${graded(signed(st.bank, 1) + "°", g("bank"))}`,
     `crab      ${signed(st.hdg, 1)}°`,
     `distance  ${fmt(st.x)} m (${fmt(st.x / FT)} ft) past threshold`,
     `offset    ${fmt(Math.abs(st.y), 1)} m ${side} of centreline`,

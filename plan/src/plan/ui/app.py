@@ -257,7 +257,10 @@ class UI:
         icaos = [touchdown.icao if touchdown else None, flight.diverted_to, flight.arr]
         if touchdown:
             icaos.append(self._generator.nearest_airport(touchdown.lat, touchdown.lon, scheduled_only=False))
-        data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None)
+        wind = None
+        if touchdown and touchdown.wind_head_kt is not None:
+            wind = (touchdown.wind_head_kt, touchdown.wind_cross_kt)
+        data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind)
         if data is None:
             return HTMLResponse("This landing was on no runway the app knows", status_code=404)
         return HTMLResponse(render_page(data))
