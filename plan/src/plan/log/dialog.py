@@ -59,12 +59,17 @@ def _route(flight: Flight, board) -> str:
     return text
 
 
-def _list_row(row: FlightRow, board, open_detail):
-    """Two lines: flight and route with the landing score and whether its
-    last approach was stable, then when, how long, trip fuel and missed
-    checklist items"""
+def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select):
+    """A select box, then two lines: flight and route with the landing score
+    and whether its last approach was stable, then when, how long, trip fuel
+    and missed checklist items"""
     flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
+        # Ticking the box doesn't open the flight
+        with ui.item_section().props("side").on("click.stop", js_handler="() => {}"):
+            ui.checkbox(
+                value=flight.id in selected, on_change=lambda e, i=flight.id: on_select(i, e.value)
+            ).props("dense")
         with ui.item_section():
             with ui.row().classes("w-full items-baseline no-wrap gap-2"):
                 ui.label(" ".join(filter(None, [flight.flight_no, _route(flight, board)]))).classes(
@@ -136,6 +141,39 @@ class FlightLogDialog:
             else:
                 _totals(self._store, lambda flight_id, chart: self._detail(self._store.flight(flight_id), dialog, chart))
 
+            # Ticked flights, kept across pages
+            selected: set[int] = set()
+
+            def select(flight_id, on):
+                (selected.add if on else selected.discard)(flight_id)
+                delete_selected.set_text(f"Delete selected ({len(selected)})" if selected else "Delete selected")
+                delete_selected.set_enabled(bool(selected))
+
+            def confirm_delete():
+                with ui.dialog() as sure, ui.card():
+                    n = len(selected)
+                    ui.label(f"Delete {n} flight{'s' if n > 1 else ''}?").classes("text-subtitle1")
+                    ui.label("Their tracks, touchdowns, gates and landing replays go too.").classes("text-grey-6")
+                    with ui.row().classes("w-full justify-end"):
+                        ui.button("Cancel", on_click=sure.close).props("flat")
+                        ui.button("Delete", on_click=lambda: delete(sure)).props("color=negative")
+                sure.on("hide", sure.delete)
+                sure.open()
+
+            def delete(sure):
+                for flight_id in selected:
+                    self._store.delete(flight_id)
+                sure.close()
+                dialog.close()
+                self.show()
+
+            if count:
+                with ui.row().classes("w-full"):
+                    delete_selected = ui.button("Delete selected", icon="delete", on_click=confirm_delete).props(
+                        "flat dense color=negative no-caps"
+                    )
+                    delete_selected.set_enabled(False)
+
             @ui.refreshable
             def rows(page=1):
                 with ui.list().props("separator").classes("w-full"):
@@ -143,6 +181,7 @@ class FlightLogDialog:
                         _list_row(
                             row, self._board,
                             lambda i=row.flight.id: self._detail(self._store.flight(i), dialog),
+                            selected, select,
                         )
 
             def turn(page):
