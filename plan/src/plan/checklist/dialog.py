@@ -39,7 +39,8 @@ class ChecklistDialog:
         self._generator = generator
         # The route's fuel plan, for the fuel check
         self._fuel_plan = fuel_plan
-        # The arrival in use, the diversion's while diverting, for the autobrake
+        # The route in use, with the departure and arrival chosen in the
+        # popups and the diversion's arrival while diverting
         self._arrival = arrival
         self._state = ChecklistState(load())
         plan.add_subscriptions(
@@ -84,7 +85,9 @@ class ChecklistDialog:
         """Follows the flight phase and ticks from the sim, open or not;
         called every second"""
         state = self._state
-        changed = state.update_skips(self._value, lambda name: plan_needs(name, self._plan))
+        changed = state.update_skips(
+            self._value, lambda name: plan_needs(name, self._plan, self._arrival)
+        )
         current = state.phase
         sample = phase.sample(self._plan.dref_value)
         if sample:
@@ -303,60 +306,71 @@ class ChecklistDialog:
             index = state.selected
             checklist = checklists[index]
             check_pills.clear()
-            # The first item still to do, boxed
-            following_item = next(
-                (
-                    i
-                    for i in range(len(checklist.items))
-                    if not state.is_ticked(index, i) and not state.is_skipped(index, i)
-                ),
-                None,
-            )
-            for i, item in enumerate(checklist.items):
-                ticked = state.is_ticked(index, i)
-                sensed = state.is_sensed(index, i)
-                skipped = state.is_skipped(index, i) and not ticked
-                kind = "done" if ticked else "skipped" if skipped else ""
-                if i == following_item:
-                    kind += " next"
-                if (index, i) in self._flash:
-                    kind += " flash"
-                with (
-                    ui.row()
-                    .classes(f"w-full items-center no-wrap gap-3 cursor-pointer py-2 px-1 {kind}")
-                    .on("click", lambda _, i=i: toggle(index, i))
-                ):
-                    icon = "check_box" if ticked else "remove" if skipped else "check_box_outline_blank"
-                    ui.icon(icon)
-                    with ui.column().classes("gap-0 grow"):
-                        with ui.row().classes("w-full no-wrap gap-0"):
-                            ui.label(item.item).classes("font-bold")
-                            ui.element("div").classes("leader")
-                            ui.label("NOT REQUIRED" if skipped else item.result).classes("result")
-                            if sensed:
-                                ui.icon("sensors", size="xs").classes(
-                                    "self-center q-ml-xs"
-                                ).tooltip("Ticked from the sim")
-                            elif ticked:
-                                ui.icon("touch_app", size="xs").classes(
-                                    "self-center q-ml-xs"
-                                ).tooltip("Ticked by hand")
-                        if self._check(item.plan):
-                            with ui.row().classes("pill text-xs no-wrap") as pill:
-                                pill_icon = ui.icon("help", size="xs")
-                                pill_label = ui.label("")
-                            check_pills[(index, i)] = (pill, pill_icon, pill_label)
-                        if item.note:
-                            ui.label(item.note).classes("text-xs text-grey")
-            self._flash.clear()
+            # Items left to do on top, in list order, the first one boxed;
+            # done and skipped ones below a divider
+            finished = [
+                i
+                for i in range(len(checklist.items))
+                if state.is_ticked(index, i) or state.is_skipped(index, i)
+            ]
+            to_do = [i for i in range(len(checklist.items)) if i not in finished]
+            for i in to_do:
+                item_row(index, i, i == to_do[0])
             if state.complete(index):
                 ui.label(f"{checklist.name} CHECKLIST COMPLETE").classes(
-                    "complete w-full text-center q-mt-md"
+                    "complete w-full text-center q-my-md"
                 )
+            elif finished:
+                with ui.row().classes("w-full items-center no-wrap gap-2 q-mt-md"):
+                    ui.separator().classes("divider-line")
+                    ui.label(f"DONE {len(finished)}").classes("text-xs text-grey")
+                    ui.separator().classes("divider-line")
+            for i in finished:
+                item_row(index, i, False)
+            self._flash.clear()
             with ui.row().classes("w-full justify-end"):
                 ui.button("Reset list", on_click=lambda: reset(index)).props(
                     "flat dense color=grey-5"
                 )
+
+        def item_row(index, i, is_next):
+            """One item: its tick box, name, result and plan pill"""
+            item = checklists[index].items[i]
+            ticked = state.is_ticked(index, i)
+            sensed = state.is_sensed(index, i)
+            skipped = state.is_skipped(index, i) and not ticked
+            kind = "done" if ticked else "skipped" if skipped else ""
+            if is_next:
+                kind += " next"
+            if (index, i) in self._flash:
+                kind += " flash"
+            with (
+                ui.row()
+                .classes(f"w-full items-center no-wrap gap-3 cursor-pointer py-2 px-1 {kind}")
+                .on("click", lambda _, i=i: toggle(index, i))
+            ):
+                icon = "check_box" if ticked else "remove" if skipped else "check_box_outline_blank"
+                ui.icon(icon)
+                with ui.column().classes("gap-0 grow"):
+                    with ui.row().classes("w-full no-wrap gap-0"):
+                        ui.label(item.item).classes("font-bold")
+                        ui.element("div").classes("leader")
+                        ui.label("NOT REQUIRED" if skipped else item.result).classes("result")
+                        if sensed:
+                            ui.icon("sensors", size="xs").classes(
+                                "self-center q-ml-xs"
+                            ).tooltip("Ticked from the sim")
+                        elif ticked:
+                            ui.icon("touch_app", size="xs").classes(
+                                "self-center q-ml-xs"
+                            ).tooltip("Ticked by hand")
+                    if self._check(item.plan):
+                        with ui.row().classes("pill text-xs no-wrap") as pill:
+                            pill_icon = ui.icon("help", size="xs")
+                            pill_label = ui.label("")
+                        check_pills[(index, i)] = (pill, pill_icon, pill_label)
+                    if item.note:
+                        ui.label(item.note).classes("text-xs text-grey")
 
         with ui.row().classes("w-full items-center"):
             ui.label("CHECKLIST").classes("text-h6 grow")

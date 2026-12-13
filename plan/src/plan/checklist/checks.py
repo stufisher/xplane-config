@@ -390,11 +390,16 @@ def check_autobrake(planned, sim: str | None) -> Check:
     return Check(text, False, warning=higher, alert=not higher)
 
 
+# FOB this far over the block is unplanned fuel, e.g. the sim's default load
+FUEL_EXCESS_KG = 500
+
+
 def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
     """The fuel plan's block against the fuel on board, and a payload
     boarded. The block follows the sim's ZFW, so the payload has no planned
     value, only loaded or not. Short of the block less taxi, the FUEL line's
-    rule, isn't loaded; more than the block is safe, a warning"""
+    rule, isn't loaded; more than the block is safe, a warning, but
+    FUEL_EXCESS_KG over it, likely the sim's default load, isn't loaded"""
     if pax is None or cargo_kg is None:
         payload, loaded = f"{SIM} -", None
     else:
@@ -410,6 +415,8 @@ def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
     fob_t = fob_kg / 1000
     if not loaded or fob_t < block_t - taxi_t - tolerance:
         return Check(text, False)
+    if fob_t > block_t + FUEL_EXCESS_KG / 1000:
+        return Check(text, False, warning=True)
     return Check(text, True, warning=fob_t > block_t + tolerance)
 
 
@@ -440,11 +447,11 @@ def eng_anti_ice(plan) -> bool | None:
     return all(values)
 
 
-def plan_needs(name: str, plan) -> bool | None:
+def plan_needs(name: str, plan, arrival=None) -> bool | None:
     """Whether the plan needs an item with a "plan" when condition, None
-    when unknown"""
+    when unknown; arrival gives the arrival in use"""
     if name == "ls_approach":
-        route = plan.current
+        route = arrival() if arrival else plan.current
         if not route or not route.ADES:
             return None
         # Visual, or a localizer only approach (CIFP L, back course B)
@@ -456,8 +463,9 @@ def plan_check(
     name: str | None, plan, generator=None, fuel_plan=None, arrival=None
 ) -> Check | None:
     """The item's plan value against the sim, for the plan values checked so
-    far; fuel_plan gives the fuel plan for the route, arrival the arrival in
-    use, the diversion's while diverting"""
+    far; fuel_plan gives the fuel plan for the route, arrival the route in
+    use, with the departure and arrival chosen in the popups and the
+    diversion's arrival while diverting"""
 
     def in_use():
         return arrival() if arrival else plan.current
@@ -476,7 +484,7 @@ def plan_check(
         takeoff = plan.takeoff
         return check_trim(takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF))
     if name == "departure":
-        route = plan.current
+        route = in_use()
         return check_departure(
             route.DEPRWY if route else None,
             route.SID if route else None,
@@ -493,7 +501,7 @@ def plan_check(
     if name == "squawk":
         return squawk_text(plan.dref_value(SQUAWK_DREF))
     if name == "arrival":
-        return arrival_text(plan.current)
+        return arrival_text(in_use())
     if name == "landing_flaps":
         return check_landing_flaps(plan.landing_conf, flap_detent(plan.dref_value(FLAP_LEVER_DREF)))
     if name in ("speeds", "vr"):
@@ -504,7 +512,7 @@ def plan_check(
             takeoff.flaps if takeoff else None, flap_detent(plan.dref_value(FLAP_LEVER_DREF))
         )
     if name == "initial_alt":
-        route = plan.current
+        route = in_use()
         sid = route.sid_proc if route else None
         return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
     if name in ("departure_qnh", "arrival_qnh"):

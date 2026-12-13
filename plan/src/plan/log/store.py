@@ -6,6 +6,7 @@ import typing
 from dataclasses import astuple, dataclass, field, fields
 from pathlib import Path
 
+from ..approach.gate import Gate
 from ..core.paths import DATA_DIR
 from ..touchdown.touchdown import Touchdown
 
@@ -169,6 +170,9 @@ class LogTotals:
     checked: int
     clean: int
     missed: int
+    # Approaches with gates, and those stable at every gate
+    approaches: int
+    stable_approaches: int
 
 
 @dataclass
@@ -183,16 +187,20 @@ class Landing:
     score: int
     vs_fpm: float
     g: float
+    # The last approach was stable at every gate; None without gates
+    stable: bool | None = None
 
 
 @dataclass
 class FlightRow:
     """A flight as the log's list shows it: only the columns the list needs,
-    the rest None, with its landing score and missed checklist items"""
+    the rest None, with its landing score, missed checklist items and
+    whether its last approach was stable"""
 
     flight: Flight
     score: int | None
     missed: int | None
+    stable: bool | None = None
 
 
 # Flight columns the list shows
@@ -211,9 +219,20 @@ def _span_sql(start: str, end: str) -> str:
 MISSED_SQL = """(SELECT COUNT(*) FROM json_each(f.checklist_json)
     WHERE json_extract(json_each.value, '$.status') = 'missed')"""
 
+# Whether the last approach of the flights row f was stable at every gate,
+# NULL without gates
+STABLE_SQL = """(SELECT MIN(g.stable) FROM approach_gates g
+    WHERE g.flight_id = f.id
+    AND g.approach = (SELECT MAX(approach) FROM approach_gates WHERE flight_id = f.id))"""
+
+# One row per approach with gates, stable when all its gates are
+APPROACHES_SQL = """(SELECT MIN(stable) AS stable FROM approach_gates
+    GROUP BY flight_id, approach)"""
+
 ROWS_SQL = f"""
 SELECT {", ".join(f"f.{c}" for c in ROW_COLUMNS)}, t.score,
-    CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END AS missed
+    CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END AS missed,
+    {STABLE_SQL} AS stable
 FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
 ORDER BY f.date DESC, COALESCE(f.out_z, f.off_z) DESC, f.id DESC
 LIMIT ? OFFSET ?
@@ -239,7 +258,9 @@ SELECT
     MAX(t.score) AS best_score,
     COUNT(f.checklist_json) AS checked,
     COALESCE(SUM(f.checklist_json IS NOT NULL AND {MISSED_SQL} = 0), 0) AS clean,
-    COALESCE(SUM(CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END), 0) AS missed
+    COALESCE(SUM(CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END), 0) AS missed,
+    (SELECT COUNT(*) FROM {APPROACHES_SQL}) AS approaches,
+    (SELECT COUNT(*) FROM {APPROACHES_SQL} WHERE stable = 1) AS stable_approaches
 FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
 """
 
@@ -272,6 +293,9 @@ FLIGHT_COLUMNS = _columns(Flight, skip=("id", "touchdown"))
 COLUMNS = [name for name, _ in FLIGHT_COLUMNS]
 POINT_COLUMNS = _columns(TrackPoint)
 TOUCHDOWN_COLUMNS = _columns(Touchdown)
+GATE_COLUMNS = _columns(Gate)
+# Gate fields kept as 0 or 1
+GATE_BOOLS = [f.name for f in fields(Gate) if typing.get_type_hints(Gate)[f.name] == bool | None]
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS flights (id INTEGER PRIMARY KEY AUTOINCREMENT, {_sql(FLIGHT_COLUMNS)});
@@ -287,6 +311,12 @@ CREATE TABLE IF NOT EXISTS touchdowns (
     flight_id INTEGER PRIMARY KEY REFERENCES flights(id) ON DELETE CASCADE,
     {_sql(TOUCHDOWN_COLUMNS)},
     score INTEGER
+);
+-- Each approach's gates, 1000 and 500 ft, as recorded
+CREATE TABLE IF NOT EXISTS approach_gates (
+    flight_id INTEGER NOT NULL REFERENCES flights(id) ON DELETE CASCADE,
+    {_sql(GATE_COLUMNS)},
+    PRIMARY KEY (flight_id, approach, gate_ft)
 );
 """
 
@@ -341,6 +371,24 @@ class FlightStore:
             )
         self._db.commit()
 
+    def save_gate(self, flight_id: int, gate: Gate):
+        names = ["flight_id", *(name for name, _ in GATE_COLUMNS)]
+        marks = ", ".join("?" for _ in names)
+        self._db.execute(
+            f"INSERT OR REPLACE INTO approach_gates ({', '.join(names)}) VALUES ({marks})",
+            [flight_id, *astuple(gate)],
+        )
+        self._db.commit()
+
+    def gates(self, flight_id: int) -> list[Gate]:
+        """The flight's gates by approach, 1000 ft before 500 ft"""
+        names = ", ".join(name for name, _ in GATE_COLUMNS)
+        rows = self._db.execute(
+            f"SELECT {names} FROM approach_gates WHERE flight_id = ? ORDER BY approach, gate_ft DESC",
+            (flight_id,),
+        ).fetchall()
+        return [_gate(row) for row in rows]
+
     def add_points(self, flight_id: int, points: list[TrackPoint]):
         names = ["flight_id", *(name for name, _ in POINT_COLUMNS)]
         marks = ", ".join("?" for _ in names)
@@ -365,7 +413,8 @@ class FlightStore:
         rows = self._db.execute(ROWS_SQL, (limit, offset)).fetchall()
         return [
             FlightRow(
-                Flight(**{c: row[c] for c in ROW_COLUMNS}), row["score"], row["missed"]
+                Flight(**{c: row[c] for c in ROW_COLUMNS}), row["score"], row["missed"],
+                _bool(row["stable"]),
             )
             for row in rows
         ]
@@ -385,19 +434,30 @@ class FlightStore:
 
     def landings(self) -> list[Landing]:
         """Scored landings, oldest first"""
-        rows = self._db.execute("""
+        rows = self._db.execute(f"""
             SELECT f.id AS flight_id, f.date, f.dep, COALESCE(f.diverted_to, f.arr) AS arr,
-                t.score, t.vs_fpm, t.g
+                t.score, t.vs_fpm, t.g, {STABLE_SQL} AS stable
             FROM flights f JOIN touchdowns t ON t.flight_id = f.id
             ORDER BY f.date, COALESCE(f.out_z, f.off_z)
         """).fetchall()
-        return [Landing(**dict(row)) for row in rows]
+        return [Landing(**{**dict(row), "stable": _bool(row["stable"])}) for row in rows]
 
     def delete(self, flight_id: int):
-        """The flight, its track and touchdown"""
+        """The flight, its track, touchdown and gates"""
         self._db.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
         self._db.commit()
 
 
 def _touchdown(row) -> Touchdown:
     return Touchdown(**{name: row[name] for name, _ in TOUCHDOWN_COLUMNS})
+
+
+def _bool(value) -> bool | None:
+    return None if value is None else bool(value)
+
+
+def _gate(row) -> Gate:
+    values = dict(row)
+    for name in GATE_BOOLS:
+        values[name] = _bool(values[name])
+    return Gate(**values)

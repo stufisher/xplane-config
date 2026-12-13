@@ -68,6 +68,10 @@ class DivertDialog:
                     .props("dense")
                     .classes("flex-1")
                 )
+                self._small = ui.checkbox(
+                    "Small airfields", on_change=self._load_nearby
+                ).props("dense")
+                self._small.tooltip("Also list small airfields near the aircraft")
                 self._refresh = ui.button(icon="my_location", on_click=self._load_nearby)
                 self._refresh.tooltip("Airports nearest the aircraft")
                 ui.button(icon="close", on_click=self._dialog.close).props(
@@ -216,7 +220,9 @@ class DivertDialog:
         def rows():
             return [
                 self._row(a, variation)
-                for a in self._divert.nearby(lat, lon, altitude, speed)
+                for a in self._divert.nearby(
+                    lat, lon, altitude, speed, small=self._small.value
+                )
             ]
 
         with busy(self._airports_table, self._refresh):

@@ -51,11 +51,17 @@ class Leg:
     # Glide slope intercept altitude, ft
     glideslope_alt: int | None
     speed: int | None
+    # "-" at most, "+" at least, "" or "@" at
+    speed_kind: str
     # Glide path angle, degrees, positive
     angle: float | None
     missed: bool
     # Airport transition altitude, ft, on a SID's or STAR's rows that carry it
     transition_alt: int | None = None
+    # Hold at this fix (description code H), whether or not a hold leg is coded
+    holding_fix: bool = False
+    # Magnetic radial of the fix from the recommended navaid, degrees
+    radial: float | None = None
     lat: float | None = None
     lon: float | None = None
     # The recommended navaid's position, read for DME arcs, which centre on it
@@ -110,6 +116,7 @@ def leg_from_row(p: list[str]) -> Leg:
     distance = p[21].strip()
     is_time = distance.startswith("T")
     angle = p[28].strip()
+    theta = p[18].strip()
     kind, alt1, alt2, gs = altitude_constraint(p[22], parse_int(p[23]), parse_int(p[24]))
     return Leg(
         route=p[1].strip(),
@@ -132,9 +139,12 @@ def leg_from_row(p: list[str]) -> Leg:
         alt2=alt2,
         glideslope_alt=gs,
         speed=parse_int(p[27]),
+        speed_kind=p[26].strip(),
         angle=abs(int(angle)) / 100 if angle.lstrip("-").isdigit() else None,
         missed=description[2] == "M",
         transition_alt=parse_int(p[25]),
+        holding_fix=description[3] == "H",
+        radial=int(theta) / 10 if theta.isdigit() and p[13].strip() else None,
     )
 
 
@@ -155,3 +165,51 @@ def procedure_legs(cifp_dir: str, icao: str, kind: str, name: str) -> list[Leg]:
     except OSError:
         return []
     return legs
+
+
+def hold_legs(cifp_dir: str, icao: str) -> list[tuple[str, str, Leg]]:
+    """(kind, procedure name, leg) of every hold leg (HF, HA, HM) coded in
+    icao's CIFP, in file order"""
+    path = os.path.join(cifp_dir, f"{icao}.dat")
+    found = []
+    # Approaches whose missed approach has begun; only its first leg is
+    # flagged, so later legs are marked missed here
+    missed = set()
+    try:
+        with open(path) as f:
+            for line in f:
+                row_kind, _, rest = line.partition(":")
+                if row_kind not in ("SID", "STAR", "APPCH"):
+                    continue
+                p = rest.split(",")
+                if len(p) <= 28:
+                    continue
+                key = (row_kind, p[2].strip(), p[1].strip(), p[3].strip())
+                if row_kind == "APPCH" and p[8].ljust(4)[2] == "M":
+                    missed.add(key)
+                if p[11].strip() in ("HF", "HA", "HM"):
+                    leg = leg_from_row(p)
+                    leg.missed = key in missed
+                    found.append((row_kind, p[2].strip(), leg))
+    except OSError:
+        return []
+    return found
+
+
+def procedure_names(cifp_dir: str, icao: str, kind: str) -> dict[str, set[str]]:
+    """Name -> transition idents of every kind (SID or STAR) procedure at
+    icao, in file order"""
+    path = os.path.join(cifp_dir, f"{icao}.dat")
+    names: dict[str, set[str]] = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                row_kind, _, rest = line.partition(":")
+                if row_kind != kind:
+                    continue
+                p = rest.split(",")
+                if len(p) > 3:
+                    names.setdefault(p[2].strip(), set()).add(p[3].strip())
+    except OSError:
+        return {}
+    return names

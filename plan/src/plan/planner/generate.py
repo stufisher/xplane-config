@@ -504,6 +504,19 @@ class Generator:
             for icao in self._plannable
             if self._airports[icao].get("scheduled_service") == "TRUE"
         ]
+        # With small airfields on: any land airport with procedures, IATA
+        # code or not
+        self._small_plannable = [
+            icao
+            for icao, info in self._airports.items()
+            if info.get("type") in ("large_airport", "medium_airport", "small_airport")
+            and os.path.exists(os.path.join(paths.cifp, f"{icao}.dat"))
+        ]
+        self._small_candidates = [
+            icao
+            for icao in self._small_plannable
+            if self._airports[icao].get("scheduled_service") == "TRUE"
+        ]
 
     @property
     def nav(self):
@@ -534,22 +547,26 @@ class Generator:
         info = self._airports.get(icao, {})
         return place.iata or info.get("iata") or "", place.city or ""
 
-    def _pool(self, scheduled_only):
+    def _pool(self, scheduled_only, small=False):
+        if small:
+            return self._small_candidates if scheduled_only else self._small_plannable
         return self._candidates if scheduled_only else self._plannable
 
-    def airport_choices(self, scheduled_only=True):
-        """ICAO -> "City IATA (ICAO) name" for every plannable airport, by label"""
+    def airport_choices(self, scheduled_only=True, small=False):
+        """ICAO -> "City IATA (ICAO) name" for every plannable airport, by label;
+        small adds small airfields"""
         choices = {}
-        for icao in self._pool(scheduled_only):
+        for icao in self._pool(scheduled_only, small):
             iata, city = self.board(icao)
             name = self._airports[icao].get("airport", "")
             label = " ".join(part for part in (city, iata) if part)
             choices[icao] = f"{label} ({icao}) {name}".strip()
         return dict(sorted(choices.items(), key=lambda item: item[1]))
 
-    def nearest_airport(self, lat, lon, scheduled_only=True):
-        """Closest plannable airport, optionally only those with scheduled service"""
-        pool = self._pool(scheduled_only)
+    def nearest_airport(self, lat, lon, scheduled_only=True, small=False):
+        """Closest plannable airport, optionally only those with scheduled
+        service; small adds small airfields"""
+        pool = self._pool(scheduled_only, small)
         if not pool:
             return None
         return min(
@@ -561,10 +578,16 @@ class Generator:
         )
 
     def destinations(
-        self, adep, min_minutes=60, max_minutes=90, only=None, scheduled_only=True
+        self,
+        adep,
+        min_minutes=60,
+        max_minutes=90,
+        only=None,
+        scheduled_only=True,
+        small=False,
     ):
         """Airports within the block time range, shortest first; with only,
-        just that airport whatever its block time."""
+        just that airport whatever its block time; small adds small airfields"""
         info = self._airports.get(adep)
         if info is None:
             raise KeyError(f"Unknown airport {adep}")
@@ -575,7 +598,7 @@ class Generator:
         for head in plan_headers(self._paths.fms_plans):
             known.update(head.get(k) for k in ("ADEP", "ADES"))
         found = []
-        for icao in [only] if only else self._pool(scheduled_only):
+        for icao in [only] if only else self._pool(scheduled_only, small):
             if icao == adep:
                 continue
             other = self._airports[icao]

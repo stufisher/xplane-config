@@ -70,3 +70,8 @@
     color: #4caf50;
     letter-spacing: 0.1em;
 }
+/* Line either side of the label between items to do and done ones */
+.ecam .divider-line {
+    flex: 1;
+    background: #555;
+}

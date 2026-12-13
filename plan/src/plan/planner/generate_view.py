@@ -510,14 +510,17 @@ class PlannerDialog:
         self._plans_table.update()
 
     def _nearest_airport(self):
-        """Airport nearest the aircraft, following the Scheduled services box;
-        None, with a warning, without a position from the sim"""
+        """Airport nearest the aircraft, following the Scheduled services and
+        Small airfields filters; None, with a warning, without a position from
+        the sim"""
         location = self._location()
         if location is None:
             ui.notify("No aircraft position from the sim", type="warning")
             return None
         return self._generator.nearest_airport(
-            *location, scheduled_only=self._scheduled_only.value
+            *location,
+            scheduled_only=self._scheduled_only.value,
+            small=self._small.value,
         )
 
     def _plans_from_here(self):
@@ -596,6 +599,8 @@ class PlannerDialog:
                 "Scheduled services", value=True, on_change=self._filter_changed
             )
             self._scheduled_only.tooltip("Only airports with scheduled airline service")
+            self._small = ui.checkbox("Small airfields", on_change=self._filter_changed)
+            self._small.tooltip("Also offer small airfields with procedures in the sim")
 
         # The map spans the table and the plan options beside it
         with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
@@ -682,7 +687,9 @@ class PlannerDialog:
             self._clear_generated()
 
     async def _filter_changed(self):
-        choices = self._generator.airport_choices(self._scheduled_only.value)
+        choices = self._generator.airport_choices(
+            self._scheduled_only.value, small=self._small.value
+        )
         for select in (self._departure, self._arrival):
             value = select.value if select.value in choices else None
             select.set_options(choices, value=value)
@@ -751,6 +758,7 @@ class PlannerDialog:
                 value["max"],
                 only=ades,
                 scheduled_only=self._scheduled_only.value,
+                small=self._small.value,
             )
             return found, [self._challenge(d.icao) for d in found]
 

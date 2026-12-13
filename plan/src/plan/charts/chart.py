@@ -149,17 +149,11 @@ def traffic_patterns(apt_path: str, icao: str) -> dict[str, str]:
     return patterns
 
 
-def read_approach(
-    paths: XPlanePaths,
-    icao: str,
-    approach: str,
-    localizers: dict | None = None,
-    far_ends: dict | None = None,
-    airport_elevation: int | None = None,
-) -> ApproachChart | None:
-    """The approach's legs with their fix positions, None when the CIFP lacks
-    it. localizers maps runway (26, 09L) -> Ils, far_ends runway name (RW26)
-    -> (lat, lon) of the opposite end."""
+def runway_rows(
+    paths: XPlanePaths, icao: str
+) -> dict[str, tuple[tuple[float, float], int | None]] | None:
+    """Runway (RW27) -> (threshold (lat, lon), elevation ft) from icao's CIFP
+    RWY rows; None when the CIFP has no file for icao"""
     path = os.path.join(paths.cifp, f"{icao}.dat")
     runways: dict[str, tuple[tuple[float, float], int | None]] = {}
     try:
@@ -176,10 +170,12 @@ def read_approach(
                         )
     except OSError:
         return None
-    legs = procedure_legs(paths.cifp, icao, "APPCH", approach)
-    if not legs:
-        return None
+    return runways
 
+
+def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
+    """Set each leg's fix position, and its navaid's for legs measured from
+    it; runways as runway_rows gives them"""
     positions = {}
     for leg in legs:
         if not leg.fix or leg.fix in positions:
@@ -199,15 +195,35 @@ def read_approach(
         if leg.fix in positions:
             leg.lat, leg.lon = positions[leg.fix]
     for leg in legs:
-        # DME arcs centre on their navaid, and FD and CD legs end at a
+        # DME arcs centre on their navaid, and FD, CD and VD legs end at a
         # distance from it, so those need its position
-        if leg.path not in ("AF", "FD", "CD") or not leg.navaid:
+        if leg.path not in ("AF", "FD", "CD", "VD") or not leg.navaid:
             continue
         found = get_waypoint(
             [leg.navaid, "1", "1", leg.navaid_region], icao, paths.earth_fix, paths.earth_nav
         )
         if found:
             leg.navaid_lat, leg.navaid_lon = found.latitude, found.longitude
+
+
+def read_approach(
+    paths: XPlanePaths,
+    icao: str,
+    approach: str,
+    localizers: dict | None = None,
+    far_ends: dict | None = None,
+    airport_elevation: int | None = None,
+) -> ApproachChart | None:
+    """The approach's legs with their fix positions, None when the CIFP lacks
+    it. localizers maps runway (26, 09L) -> Ils, far_ends runway name (RW26)
+    -> (lat, lon) of the opposite end."""
+    runways = runway_rows(paths, icao)
+    if runways is None:
+        return None
+    legs = procedure_legs(paths.cifp, icao, "APPCH", approach)
+    if not legs:
+        return None
+    locate_legs(paths, icao, legs, runways)
 
     transitions: dict[str, list[Leg]] = {}
     final, missed = [], []
@@ -296,9 +312,8 @@ NAME_SUFFIXES = ("VOR/DME", "VORTAC", "VOR", "NDB", "DME", "DME-ILS", "TACAN", "
 _nav_index: dict[str, dict[str, list[list[str]]]] = {}
 
 
-def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid | None:
-    """The navaid with ident nearest near, with a DME at it noted in its kind;
-    earth_nav.dat is indexed by ident once"""
+def _nav_rows(paths: XPlanePaths) -> dict[str, list[list[str]]]:
+    """earth_nav.dat's navaid rows by ident, read once"""
     if paths.earth_nav not in _nav_index:
         index: dict[str, list[list[str]]] = {}
         try:
@@ -310,8 +325,37 @@ def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid 
         except OSError:
             pass
         _nav_index[paths.earth_nav] = index
+    return _nav_index[paths.earth_nav]
+
+
+def vor_dmes_near(
+    paths: XPlanePaths, near: tuple[float, float], radius_nm: float
+) -> list[tuple[Navaid, float]]:
+    """(VOR/DME, its station variation in degrees, east positive) for each
+    within radius_nm of near, nearest first"""
+    found = []
+    for ident, rows in _nav_rows(paths).items():
+        for row in rows:
+            if row[0] != "3":
+                continue
+            position = (float(row[1]), float(row[2]))
+            if _nm(near, position) > radius_nm:
+                continue
+            nav = navaid(paths, ident, position)
+            if nav and nav.kind == "VOR/DME":
+                try:
+                    found.append((nav, float(row[6])))
+                except ValueError:
+                    found.append((nav, 0.0))
+    found.sort(key=lambda f: _nm(near, (f[0].lat, f[0].lon)))
+    return found
+
+
+def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid | None:
+    """The navaid with ident nearest near, with a DME at it noted in its kind;
+    earth_nav.dat is indexed by ident once"""
     rows = [
-        r for r in _nav_index[paths.earth_nav].get(ident, [])
+        r for r in _nav_rows(paths).get(ident, [])
         if _nm(near, (float(r[1]), float(r[2]))) <= NAVAID_RANGE_NM
     ]
     main = [r for r in rows if r[0] in ("2", "3", "4", "5")]
