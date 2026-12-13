@@ -356,6 +356,10 @@ def replay_data(
         "aircraft": AIRCRAFT,
         "events": _events(out),
         "samples": out,
+        # First main gear contact, to line another landing up with this one
+        "main_contact_t": next(
+            (s["t"] for s in out if any(s["on_ground"][k] for k, name in enumerate(GEAR) if name != "N")), None
+        ),
         "ideal": _ideal(out, gs_deg, tch_ft, vapp_kt, wind),
     }
 

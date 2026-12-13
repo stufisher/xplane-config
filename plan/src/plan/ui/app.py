@@ -7,7 +7,7 @@ from pathlib import Path
 import uuid
 import webbrowser
 
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from nicegui import Client, background_tasks, ui, app, run
 
 from ..core.plan import Plan
@@ -249,10 +249,44 @@ class UI:
 
     def replay_page(self, flight_id: int, approach: int | None = None):
         """The landing replay page; the flight's last approach by default"""
+        data = self._replay_data(flight_id, approach)
+        if isinstance(data, str):
+            return HTMLResponse(data, status_code=404)
+        # Other landings on the same runway the ghost can fly, newest first
+        data["others"] = [
+            {"id": other, "label": self._landing_label(other)}
+            for other in self._flight_log.store.landing_flights(data["icao"], data["runway"]["name"])
+            if other != flight_id
+        ]
+        return HTMLResponse(render_page(data))
+
+    def replay_json(self, flight_id: int, approach: int | None = None):
+        """A landing's replay data, for flying it as another replay's ghost"""
+        data = self._replay_data(flight_id, approach)
+        if isinstance(data, str):
+            return JSONResponse({"error": data}, status_code=404)
+        return JSONResponse(data)
+
+    def _landing_label(self, flight_id: int) -> str:
+        """e.g. "2026-12-13 1432Z · A123 · 338 fpm"; the runway is the replay's own"""
+        flight = self._flight_log.store.flight(flight_id)
+        if flight is None:
+            return f"Flight {flight_id}"
+        # Several landings can share a date and flight number; the landing time tells them apart
+        on = flight.on_z
+        landed = f"{int(on // 3600) % 24:02d}{int(on % 3600 // 60):02d}Z" if on is not None else None
+        parts = [" ".join(filter(None, [flight.date, landed])), flight.flight_no]
+        touchdown = flight.touchdown
+        if touchdown and touchdown.vs_fpm is not None:
+            parts.append(f"{abs(touchdown.vs_fpm):.0f} fpm")
+        return " · ".join(filter(None, parts))
+
+    def _replay_data(self, flight_id: int, approach: int | None) -> dict | str:
+        """The viewer's data for a flight's landing, or why there is none"""
         store = self._flight_log.store
         flight, found = store.flight(flight_id), store.landing(flight_id, approach)
         if flight is None or found is None:
-            return HTMLResponse("No landing replay for this flight", status_code=404)
+            return "No landing replay for this flight"
         touchdown = flight.touchdown
         icaos = [touchdown.icao if touchdown else None, flight.diverted_to, flight.arr]
         if touchdown:
@@ -261,9 +295,7 @@ class UI:
         if touchdown and touchdown.wind_head_kt is not None:
             wind = (touchdown.wind_head_kt, touchdown.wind_cross_kt)
         data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind)
-        if data is None:
-            return HTMLResponse("This landing was on no runway the app knows", status_code=404)
-        return HTMLResponse(render_page(data))
+        return data if data is not None else "This landing was on no runway the app knows"
 
     def open_flight_log(self):
         self._flight_log_dialog.show()
@@ -656,6 +688,7 @@ def main(reload=False, show=True):
     )
     app.add_static_files("/assets", Path(__file__).parent.parent / "assets")
     app.get("/replay/{flight_id}")(ui_inst.replay_page)
+    app.get("/replay/{flight_id}/data")(ui_inst.replay_json)
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally

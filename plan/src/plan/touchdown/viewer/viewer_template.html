@@ -26,6 +26,7 @@
   #options .row > span { color: #8a94a0; min-width: 48px; }
   #options .checks { display: grid; gap: 4px; }
   #help table { border-collapse: collapse; }
+  #ghostSrc { max-width: 380px; background: #262c34; color: #e6e9ed; border: 1px solid #3a424c; border-radius: 4px; padding: 2px 4px; }
   #debriefBtn { padding: 3px 10px; }
   #debrief { width: 460px; max-width: 92vw; max-height: 72vh; overflow: auto; padding: 8px 10px; }
   #debrief .note { color: #8a94a0; margin: 0 2px 8px; line-height: 1.35; }
@@ -91,8 +92,10 @@
     <label><input type="checkbox" id="tPath" checked> flown path</label>
     <label><input type="checkbox" id="tCurtain" checked> curtain</label>
     <label><input type="checkbox" id="tGlide" checked> glidepath</label>
-    <label><input type="checkbox" id="tGhost" checked> ideal landing (ghost)</label>
+    <label><input type="checkbox" id="tGhost" checked> ghost</label>
   </div>
+  <div class="row" id="ghostFrom" style="margin: 8px 0 0"><span>Ghost</span><select id="ghostSrc"></select></div>
+  <div class="row" id="ghostAlign"><span>Aligned</span></div>
   <div class="row" id="spans" style="margin: 8px 0 0"><span>Charts</span></div>
 </div>
 <div id="debrief" class="pop"></div>
@@ -104,7 +107,7 @@
   <tr><td>Event label or tick</td><td>jump to 3 s before the event</td></tr>
   <tr><td>1 – 5</td><td>camera: chase, tower, side, gear close-up, free orbit</td></tr>
   <tr><td>Debrief</td><td>checks against the targets; click one to go to its moment</td></tr>
-  <tr><td>Ghost</td><td>the ideal landing for this runway, Vapp and wind, touching down with you</td></tr>
+  <tr><td>Ghost</td><td>in ⚙: the ideal landing for this runway, Vapp and wind, or another of your landings; timed to touch down with you or placed at your distance along the runway</td></tr>
   <tr><td>Wheel</td><td>zoom the camera</td></tr>
   <tr><td>Drag</td><td>orbit (free orbit camera)</td></tr>
   <tr><td>?</td><td>show / hide this help</td></tr>
@@ -234,6 +237,7 @@ GEAR.forEach((name, k) => {
 });
 CONTACTS.sort((a, b) => a.t - b.t);
 const FIRST_TD = CONTACTS.length ? CONTACTS[0].t : null;
+const FIRST_MAIN = (CONTACTS.find(c => GEAR[c.k] !== "N") || {}).t ?? null;
 
 // ---------- three.js scene: X along the runway, Y up, Z right of the centreline ----------
 const view = document.getElementById("view");
@@ -1043,8 +1047,7 @@ const idealEst = () => (DATA.ideal && DATA.ideal.estimated.length ? ` (${DATA.id
     `distance  ${fmt(st.x)} m (${fmt(st.x / FT)} ft) past threshold`,
     `offset    ${fmt(Math.abs(st.y), 1)} m ${side} of centreline`,
     bounces ? `bounces   ${bounces}` : null,
-    IDEAL_TD ? `ideal     ${fmt(IDEAL_TD.x_m)} m, ${fmt(IDEAL_TD.vs_fpm)} fpm, ${fmt(IDEAL_TD.pitch, 1)}°${idealEst()}` : null,
-  ].filter(Boolean).join("\n") + "</div>";
+  ].filter(Boolean).join("\n") + '\n<span id="ghostLine"></span></div>';
 })();
 
 // ---------- debrief ----------
@@ -1496,24 +1499,29 @@ charts.addEventListener("pointerdown", e => {
 });
 
 // ---------- render ----------
-// ---------- ideal landing ghost ----------
+// ---------- ghost: the ideal landing or another recorded one ----------
 const IDEAL = DATA.ideal && DATA.ideal.samples && DATA.ideal.samples.length > 1 ? DATA.ideal : null;
-const IS = IDEAL ? IDEAL.samples : [];
-// Shifted so the ideal touches down with the flown landing
-const IDEAL_SHIFT = IDEAL && FIRST_TD != null && IDEAL.contact_t != null ? FIRST_TD - IDEAL.contact_t : 0;
-function idealAt(tt) {
-  if (!IDEAL) return null;
-  const u = tt - IDEAL_SHIFT;
-  if (u < IS[0].t || u > IS[IS.length - 1].t) return null;
-  let lo = 0, hi = IS.length - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (IS[m].t <= u) lo = m; else hi = m; }
-  const a = IS[lo], b = IS[hi], f = (u - a.t) / ((b.t - a.t) || 1);
+const OTHERS = DATA.others || [];
+// Lined up so both first main gear contacts happen together
+const ghostSource = (samples, contactT, label) =>
+  ({ samples, label, shift: FIRST_MAIN != null && contactT != null ? FIRST_MAIN - contactT : 0 });
+let GSRC = IDEAL ? ghostSource(IDEAL.samples, IDEAL.contact_t, "ideal") : null;
+// The ghost at time tt, touchdowns together; or, by distance, where it was at
+// the flown aircraft's distance along the runway
+function ghostAt(tt, x = null) {
+  if (!GSRC) return null;
+  const G = GSRC.samples;
+  const key = x == null ? "t" : "x_m", u = x == null ? tt - GSRC.shift : x;
+  if (u < G[0][key] || u > G[G.length - 1][key]) return null;
+  let lo = 0, hi = G.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (G[m][key] <= u) lo = m; else hi = m; }
+  const a = G[lo], b = G[hi], f = (u - a[key]) / ((b[key] - a[key]) || 1);
   const L = k => a[k] + (b[k] - a[k]) * f;
   return { x: L("x_m"), y: L("y_m"), h: L("h_ft") * FT, pitch: L("pitch"), bank: L("bank"), hdg: L("hdg_rel"),
     ias: L("ias_kt"), vs: L("vs_fpm") };
 }
 const ghost = (() => {
-  if (!IDEAL) return null;
+  if (!IDEAL && !OTHERS.length) return null;
   // Copied with the gear down and FULL flap, in translucent glass
   updateGear(stateAt(FIRST_TD ?? T1));
   updateSurfaces({ flapPos: 4, sb: 0 });
@@ -1524,23 +1532,40 @@ const ghost = (() => {
   scene.add(g);
   return g;
 })();
-const idealPath = (() => {
-  if (!IDEAL) return null;
-  const pts = IS.map(s => new THREE.Vector3(s.x_m,
+const ghostPath = new THREE.Line(new THREE.BufferGeometry(),
+  new THREE.LineDashedMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.85, dashSize: 8, gapSize: 5 }));
+scene.add(ghostPath);
+function setGhostPath() {
+  const G = GSRC ? GSRC.samples : [];
+  // Along the lower main wheel, as the flown path
+  const pts = G.map(s => new THREE.Vector3(s.x_m,
     Math.max(0.1, Math.min(...MAINS.map(k => wheelZ(s.h_ft * FT, s.pitch, s.bank, k)))), s.y_m));
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
-    new THREE.LineDashedMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.85, dashSize: 8, gapSize: 5 }));
-  line.computeLineDistances();
-  scene.add(line);
-  return line;
-})();
+  ghostPath.geometry.dispose();
+  ghostPath.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+  ghostPath.computeLineDistances();
+}
+// The ghost's touchdown in the summary panel
+function setGhostLine() {
+  const el = document.getElementById("ghostLine");
+  if (!el) return;
+  const G = GSRC ? GSRC.samples : [];
+  const td = GSRC ? G.find(s => s.t >= FIRST_MAIN - GSRC.shift) : null;
+  el.textContent = td
+    ? `ghost     ${fmt(td.x_m)} m, ${fmt(td.vs_fpm)} fpm, ${fmt(td.pitch, 1)}°\n          ${GSRC.label === "ideal" ? "ideal" + idealEst() : GSRC.label}`
+    : "";
+}
+setGhostPath();
+setGhostLine();
 let ghostOn = true;
+const GHOST_KEY = "landingReplay.ghostAlign";
+let ghostAlign = "touchdown";
+try { ghostAlign = localStorage.getItem(GHOST_KEY) === "distance" ? "distance" : "touchdown"; } catch (e) { /* default */ }
 
 function renderAll() {
   const st = stateAt(t);
   setPose(ac, st);
   if (ghost) {
-    const gst = ghostOn ? idealAt(t) : null;
+    const gst = !ghostOn ? null : ghostAlign === "distance" ? ghostAt(t, st.x) : ghostAt(t);
     ghost.visible = !!gst;
     if (gst) setPose(ghost, gst);
   }
@@ -1579,6 +1604,58 @@ CAMS.forEach(([mode, label], n) => {
   b.onclick = () => setCam(mode);
   cams.appendChild(b);
 });
+const ghostRow = document.getElementById("ghostAlign");
+if (!ghost) { ghostRow.style.display = "none"; document.getElementById("ghostFrom").style.display = "none"; }
+// Ghost source: the ideal, or another landing fetched from the app
+{
+  const sel = document.getElementById("ghostSrc");
+  const opt = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.appendChild(o); };
+  if (IDEAL) opt("ideal", "Ideal landing" + idealEst());
+  for (const o of OTHERS) opt(String(o.id), o.label);
+  const fetched = new Map();
+  let current = sel.value;
+  sel.onchange = async () => {
+    const choice = sel.value;
+    let src = null;
+    if (choice === "ideal") src = ghostSource(IDEAL.samples, IDEAL.contact_t, "ideal");
+    else {
+      const label = OTHERS.find(o => String(o.id) === choice).label;
+      try {
+        if (!fetched.has(choice)) {
+          const r = await fetch(`/replay/${choice}/data`);
+          if (!r.ok) throw new Error(r.status);
+          fetched.set(choice, await r.json());
+        }
+        const d = fetched.get(choice);
+        src = ghostSource(d.samples, d.main_contact_t, label);
+      } catch (e) {
+        sel.value = current;
+        sel.title = `Couldn't load ${label}`;
+        return;
+      }
+    }
+    current = choice;
+    sel.title = "";
+    GSRC = src;
+    setGhostPath();
+    setGhostLine();
+    requestRender();
+  };
+}
+for (const [mode, label, tip] of [["touchdown", "At touchdown", "Both main gears touch down together"],
+  ["distance", "By distance", "Where the ideal was at your distance along the runway"]]) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.title = tip;
+  b.classList.toggle("on", mode === ghostAlign);
+  b.onclick = () => {
+    ghostAlign = mode;
+    ghostRow.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    try { localStorage.setItem(GHOST_KEY, mode); } catch (e) { /* storage blocked: not remembered */ }
+    requestRender();
+  };
+  ghostRow.appendChild(b);
+}
 const spans = document.getElementById("spans");
 for (const [mode, label] of [["off", "Off"], ["full", "Whole landing"], ["window", "±10 s"]]) {
   const b = document.createElement("button");
@@ -1606,7 +1683,7 @@ toggle("tGlide", glide);
 {
   const el = document.getElementById("tGhost");
   if (!ghost) el.parentElement.style.display = "none";
-  el.onchange = () => { ghostOn = el.checked; if (idealPath) idealPath.visible = el.checked; requestRender(); };
+  el.onchange = () => { ghostOn = el.checked; ghostPath.visible = el.checked; requestRender(); };
 }
 
 // Popovers open under their button; one at a time.

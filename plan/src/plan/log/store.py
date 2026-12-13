@@ -431,6 +431,16 @@ class FlightStore:
         row = self._db.execute("SELECT 1 FROM landing_replays WHERE flight_id = ? LIMIT 1", (flight_id,))
         return row.fetchone() is not None
 
+    def landing_flights(self, icao: str, runway: str, limit: int = 20) -> list[int]:
+        """Flights with a landing replay whose touchdown was on this runway,
+        newest first"""
+        rows = self._db.execute(
+            "SELECT DISTINCT r.flight_id FROM landing_replays r JOIN touchdowns t ON t.flight_id = r.flight_id"
+            " WHERE t.icao = ? AND t.runway = ? ORDER BY r.flight_id DESC LIMIT ?",
+            (icao, runway, limit),
+        )
+        return [row[0] for row in rows]
+
     def landing(self, flight_id: int, approach: int | None = None) -> tuple[int, LandingRecording] | None:
         """(approach, its replay) for the given approach, or the flight's last
         one recorded; None without any"""
