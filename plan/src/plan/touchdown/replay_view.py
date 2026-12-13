@@ -340,9 +340,13 @@ def replay_data(
         })
 
     ground_msl = [alt_m[i] - agl_m[i] for i in range(len(samples))]
+    # Matched to X-Plane's ground where the aircraft was on the runway, else
+    # anywhere along its path
+    match = [i for i in range(len(samples)) if on_runway[i] and agl_m[i] < 5] or list(range(len(samples)))
     grid = None if not terrain else _terrain(
         end, rwy_hdg, length_m, end.width_m,
-        np.array([s.lat for s in samples]), np.array([s.lon for s in samples]), np.array(ground_msl),
+        np.array([samples[i].lat for i in match]), np.array([samples[i].lon for i in match]),
+        np.array([ground_msl[i] for i in match]),
         np.array([px for px, _ in profile]) if profile else None,
         np.array([pz for _, pz in profile]) if profile else None,
         surface(0),
@@ -391,8 +395,8 @@ def replay_data(
 
 def _terrain(end, rwy_hdg, length_m, width_m, lats, lons, ground_msl, profile_x, profile_z, level_m) -> dict | None:
     """Heights round the approach in the viewer's frame, m above the runway:
-    the open elevation tiles shifted to agree with X-Plane's ground under the
-    flown path, the runway's bed levelled; None without tiles"""
+    the open elevation tiles shifted to agree with X-Plane's ground at lats,
+    lons, the runway's bed levelled; None without tiles"""
     xs = np.arange(-TERRAIN_BEFORE_M, length_m + TERRAIN_AFTER_M + TERRAIN_STEP_M, TERRAIN_STEP_M, dtype=float)
     zs = np.arange(-TERRAIN_SIDE_M, TERRAIN_SIDE_M + TERRAIN_STEP_M, TERRAIN_STEP_M, dtype=float)
     gx, gz = np.meshgrid(xs, zs)
@@ -404,12 +408,14 @@ def _terrain(end, rwy_hdg, length_m, width_m, lats, lons, ground_msl, profile_x,
     m_per_deg = 111_320
     lat = end.lat + north / m_per_deg
     lon = end.lon + east / (m_per_deg * math.cos(math.radians(end.lat)))
-    tiles = terrain.heights(np.concatenate([lat.ravel(), lats]), np.concatenate([lon.ravel(), lons]))
-    if tiles is None:
+    found = terrain.heights(np.concatenate([lat.ravel(), lats]), np.concatenate([lon.ravel(), lons]))
+    if found is None:
         return None
+    tiles, water = found
     # The tiles give the sea bed; the sea's surface is what shows
     tiles = np.maximum(tiles, 0.0)
     dem, under_path = tiles[: lat.size].reshape(lat.shape), tiles[lat.size :]
+    water = water[: lat.size].reshape(lat.shape)
     shift = float(np.median(ground_msl - under_path))
     # Relative to the runway surface as the aircraft's heights are
     surface = np.interp(gx, profile_x, profile_z) if profile_x is not None else level_m
@@ -430,8 +436,8 @@ def _terrain(end, rwy_hdg, length_m, width_m, lats, lons, ground_msl, profile_x,
     return {
         "x0": float(xs[0]), "z0": float(zs[0]), "step": TERRAIN_STEP_M, "nx": len(xs), "nz": len(zs),
         "unit": TERRAIN_UNIT_M, "shift_m": round(shift, 1),
-        # Where the tiles are at sea level, by cell, to draw as water
-        "sea": base64.b64encode(np.packbits((dem <= 0.0).ravel())).decode(),
+        # Sea and lakes, by cell, to draw as water
+        "sea": base64.b64encode(np.packbits(water.ravel())).decode(),
         "h": base64.b64encode(q.tobytes()).decode(),
     }
 

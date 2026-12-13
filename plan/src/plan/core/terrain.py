@@ -286,9 +286,11 @@ def _summits(heights):
 MAX_HEIGHT_TILES = 64
 
 
-def heights(lats: np.ndarray, lons: np.ndarray) -> np.ndarray | None:
-    """Terrain height, m, at each lat, lon, from the finest zoom whose tiles
-    stay within MAX_HEIGHT_TILES; None when no tile could be had"""
+def heights(lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """(terrain height, m, whether it's water) at each lat, lon, from the
+    finest zoom whose tiles stay within MAX_HEIGHT_TILES; None when no tile
+    could be had. Water is the sea, at or below sea level and not a polder,
+    and lakes where the tiles are fine enough to find them"""
     zoom = MAX_ZOOM
     tiles = _tile_range(lats.ravel(), lons.ravel(), zoom)
     while zoom > MIN_ZOOM and _count(tiles) > MAX_HEIGHT_TILES:
@@ -297,4 +299,7 @@ def heights(lats: np.ndarray, lons: np.ndarray) -> np.ndarray | None:
     mosaic = _mosaic(zoom, tiles)
     if mosaic is None:
         return None
-    return _sample(mosaic, zoom, tiles, lats, lons)
+    water = (mosaic <= 0) & ~_polders(mosaic)
+    if zoom >= LAKE_ZOOM:
+        water |= _lakes(mosaic)
+    return _sample(mosaic, zoom, tiles, lats, lons), _sample(water, zoom, tiles, lats, lons)
