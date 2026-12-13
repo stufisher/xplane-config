@@ -124,6 +124,7 @@ class UI:
             self._plan.weather.metar,
             lambda: self._tracker.target[0] if self._tracker.target else None,
             replay=lambda: self.open_replay(self._flight_log.last_landing_flight_id),
+            replay_saved=lambda: self._flight_log.last_landing_replay_saved,
         )
         # Landing popup for the arrival runway
         self._landing = LandingDialog(

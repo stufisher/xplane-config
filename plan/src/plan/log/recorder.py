@@ -133,6 +133,8 @@ class FlightRecorder(BaseFeature):
         # a landing replay that finished before its landing was logged
         self._last_landing: tuple[int, int, float] | None = None
         self._pending_replay: LandingRecording | None = None
+        # The _last_landing whose replay has been saved
+        self._replay_saved_for: tuple[int, int, float] | None = None
 
     def _value(self, dref):
         return self._plan.dref_value(dref)
@@ -506,6 +508,11 @@ class FlightRecorder(BaseFeature):
         """The flight the last landing was logged for"""
         return self._last_landing[0] if self._last_landing else None
 
+    @property
+    def last_landing_replay_saved(self) -> bool:
+        """Whether the last landing's replay is saved; not until its rollout ends"""
+        return self._last_landing is not None and self._replay_saved_for == self._last_landing
+
     def on_landing_recorded(self, recording: LandingRecording):
         """Saves a landing's replay with the landing logged after its first
         contact, or keeps it until that landing is logged"""
@@ -513,6 +520,7 @@ class FlightRecorder(BaseFeature):
         if last and (recording.contact_at is None or last[2] >= recording.contact_at):
             flight_id, approach, _ = last
             self.store.save_landing(flight_id, approach, recording)
+            self._replay_saved_for = last
             logger.info(f"Flight log: landing replay saved, {len(recording.samples)} samples")
         else:
             self._pending_replay = recording
