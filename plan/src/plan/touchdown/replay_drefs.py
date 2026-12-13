@@ -19,7 +19,7 @@ FLAP_LEVER_DREF = "AirbusFBW/FlapLeverRatio,3,10"
 # Speedbrake lever, -0.5 armed, 0 retracted to 1 full
 SPEEDBRAKE_LEVER_DREF = "sim/cockpit2/controls/speedbrake_ratio,2,10"
 # ToLiss's animation of one spoiler panel per wing, ground spoilers included;
-# which wing each is and the units are unverified
+# 0.8 when deployed
 SPOILER_DREFS = ["anim/spoiler/1,2,10", "anim/spoiler/6,2,10"]
 # Thrust levers per engine; ToLiss puts reverse below the idle detent, 0 being
 # MAX REV
@@ -41,9 +41,9 @@ GEAR_DOOR_DREFS = [
     "AirbusFBW/LeftMLGDoor,2",
     "AirbusFBW/RightMLGDoor,2",
 ]
-# ToLiss's strut compression per gear by X-Plane's gear index, at the
-# touchdown monitor's rate; which wheel each index is and the units are
-# unverified. Weight on each wheel is worked out from it on playback
+# ToLiss's strut compression in metres, 1 the left main and 2 the right; 0,
+# the nose, reads 0. At the touchdown monitor's rate; weight on each wheel is
+# worked out from it on playback
 STRUT_DREFS = [f"AirbusFBW/GearStrutCompressDist_m[{i}],3,20" for i in range(3)]
 
 # Any of these changing runs the recorder too, as the touchdown datarefs can

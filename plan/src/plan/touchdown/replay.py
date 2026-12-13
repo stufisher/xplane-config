@@ -67,8 +67,8 @@ class LandingSample:
     door_n: float | None = None
     door_l: float | None = None
     door_r: float | None = None
-    # Strut compression by X-Plane's gear index, which wheel each is
-    # unverified; non zero while the wheel carries weight
+    # Strut compression, m: 1 the left main, 2 the right; 0, the nose, reads 0.
+    # Non zero while the wheel carries weight
     strut0: float | None = None
     strut1: float | None = None
     strut2: float | None = None

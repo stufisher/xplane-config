@@ -30,7 +30,7 @@ AIRCRAFT = {
     "gear_y_m": [0.0, -3.8, 3.8],
 }
 MAINS = (1, 2)
-# X-Plane gear index of the nose, left and right main; unverified
+# Strut index of the nose, left and right main; the nose's reads 0
 GEAR_INDEX = (0, 1, 2)
 # A strut compressed more than this carries weight, m; to check on a real landing
 STRUT_CONTACT_M = 0.005
@@ -276,9 +276,8 @@ def replay_data(
     columns["gear_lever"] = _filled(samples, "gear_lever", 1)
     for name in ("gear_ind_n", "gear_ind_l", "gear_ind_r"):
         columns[name] = _filled(samples, name, 2)
-    # Spoiler panels, scaled to their peak as their units are unverified; the
-    # lower wing's, as a panel also moves alone for roll; the lever's
-    # deployment without them
+    # Spoiler panels, scaled to their peak (0.8 deployed); the lower wing's,
+    # as a panel also moves alone for roll; the lever's deployment without them
     panels = [min((v or 0.0) for v in (s.spoiler_l, s.spoiler_r)) for s in samples]
     peak = max(panels, default=0.0)
     has_panels = any(s.spoiler_l is not None or s.spoiler_r is not None for s in samples)
