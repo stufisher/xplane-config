@@ -18,7 +18,7 @@
   button.on { background: #3d6fb3; border-color: #5b8bd0; color: #fff; }
   #play { min-width: 70px; }
   .popBtn { width: 28px; padding: 3px 0; font-weight: 600; }
-  #optBtn { margin-left: auto; }
+  #debriefBtn { margin-left: auto; }
   .pop { position: fixed; z-index: 10; display: none; background: #1c2026;
     border: 1px solid #3a424c; border-radius: 6px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
   .pop.open { display: block; }
@@ -26,6 +26,18 @@
   #options .row > span { color: #8a94a0; min-width: 48px; }
   #options .checks { display: grid; gap: 4px; }
   #help table { border-collapse: collapse; }
+  #debriefBtn { padding: 3px 10px; }
+  #debrief { width: 460px; max-width: 92vw; max-height: 72vh; overflow: auto; padding: 8px 10px; }
+  #debrief .note { color: #8a94a0; margin: 0 2px 8px; line-height: 1.35; }
+  #debrief .di { display: grid; grid-template-columns: 14px 1fr; gap: 2px 6px; padding: 6px 4px;
+    border-top: 1px solid #2b3138; cursor: pointer; }
+  #debrief .di:hover { background: #242a32; }
+  #debrief .dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; background: #59626d; }
+  #debrief .dot.ok { background: #4cd964; } #debrief .dot.warn { background: #ffb340; } #debrief .dot.bad { background: #ff5a52; }
+  #debrief .title { font-weight: 600; color: #e6e9ed; }
+  #debrief .flown { grid-column: 2; color: #cfd5dc; }
+  #debrief .target { grid-column: 2; color: #8a94a0; }
+  #debrief .tip { grid-column: 2; color: #ffd24d; }
   #help td { padding: 2px 8px 2px 0; vertical-align: top; }
   #help td:first-child { color: #ffd24d; white-space: nowrap; }
   label { color: #aeb7c2; cursor: pointer; user-select: none; }
@@ -59,6 +71,7 @@
 <div id="app">
   <div class="bar">
     <button id="play">▶ Play</button>
+    <button id="debriefBtn" title="How the landing went against the targets">Debrief</button>
     <button id="optBtn" class="popBtn" title="Speed and display options">⚙</button>
     <button id="helpBtn" class="popBtn" title="Help">?</button>
   </div>
@@ -78,9 +91,11 @@
     <label><input type="checkbox" id="tPath" checked> flown path</label>
     <label><input type="checkbox" id="tCurtain" checked> curtain</label>
     <label><input type="checkbox" id="tGlide" checked> glidepath</label>
+    <label><input type="checkbox" id="tGhost" checked> ideal landing (ghost)</label>
   </div>
   <div class="row" id="spans" style="margin: 8px 0 0"><span>Charts</span></div>
 </div>
+<div id="debrief" class="pop"></div>
 <div id="help" class="pop"><table>
   <tr><td>Space</td><td>play / pause</td></tr>
   <tr><td>← / →</td><td>step one sample</td></tr>
@@ -88,6 +103,8 @@
   <tr><td>Click / drag</td><td>on the scrubber or a chart: seek</td></tr>
   <tr><td>Event label or tick</td><td>jump to 3 s before the event</td></tr>
   <tr><td>1 – 5</td><td>camera: chase, tower, side, gear close-up, free orbit</td></tr>
+  <tr><td>Debrief</td><td>checks against the targets; click one to go to its moment</td></tr>
+  <tr><td>Ghost</td><td>the ideal landing for this runway, Vapp and wind, touching down with you</td></tr>
   <tr><td>Wheel</td><td>zoom the camera</td></tr>
   <tr><td>Drag</td><td>orbit (free orbit camera)</td></tr>
   <tr><td>?</td><td>show / hide this help</td></tr>
@@ -477,8 +494,11 @@ const glide = (() => {
   if (!(RW.gs_deg > 0) || RW.tch_ft == null) return null;
   const tan = Math.tan(RW.gs_deg * D2R), tch = RW.tch_ft * FT;
   const pts = [new THREE.Vector3(-15000, tch + 15000 * tan, 0), new THREE.Vector3(tch / tan, 0, 0)];
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
-    new THREE.LineBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.9 }));
+  // Dashed when estimated
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), RW.gs_source === "est."
+    ? new THREE.LineDashedMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.8, dashSize: 40, gapSize: 30 })
+    : new THREE.LineBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.9 }));
+  line.computeLineDistances();
   scene.add(line);
   return line;
 })();
@@ -989,6 +1009,14 @@ function glideText() {
 }
 if (DATA.icao) document.title = `Landing replay · ${DATA.icao} ${RW.name}`;
 
+// The ideal landing's sample at its first main gear contact
+const IDEAL_TD = (() => {
+  const id = DATA.ideal;
+  if (!id || id.contact_t == null) return null;
+  return id.samples.find(s => s.t >= id.contact_t) || null;
+})();
+const idealEst = () => (DATA.ideal && DATA.ideal.estimated.length ? ` (${DATA.ideal.estimated.join(", ")} est.)` : "");
+
 (function summary() {
   const box = document.getElementById("summary");
   if (FIRST_TD == null) { box.innerHTML = "<h3>Touchdown</h3><div>no wheel contact</div>"; return; }
@@ -1015,7 +1043,201 @@ if (DATA.icao) document.title = `Landing replay · ${DATA.icao} ${RW.name}`;
     `distance  ${fmt(st.x)} m (${fmt(st.x / FT)} ft) past threshold`,
     `offset    ${fmt(Math.abs(st.y), 1)} m ${side} of centreline`,
     bounces ? `bounces   ${bounces}` : null,
+    IDEAL_TD ? `ideal     ${fmt(IDEAL_TD.x_m)} m, ${fmt(IDEAL_TD.vs_fpm)} fpm, ${fmt(IDEAL_TD.pitch, 1)}°${idealEst()}` : null,
   ].filter(Boolean).join("\n") + "</div>";
+})();
+
+// ---------- debrief ----------
+// Checks by phase against LIM, each at the moment it's about. Airbus figures
+// where known, otherwise typical values; LANDING_REPLAY.md lists the sources.
+const GS_DEV = Float64Array.from(S, s => s.gs_dev_dots ?? NaN);
+const FLAP_NAMES = ["0", "1", "2", "3", "FULL"];
+const evAt = label => EVENTS.find(e => e.label === label);
+const wheelsAt = i => Math.max(0, Math.min(...MAINS.map(k => wheelZAt(i, k) + STRUT[k][i]))) / FT;
+const htAt = tt => { const [i] = locate(tt); return wheelsAt(i); };
+const RANK = { ok: 0, warn: 1, bad: 2 };
+const worst = gs => gs.filter(Boolean).reduce((a, b) => (RANK[b] > RANK[a] ? b : a), "ok");
+const DEBRIEF = [];
+(function debrief() {
+  const item = (tt, title, gr, flown, target, tip) => DEBRIEF.push({ t: tt, title, grade: gr, flown, target, tip });
+  const vapp = DATA.vapp_kt;
+  const tailKt = DATA.wind && DATA.wind.head_kt != null && DATA.wind.head_kt < -2 ? Math.round(-DATA.wind.head_kt) : 0;
+  const tailNote = tailKt ? ` The ${tailKt} kt tailwind adds groundspeed, sink rate and float.` : "";
+
+  // Stabilised gates
+  for (const ft of [1000, 500]) {
+    const ev = evAt(`${ft} ft`);
+    if (!ev) {
+      item(T0, `${ft} ft gate`, null, "not recorded", "", "The recording starts below this height.");
+      continue;
+    }
+    const st = stateAt(ev.t), ph = "approach";
+    const down = st.gearInd.every(v => v >= 2);
+    const checks = [
+      ["speed", grade("ias", st, ph), vapp != null ? `IAS ${fmt(st.ias)} (${signed(st.ias - vapp)})` : `IAS ${fmt(st.ias)}`],
+      ["sink", grade("vs", st, ph), `${fmt(-st.vs)} fpm`],
+      ["bank", grade("bank", st, ph), `bank ${fmt(Math.abs(st.bank), 1)}°`],
+      ["flap", grade("flap", st, ph), `flap ${FLAP_NAMES[Math.round(THREE.MathUtils.clamp(st.flap, 0, 4))]}`],
+      ["gear", down ? "ok" : "bad", down ? "gear down" : "gear not down"],
+    ];
+    const dev = GS_DEV[st.i];
+    if (Number.isFinite(dev)) checks.push(["glideslope", Math.abs(dev) <= 1 ? "ok" : "bad", `G/S ${signed(dev, 1)} dot`]);
+    const failed = checks.filter(c => c[1] && c[1] !== "ok").map(c => c[0]);
+    item(ev.t, `${ft} ft gate`, worst(checks.map(c => c[1])), checks.map(c => c[2]).join(", "),
+      `Vapp −5/+10 kt, sink ≤ 1000 fpm, bank ≤ 7°, landing flap, gear down${Number.isFinite(dev) ? ", G/S within 1 dot" : ""}`,
+      failed.length
+        ? `Not stable (${failed.join(", ")}). ${ft === 1000 ? "In IMC" : "Below 500 ft"} that calls for a go-around.`
+        : "Stable.");
+  }
+
+  // Final approach, 500 ft (or the start) to 50 ft
+  const from = (evAt("500 ft") || { t: T0 }).t;
+  let i50 = -1;
+  for (let i = 0; i < N; i++) if (C.t[i] > from && !GND.some(a => a[i]) && wheelsAt(i) < LIM.flareFt) { i50 = i; break; }
+  if (i50 > 0) {
+    let iSink = -1, iBank = -1, lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < i50; i++) {
+      if (C.t[i] < from) continue;
+      if (iSink < 0 || C.vs[i] < C.vs[iSink]) iSink = i;
+      if (iBank < 0 || Math.abs(C.bank[i]) > Math.abs(C.bank[iBank])) iBank = i;
+      lo = Math.min(lo, C.ias[i]); hi = Math.max(hi, C.ias[i]);
+    }
+    if (iSink >= 0) {
+      const sink = -C.vs[iSink], bank = Math.abs(C.bank[iBank]);
+      const expect = C.gs[iSink] * 101.27 * Math.tan(RW.gs_deg * D2R);
+      const speed = vapp == null ? null
+        : lo - vapp >= LIM.iasLo && hi - vapp <= LIM.iasHi ? "ok"
+        : lo - vapp >= LIM.iasLo - LIM.iasNear && hi - vapp <= LIM.iasHi + LIM.iasNear ? "warn" : "bad";
+      const gr = worst([sink <= LIM.sinkGate ? "ok" : "bad", bank <= LIM.bank ? "ok" : "bad", speed]);
+      const tips = [];
+      if (sink > LIM.sinkGate) tips.push(`Sink reached ${fmt(sink)} fpm at ${fmt(wheelsAt(iSink))} ft; at this groundspeed the path needs about ${fmt(Math.round(expect / 10) * 10)} fpm.`);
+      if (bank > LIM.bank) tips.push(`Bank reached ${fmt(bank, 1)}°.`);
+      if (speed && speed !== "ok") tips.push(`Speed ranged ${signed(lo - vapp)} to ${signed(hi - vapp)} kt on Vapp.`);
+      item(sink > LIM.sinkGate ? C.t[iSink] : bank > LIM.bank ? C.t[iBank] : from, "Final approach, 500–50 ft", gr,
+        `max sink ${fmt(sink)} fpm, max bank ${fmt(bank, 1)}°, IAS ${fmt(lo)}–${fmt(hi)}${vapp != null ? ` (Vapp ${fmt(vapp)})` : ""}`,
+        `sink ≤ 1000 fpm (about ${fmt(Math.round(expect / 10) * 10)} on the ${fmt(RW.gs_deg, 1)}° path), bank ≤ 7°, Vapp −5/+10 kt`,
+        tips.length ? tips.join(" ") + (sink > LIM.sinkGate ? tailNote : "") : "Steady down to the flare.");
+    }
+  }
+  if (FIRST_TD == null) return;
+
+  // Flare and retard
+  const st0 = stateAt(FIRST_TD);
+  const flare = evAt("Flare");
+  const pitch50 = i50 > 0 ? C.pitch[i50] : null;
+  const gain = pitch50 != null ? st0.pitch - pitch50 : null;
+  if (flare && flare.t <= FIRST_TD) {
+    const hf = htAt(flare.t);
+    const gr = worst([hf >= 20 && hf <= 40 ? "ok" : hf >= 10 && hf <= 60 ? "warn" : "bad",
+      gain == null ? null : gain >= 1 ? "ok" : gain >= 0 ? "warn" : "bad"]);
+    item(flare.t, "Flare", gr,
+      `started at ${fmt(hf)} ft${gain != null ? `, pitch ${signed(pitch50, 1)}° → ${signed(st0.pitch, 1)}° at touchdown` : ""}`,
+      "start about 30 ft, a few degrees nose up, held",
+      gr === "ok" ? "Good flare."
+        : gain != null && gain < 1 ? "The nose hardly came up: raise it 2–3° and hold it as the flare law lowers it."
+        : hf > 40 ? "Flared high: start nearer 30 ft so it doesn't float." : "Flared late: start about 30 ft.");
+  } else {
+    item(i50 > 0 ? C.t[i50] : FIRST_TD, "Flare", "bad", "no flare seen" + (gain != null ? `, pitch ${signed(pitch50, 1)}° → ${signed(st0.pitch, 1)}°` : ""),
+      "start about 30 ft, a few degrees nose up, held",
+      "Raise the nose 2–3° from about 30 ft and hold it as the flare law lowers it.");
+  }
+  const retard = evAt("RETARD");
+  if (retard) {
+    const after = retard.t > FIRST_TD;
+    const hr = after ? 0 : htAt(retard.t);
+    const gr = after ? "bad" : hr >= 10 && hr <= 30 ? "ok" : "warn";
+    item(retard.t, "Thrust to idle", gr,
+      after ? `${(retard.t - FIRST_TD).toFixed(1)} s after touchdown` : `at ${fmt(hr)} ft`,
+      "about 20 ft, at the RETARD callout",
+      gr === "ok" ? "On time." : after ? "Thrust still on at touchdown makes it float and bounce: idle at the RETARD call."
+        : hr > 30 ? "Early: speed bleeds off before the flare." : "Late: idle at the RETARD call.");
+  } else if (Math.max(st0.thr1, st0.thr2) > 0.02) {
+    item(FIRST_TD, "Thrust to idle", "bad", "not at idle at touchdown", "about 20 ft, at the RETARD callout",
+      "Thrust still on at touchdown makes it float and bounce.");
+  }
+
+  // Touchdown
+  const ph = "flare";
+  const sinkG = grade("vs", st0, ph);
+  item(FIRST_TD, "Touchdown sink", sinkG, `${fmt(-st0.vs)} fpm`, "≤ 360 fpm typical, above 600 firm",
+    sinkG === "ok" ? "Smooth." : "Flare a little earlier and hold the attitude rather than pushing.");
+  let gPeak = -Infinity, iPeak = 0;
+  for (let i = 0; i < N; i++) if (C.t[i] >= FIRST_TD - 0.2 && C.t[i] <= FIRST_TD + LIM.gAfterTdS && C.g[i] > gPeak) { gPeak = C.g[i]; iPeak = i; }
+  const gG = gPeak <= LIM.gOk ? "ok" : gPeak <= LIM.gHard ? "warn" : "bad";
+  item(C.t[iPeak], "Load at touchdown", gG, `${fmt(gPeak, 2)} g`, "≤ 2.0 g; above 2.6 g a hard-landing inspection",
+    gG === "ok" ? "Fine." : "A firm arrival: see the sink rate and flare.");
+  const pG = grade("pitch", st0, ph);
+  item(FIRST_TD, "Pitch at touchdown", pG, `${signed(st0.pitch, 1)}°`, "about +3° to +5°; tailstrike from 11.7°",
+    pG === "ok" ? "Mains first, nose up." : st0.pitch < 0 ? "Nose-low: the nose wheel took the load. Raise the nose in the flare."
+      : st0.pitch < LIM.pitchLo ? "Flat: a little more nose up in the flare." : "High: tailstrike risk.");
+  const aim = RW.aiming_point_m, tdz = RW.tdz_m, x0 = st0.x;
+  const xG = x0 < 0 ? "bad" : x0 <= tdz ? "ok" : x0 <= tdz + 300 ? "warn" : "bad";
+  item(FIRST_TD, "Touchdown point", xG,
+    `${fmt(x0)} m past the threshold${IDEAL_TD ? ` (ideal ${fmt(IDEAL_TD.x_m)} m)` : ""}`,
+    `around the aiming point ${aim} m, within the TDZ to ${tdz} m`,
+    xG === "ok" ? "In the touchdown zone." : x0 < 0 ? "Short of the threshold." : "Long: a float uses runway." + tailNote);
+  const off = Math.abs(st0.y);
+  item(FIRST_TD, "Centreline", off <= 3 ? "ok" : off <= 7 ? "warn" : "bad",
+    `${fmt(off, 1)} m ${st0.y < 0 ? "left" : "right"}`, "within about 3 m",
+    off <= 3 ? "On the centreline." : "Track the centreline through the flare with the rudder and roll.");
+  const cross = DATA.wind && DATA.wind.cross_kt != null ? DATA.wind.cross_kt : null;
+  const crab = Math.abs(st0.hdg);
+  item(FIRST_TD, "Crab at touchdown", crab <= 2 ? "ok" : crab <= 5 ? "warn" : "bad",
+    `${fmt(crab, 1)}°${cross != null ? `, ${fmt(Math.abs(cross))} kt crosswind` : ""}`, "under about 2°: de-crab in the flare",
+    crab <= 2 ? "Aligned." : "Use rudder in the flare to line the nose up with the runway.");
+  const firsts = GEAR.map((n, k) => CONTACTS.find(c => c.k === k)).filter(Boolean).sort((a, b) => a.t - b.t);
+  const again = CONTACTS.filter(c => !firsts.includes(c));
+  if (again.length)
+    item(again[0].t, "Bounce", "bad", `${again.length} more contact${again.length > 1 ? "s" : ""}`,
+      "none", "After a bounce keep the pitch and idle thrust; after a high one, go around.");
+  const nose = firsts.find(c => GEAR[c.k] === "N");
+  const main = firsts.find(c => GEAR[c.k] !== "N");
+  if (nose && main) {
+    const d = nose.t - main.t;
+    item(nose.t, "Nose wheel", d <= 0.3 ? "bad" : d < 1.5 ? "warn" : "ok",
+      d <= 0 ? `nose first, ${fmt(-d, 2)} s before the mains` : `${fmt(d, 1)} s after the mains`,
+      "a few seconds after the mains, lowered smoothly",
+      d <= 0.3 ? "The nose wheel landed with or before the mains: flare to a nose-up attitude." : d < 1.5 ? "Lower the nose a little more gently." : "Lowered smoothly.");
+  }
+
+  // Rollout
+  const spoilers = evAt("Spoilers");
+  if (!spoilers) item(FIRST_TD, "Ground spoilers", "bad", "not deployed", "out within about 2 s", "Arm the ground spoilers before landing.");
+  else item(spoilers.t, "Ground spoilers", spoilers.t - FIRST_TD <= 2 ? "ok" : "warn",
+    `${fmt(spoilers.t - FIRST_TD, 1)} s after touchdown`, "out within about 2 s", "");
+  const rev = evAt("Reverse");
+  if (!rev) item(FIRST_TD, "Reverse", "warn", "not used", "selected promptly after touchdown", "Select reverse after touchdown.");
+  else {
+    item(rev.t, "Reverse", rev.t - FIRST_TD <= 3 ? "ok" : "warn", `${fmt(rev.t - FIRST_TD, 1)} s after touchdown`,
+      "selected promptly after touchdown", "");
+    let iMax = -1;
+    for (let i = 0; i < N; i++) if (C.t[i] > FIRST_TD && C.ias[i] < LIM.maxRevKt && Math.min(C.thr1[i], C.thr2[i]) < -0.9) { iMax = i; break; }
+    item(iMax >= 0 ? C.t[iMax] : rev.t, "Reverse by 70 kt", iMax >= 0 ? "warn" : "ok",
+      iMax >= 0 ? `max reverse at ${fmt(C.ias[iMax])} kt` : "reverse idle by 70 kt", "reverse idle by 70 kt",
+      iMax >= 0 ? "Bring the levers to reverse idle passing 70 kt." : "");
+  }
+})();
+(function debriefPanel() {
+  const box = document.getElementById("debrief");
+  const notes = [];
+  const w = windText();
+  if (w) notes.push(`Wind at touchdown ${w}. Speeds are judged as IAS against Vapp${DATA.vapp_kt != null ? ` (${fmt(DATA.vapp_kt)} kt)` : ""}, not groundspeed.`);
+  if (DATA.vapp_kt == null) notes.push("No Vapp logged: speeds aren't graded.");
+  if (RW.gs_source === "est.") notes.push(`No ILS or chart angle: the glidepath is estimated at ${fmt(RW.gs_deg, 1)}°.`);
+  if (DATA.ideal && DATA.ideal.estimated.length) notes.push(`The ideal landing uses an estimated ${DATA.ideal.estimated.join(" and ")}.`);
+  notes.push("Targets are Airbus figures where known, otherwise typical values.");
+  const esc = v => String(v).replace(/[&<>]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
+  box.innerHTML = `<div class="note">${notes.map(esc).join("<br>")}</div>` + DEBRIEF.map((it, n) =>
+    `<div class="di" data-n="${n}"><span class="dot ${it.grade || ""}"></span><span class="title">${esc(it.title)}</span>`
+    + `<span class="flown">${esc(it.flown)}</span>`
+    + (it.target ? `<span class="target">target: ${esc(it.target)}</span>` : "")
+    + (it.tip ? `<span class="tip">${esc(it.tip)}</span>` : "") + "</div>").join("");
+  box.addEventListener("click", e => {
+    const row = e.target.closest(".di");
+    if (!row) return;
+    setPlaying(false);
+    seek(DEBRIEF[+row.dataset.n].t);
+  });
 })();
 
 // ---------- scrubber ----------
@@ -1095,6 +1317,12 @@ function drawScrubber() {
     c.font = "10px system-ui, sans-serif";
     c.fillStyle = passed ? "#b39a4a" : "#6b737c";
     c.fillText(`${r.ev.t.toFixed(1)} s`, cx, 26);
+  }
+  // Debrief findings that missed their target, under the track
+  for (const it of DEBRIEF) {
+    if (it.grade !== "warn" && it.grade !== "bad") continue;
+    c.fillStyle = it.grade === "bad" ? "#ff5a52" : "#ffb340";
+    c.beginPath(); c.arc(scrubX(it.t, w), y + 8, 3, 0, Math.PI * 2); c.fill();
   }
   const x = scrubX(t, w);
   c.fillStyle = "#fff";
@@ -1268,9 +1496,54 @@ charts.addEventListener("pointerdown", e => {
 });
 
 // ---------- render ----------
+// ---------- ideal landing ghost ----------
+const IDEAL = DATA.ideal && DATA.ideal.samples && DATA.ideal.samples.length > 1 ? DATA.ideal : null;
+const IS = IDEAL ? IDEAL.samples : [];
+// Shifted so the ideal touches down with the flown landing
+const IDEAL_SHIFT = IDEAL && FIRST_TD != null && IDEAL.contact_t != null ? FIRST_TD - IDEAL.contact_t : 0;
+function idealAt(tt) {
+  if (!IDEAL) return null;
+  const u = tt - IDEAL_SHIFT;
+  if (u < IS[0].t || u > IS[IS.length - 1].t) return null;
+  let lo = 0, hi = IS.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (IS[m].t <= u) lo = m; else hi = m; }
+  const a = IS[lo], b = IS[hi], f = (u - a.t) / ((b.t - a.t) || 1);
+  const L = k => a[k] + (b[k] - a[k]) * f;
+  return { x: L("x_m"), y: L("y_m"), h: L("h_ft") * FT, pitch: L("pitch"), bank: L("bank"), hdg: L("hdg_rel"),
+    ias: L("ias_kt"), vs: L("vs_fpm") };
+}
+const ghost = (() => {
+  if (!IDEAL) return null;
+  // Copied with the gear down and FULL flap, in translucent glass
+  updateGear(stateAt(FIRST_TD ?? T1));
+  updateSurfaces({ flapPos: 4, sb: 0 });
+  const g = ac.clone(true);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.3, depthWrite: false,
+    roughness: 0.6 });
+  g.traverse(o => { if (o.isMesh) { o.material = mat; o.castShadow = false; o.receiveShadow = false; } });
+  scene.add(g);
+  return g;
+})();
+const idealPath = (() => {
+  if (!IDEAL) return null;
+  const pts = IS.map(s => new THREE.Vector3(s.x_m,
+    Math.max(0.1, Math.min(...MAINS.map(k => wheelZ(s.h_ft * FT, s.pitch, s.bank, k)))), s.y_m));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineDashedMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.85, dashSize: 8, gapSize: 5 }));
+  line.computeLineDistances();
+  scene.add(line);
+  return line;
+})();
+let ghostOn = true;
+
 function renderAll() {
   const st = stateAt(t);
   setPose(ac, st);
+  if (ghost) {
+    const gst = ghostOn ? idealAt(t) : null;
+    ghost.visible = !!gst;
+    if (gst) setPose(ghost, gst);
+  }
   updateGear(st);
   updateSurfaces(st);
   updateRings(t);
@@ -1330,9 +1603,14 @@ const toggle = (id, obj) => {
 toggle("tPath", pathMesh);
 toggle("tCurtain", curtainMesh);
 toggle("tGlide", glide);
+{
+  const el = document.getElementById("tGhost");
+  if (!ghost) el.parentElement.style.display = "none";
+  el.onchange = () => { ghostOn = el.checked; if (idealPath) idealPath.visible = el.checked; requestRender(); };
+}
 
 // Popovers open under their button; one at a time.
-const POPS = [["optBtn", "options"], ["helpBtn", "help"]].map(([b, p]) =>
+const POPS = [["debriefBtn", "debrief"], ["optBtn", "options"], ["helpBtn", "help"]].map(([b, p]) =>
   ({ btn: document.getElementById(b), pop: document.getElementById(p) }));
 function setPop(target) {
   for (const { btn, pop } of POPS) {

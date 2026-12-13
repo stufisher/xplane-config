@@ -13,6 +13,7 @@ from ..core.apt import parse_airport_data
 from ..core.cifp import leg_from_row
 from ..core.xplane import XPlanePaths
 from .replay import LandingRecording, LandingSample
+from .synthetic import simulate
 from .touchdown import _offsets, runway_at
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
@@ -49,6 +50,13 @@ FLARE_BELOW_FT = 80
 # Glidepath threshold crossing height when only the CIFP angle is known, ft:
 # the nominal design value, shown as such
 CIFP_TCH_FT = 50
+# Without an ILS or a chart angle the glidepath is estimated as the usual one
+EST_GS_DEG = 3.0
+# The ideal landing's Vapp without a logged one: the flown IAS between these
+# heights above the runway, ft
+EST_VAPP_FROM_FT, EST_VAPP_TO_FT = 1000, 100
+# Ideal landing values the viewer uses
+IDEAL_KEYS = ("t", "x_m", "y_m", "h_ft", "pitch", "bank", "hdg_rel", "ias_kt", "vs_fpm", "g", "thr1")
 
 _ils_index: dict[str, dict[tuple[str, str], tuple[float, float, float]]] = {}
 
@@ -326,6 +334,9 @@ def replay_data(
     else:
         gs_deg = _cifp_angle(paths, icao, end.name)
         tch_ft = CIFP_TCH_FT if gs_deg else None
+    gs_source = "ILS" if ils else "CIFP" if gs_deg else "est."
+    if not gs_deg:
+        gs_deg, tch_ft = EST_GS_DEG, CIFP_TCH_FT
     return {
         "icao": icao,
         "runway": {
@@ -335,7 +346,7 @@ def replay_data(
             "elevation_ft": round(threshold_m * M_TO_FT),
             "gs_deg": gs_deg,
             "tch_ft": tch_ft,
-            "gs_source": "ILS" if ils else "CIFP" if gs_deg else None,
+            "gs_source": gs_source,
             "aiming_point_m": aim,
             "tdz_m": tdz,
         },
@@ -345,6 +356,34 @@ def replay_data(
         "aircraft": AIRCRAFT,
         "events": _events(out),
         "samples": out,
+        "ideal": _ideal(out, gs_deg, tch_ft, vapp_kt, wind),
+    }
+
+
+def _ideal(samples: list[dict], gs_deg, tch_ft, vapp_kt, wind) -> dict:
+    """The synthetic landing flown exactly for this glidepath, Vapp and wind,
+    noting what was estimated"""
+    est = []
+    if vapp_kt is None:
+        flown = [
+            s["ias_kt"] for s in samples
+            if s["ias_kt"] is not None and EST_VAPP_TO_FT <= s["h_ft"] <= EST_VAPP_FROM_FT
+        ]
+        vapp_kt = round(median(flown)) if flown else 137
+        est.append("Vapp")
+    if wind is None:
+        wind = (0.0, 0.0)
+        est.append("wind")
+    ideal, events = simulate(
+        gs_deg=gs_deg, tch_ft=tch_ft, vapp_kt=vapp_kt, headwind_kt=wind[0], cross_kt=wind[1] or 0.0, noise=0
+    )
+    contact = min((e["t"] for e in events if e["label"] in ("L main", "R main")), default=None)
+    return {
+        "vapp_kt": vapp_kt,
+        "estimated": est,
+        "contact_t": contact,
+        "events": events,
+        "samples": [{k: s[k] for k in IDEAL_KEYS} for s in ideal],
     }
 
 
