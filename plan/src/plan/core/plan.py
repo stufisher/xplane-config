@@ -106,6 +106,7 @@ class Plan:
                     self._update_location()
         if touchdown_drefs.TRIGGERS.intersection(drefs):
             self._check_touchdown()
+        if touchdown_drefs.TRIGGERS.intersection(drefs) or replay_drefs.TRIGGERS.intersection(drefs):
             self._record_landing()
         self.loading.on_drefs_changed(drefs)
 

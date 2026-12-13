@@ -19,11 +19,10 @@ SAMPLE_S = 0.1
 START_FT = 1100
 # Climbing back above this before touching down drops the approach, ft
 ABORT_FT = 2000
-# After first contact the recording ends below this groundspeed, kt, this
-# long after all wheels are down, or this long after first contact, s
+# After first contact the recording ends below this groundspeed on the
+# ground, kt, or this long after first contact, s
 END_GS_KT = 30
-END_ALL_DOWN_S = 30
-END_CONTACT_S = 60
+END_CONTACT_S = 90
 # At most this many samples, 10 min; the oldest go first
 MAX_SAMPLES = 6000
 
@@ -50,9 +49,10 @@ class LandingSample:
     g: float | None = None
     # Flap lever, 0 to 4 (FULL)
     flap: float | None = None
-    # Speedbrake the flight model applies, ground spoilers included, 0..1,
-    # and the lever, -0.5 armed
-    speedbrake: float | None = None
+    # One spoiler panel per wing as ToLiss animates it, and the speedbrake
+    # lever, -0.5 armed
+    spoiler_l: float | None = None
+    spoiler_r: float | None = None
     speedbrake_lever: float | None = None
     # Thrust lever ratio, 0 idle to 1 TOGA, and reverser deployment, 0..1
     thr1: float | None = None
@@ -74,7 +74,7 @@ class LandingSample:
     strut0: float | None = None
     strut1: float | None = None
     strut2: float | None = None
-    # NAV1 deviations, dots; the glideslope's None without one received
+    # NAV1 deviations, dots; None without a glideslope received
     gs_dev_dots: float | None = None
     loc_dev_dots: float | None = None
 
@@ -110,7 +110,6 @@ class LandingRecorder:
         self._start = None
         self._next = 0.0
         self._contact = None
-        self._all_down = None
 
     def go_around(self):
         """Drops the approach being recorded"""
@@ -133,8 +132,6 @@ class LandingRecorder:
                 return None
             if on_ground:
                 self._contact = now
-        if self._contact is not None and self._all_down is None and read(touchdown_drefs.ALL_DOWN_DREF):
-            self._all_down = now
 
         if now >= self._next:
             sample = self._sample(read, now - self._start, agl_ft)
@@ -149,8 +146,7 @@ class LandingRecorder:
             return None
         gs = read(drefs.GROUNDSPEED_DREF)
         slow = bool(on_ground) and gs is not None and gs * MS_TO_KT < END_GS_KT
-        settled = self._all_down is not None and now - self._all_down >= END_ALL_DOWN_S
-        if not (slow or settled or now - self._contact >= END_CONTACT_S):
+        if not (slow or now - self._contact >= END_CONTACT_S):
             return None
         recording = LandingRecording(
             samples=list(self._samples),
@@ -189,7 +185,8 @@ class LandingRecorder:
             vs_fpm=read(touchdown_drefs.VS_DREF),
             g=read(touchdown_drefs.G_DREF),
             flap=_round(flap * 4 if flap is not None else None, 2),
-            speedbrake=read(drefs.SPEEDBRAKE_DREF),
+            spoiler_l=read(drefs.SPOILER_DREFS[0]),
+            spoiler_r=read(drefs.SPOILER_DREFS[1]),
             speedbrake_lever=read(drefs.SPEEDBRAKE_LEVER_DREF),
             thr1=thr[0], thr2=thr[1], rev1=rev[0], rev2=rev[1],
             ap=None if all(a is None for a in aps) else int(any(aps)),
@@ -198,5 +195,5 @@ class LandingRecorder:
             door_n=door[0], door_l=door[1], door_r=door[2],
             strut0=strut[0], strut1=strut[1], strut2=strut[2],
             gs_dev_dots=read(approach_drefs.GS_DEV_DREF) if has_gs else None,
-            loc_dev_dots=read(approach_drefs.LOC_DEV_DREF),
+            loc_dev_dots=read(approach_drefs.LOC_DEV_DREF) if has_gs else None,
         )

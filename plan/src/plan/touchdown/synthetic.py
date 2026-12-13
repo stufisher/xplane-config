@@ -1,6 +1,5 @@
 """A synthetic A320 landing: 1000 ft to 30 kt on a 3000 m runway, 15 kt
-crosswind from the left. Feeds the viewer prototype and gives the offline
-flights a replay."""
+crosswind from the left. Gives the offline flights a replay."""
 
 from functools import cache
 import math
@@ -243,19 +242,6 @@ def simulate():
     return samples, [{"t": tt, "label": label} for label, tt in order]
 
 
-def build():
-    samples, events = simulate()
-    return {
-        "runway": RUNWAY,
-        "vapp_kt": VAPP_KT,
-        "gear": GEAR,
-        "aircraft": {"type": "A320", "ref_height_m": REF_HEIGHT_M,
-                     "gear_x_m": GEAR_X_M, "gear_y_m": GEAR_Y_M},
-        "events": events,
-        "samples": samples,
-    }
-
-
 @cache
 def _simulated():
     return simulate()
@@ -294,8 +280,9 @@ def recording_on(end, other, elevation_ft: float) -> LandingRecording:
             vs_fpm=s["vs_fpm"],
             g=s["g"],
             flap=s["flap"],
-            speedbrake=s["speedbrake"],
-            speedbrake_lever=-0.5 if s["speedbrake"] == 0 else s["speedbrake"],
+            spoiler_l=s["speedbrake"],
+            spoiler_r=s["speedbrake"],
+            speedbrake_lever=-0.5,
             thr1=round(max(0.0, lever), 3),
             thr2=round(max(0.0, lever), 3),
             rev1=1.0 if reverse else 0.0,

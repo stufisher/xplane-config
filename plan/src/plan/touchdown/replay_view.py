@@ -2,6 +2,7 @@
 the runway and its glidepath, and the landing's events, inlined into the
 viewer with three.js so the page needs no network."""
 
+import bisect
 import json
 import math
 import os
@@ -32,6 +33,10 @@ MAINS = (1, 2)
 GEAR_INDEX = (0, 1, 2)
 # A strut compressed more than this carries weight, m; to check on a real landing
 STRUT_CONTACT_M = 0.005
+# Most a wheel placed by the geometry compresses its strut, m
+MAX_STRUT_M = 0.6
+# Runway surface heights are taken in steps this long, m
+PROFILE_BIN_M = 50
 # The viewer's thrust scale: 0 IDLE, CL and FLX/MCT detents, 1 TOGA, negative
 # reverse down to -1 MAX REV
 SCALE_CL, SCALE_MCT, SCALE_REV_IDLE = 0.56, 0.78, 0.15
@@ -203,24 +208,54 @@ def replay_data(
     heading = _filled(samples, "heading", rwy_hdg)
     alt_m = [v * FT for v in _filled(samples, "alt_ft")]
     agl_m = [v * FT for v in _filled(samples, "agl_ft")]
-    struts = [_filled(samples, f"strut{GEAR_INDEX[k]}", None) for k in range(3)]
-    has_struts = all(v is not None for column in struts for v in column)
+    frame = [_offsets(end, other, s.lat, s.lon)[:2] for s in samples]
+    xs = [along - end.displaced_m for along, _ in frame]
+    on_runway = [0 <= xs[i] <= length_m and abs(frame[i][1]) <= end.width_m / 2 for i in range(len(samples))]
+    # A strut that never compresses while another does isn't reported; its
+    # wheel is then placed by the geometry
+    struts = [[v or 0.0 for v in _filled(samples, f"strut{GEAR_INDEX[k]}", 0.0)] for k in range(3)]
+    reported = [max(column) > STRUT_CONTACT_M for column in struts]
+    mains_down = [all(struts[k][i] > STRUT_CONTACT_M for k in MAINS) for i in range(len(samples))]
 
-    # Runway elevation under the reference point: where the mains' wheels,
-    # their struts compressed, sit on the runway while all carry weight; else
-    # where X-Plane puts the ground, the reference point at its ride height
-    ground_m = None
-    if has_struts:
-        down = [i for i in range(len(samples)) if all(struts[k][i] > STRUT_CONTACT_M for k in range(3))]
-        if down:
-            ground_m = median(
-                alt_m[i] + max(_wheel_z(0, pitch[i], bank[i], k) + struts[k][i] for k in MAINS) for i in down
-            )
-    if ground_m is None:
-        tail = range(max(0, len(samples) - 20), len(samples))
-        ground_m = median(alt_m[i] - agl_m[i] for i in tail) - (
-            AIRCRAFT["ref_height_m"] - median(agl_m[i] for i in tail)
-        )
+    # X-Plane's runway surface isn't flat, so heights are taken from the
+    # ground under the aircraft along the runway, in PROFILE_BIN_M steps from
+    # samples over it, held level before and beyond them. Ground off the
+    # runway is left out, as it can lie well below it
+    bins: dict[int, list[float]] = {}
+    for i in range(len(samples)):
+        if on_runway[i]:
+            bins.setdefault(int(xs[i] // PROFILE_BIN_M), []).append(alt_m[i] - agl_m[i])
+    profile = sorted(((b + 0.5) * PROFILE_BIN_M, median(v)) for b, v in bins.items())
+
+    def surface(x):
+        if not profile:
+            return min(alt_m[i] - agl_m[i] for i in range(len(samples)))
+        if x <= profile[0][0]:
+            return profile[0][1]
+        if x >= profile[-1][0]:
+            return profile[-1][1]
+        j = bisect.bisect_right([px for px, _ in profile], x)
+        (x0, z0), (x1, z1) = profile[j - 1], profile[j]
+        return z0 + (z1 - z0) * (x - x0) / (x1 - x0)
+
+    above = [alt_m[i] - surface(xs[i]) for i in range(len(samples))]
+
+    # The reference point's height above that surface: the offset that puts
+    # the mains' wheels, struts compressed, on it while they're down on the
+    # runway; without struts, while X-Plane has the aircraft on the ground
+    def wheels_at(i):
+        return above[i] + max(_wheel_z(0, pitch[i], bank[i], k) + struts[k][i] for k in MAINS)
+
+    if all(reported[k] for k in MAINS):
+        down = [i for i in range(len(samples)) if mains_down[i] and on_runway[i]]
+    else:
+        down = [i for i in range(len(samples)) if on_runway[i] and agl_m[i] < 0.3]
+    if not down:
+        down = [i for i in range(len(samples)) if mains_down[i]] or [
+            min(range(len(samples)), key=lambda i: agl_m[i])
+        ]
+    offset_m = median(wheels_at(i) for i in down)
+    threshold_m = surface(0)
 
     detents = (recording.thr_idle, recording.thr_cl, recording.thr_mct)
     columns = {
@@ -232,25 +267,30 @@ def replay_data(
     columns["gear_lever"] = _filled(samples, "gear_lever", 1)
     for name in ("gear_ind_n", "gear_ind_l", "gear_ind_r"):
         columns[name] = _filled(samples, name, 2)
+    # Spoiler panels, scaled to their peak as their units are unverified; the
+    # lever's deployment without them
+    panels = [max((v or 0.0) for v in (s.spoiler_l, s.spoiler_r)) for s in samples]
+    peak = max(panels, default=0.0)
+    has_panels = any(s.spoiler_l is not None or s.spoiler_r is not None for s in samples)
     speedbrake = [
-        s.speedbrake if s.speedbrake is not None else max(0.0, s.speedbrake_lever or 0.0) for s in samples
+        min(1.0, v / peak) if has_panels and peak > 0 else 0.0 if has_panels else max(0.0, s.speedbrake_lever or 0.0)
+        for v, s in zip(panels, samples)
     ]
     out = []
     for i, s in enumerate(samples):
-        along, across, _ = _offsets(end, other, s.lat, s.lon)
-        h_m = alt_m[i] - ground_m
-        if has_struts:
-            strut = [max(0.0, struts[k][i]) for k in range(3)]
-            on_ground = [int(v > STRUT_CONTACT_M) for v in strut]
-        else:
-            strut = [0.0, 0.0, 0.0]
-            on_ground = [int(_wheel_z(h_m, pitch[i], bank[i], k) <= 0.05) for k in range(3)]
+        h_m = above[i] - offset_m
+        strut = [
+            struts[k][i] if reported[k] else min(MAX_STRUT_M, max(0.0, -_wheel_z(h_m, pitch[i], bank[i], k)))
+            for k in range(3)
+        ]
+        strut = [max(0.0, v) for v in strut]
+        on_ground = [int(v > STRUT_CONTACT_M) for v in strut]
         c = {name: column[i] for name, column in columns.items()}
         ind = [c["gear_ind_n"], c["gear_ind_l"], c["gear_ind_r"]]
         out.append({
             "t": s.t,
-            "x_m": round(along - end.displaced_m, 2),
-            "y_m": round(across, 2),
+            "x_m": round(xs[i], 2),
+            "y_m": round(frame[i][1], 2),
             "h_ft": round(h_m * M_TO_FT, 1),
             "pitch": round(pitch[i], 2),
             "bank": round(bank[i], 2),
@@ -290,7 +330,7 @@ def replay_data(
             "name": end.name,
             "length_m": round(length_m),
             "width_m": end.width_m,
-            "elevation_ft": round(ground_m * M_TO_FT),
+            "elevation_ft": round(threshold_m * M_TO_FT),
             "gs_deg": gs_deg,
             "tch_ft": tch_ft,
             "gs_source": "ILS" if ils else "CIFP" if gs_deg else None,

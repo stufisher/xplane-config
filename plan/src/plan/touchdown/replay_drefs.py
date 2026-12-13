@@ -16,10 +16,11 @@ GROUNDSPEED_DREF = "sim/flightmodel/position/groundspeed,2,10"
 IAS_DREF = "sim/cockpit2/gauges/indicators/airspeed_kts_pilot,1,10"
 # Flap lever, 0 clean to 1 FULL in quarters
 FLAP_LEVER_DREF = "AirbusFBW/FlapLeverRatio,3,10"
-# Speedbrake lever, -0.5 armed, 0 retracted to 1 full; and the deployment
-# the flight model applies, which includes the ground spoilers
+# Speedbrake lever, -0.5 armed, 0 retracted to 1 full
 SPEEDBRAKE_LEVER_DREF = "sim/cockpit2/controls/speedbrake_ratio,2,10"
-SPEEDBRAKE_DREF = "sim/flightmodel2/controls/speedbrake_ratio,2,10"
+# ToLiss's animation of one spoiler panel per wing, ground spoilers included;
+# which wing each is and the units are unverified
+SPOILER_DREFS = ["anim/spoiler/1,2,10", "anim/spoiler/6,2,10"]
 # Thrust levers per engine, 0 idle to 1 TOGA, and each reverser's deployment
 THROTTLE_DREFS = [
     "sim/cockpit2/engine/actuators/throttle_ratio[0],3,10",
@@ -48,6 +49,10 @@ GEAR_DOOR_DREFS = [
 # unverified. Weight on each wheel is worked out from it on playback
 STRUT_DREFS = [f"AirbusFBW/GearStrutCompressDist_m[{i}],3,20" for i in range(3)]
 
+# Any of these changing runs the recorder too, as the touchdown datarefs can
+# hold still on the rollout and updates only come for values that change
+TRIGGERS = {LAT_DREF, LON_DREF, GROUNDSPEED_DREF, IAS_DREF}
+
 SUBSCRIPTIONS = [
     LAT_DREF,
     LON_DREF,
@@ -56,7 +61,7 @@ SUBSCRIPTIONS = [
     IAS_DREF,
     FLAP_LEVER_DREF,
     SPEEDBRAKE_LEVER_DREF,
-    SPEEDBRAKE_DREF,
+    *SPOILER_DREFS,
     *THROTTLE_DREFS,
     *REVERSER_DREFS,
     *DETENT_DREFS.values(),
