@@ -280,3 +280,21 @@ def _summits(heights):
             if len(found) == MAX_SPOTS:
                 break
     return found
+
+
+# A heights request needing more tiles than this drops a zoom level
+MAX_HEIGHT_TILES = 64
+
+
+def heights(lats: np.ndarray, lons: np.ndarray) -> np.ndarray | None:
+    """Terrain height, m, at each lat, lon, from the finest zoom whose tiles
+    stay within MAX_HEIGHT_TILES; None when no tile could be had"""
+    zoom = MAX_ZOOM
+    tiles = _tile_range(lats.ravel(), lons.ravel(), zoom)
+    while zoom > MIN_ZOOM and _count(tiles) > MAX_HEIGHT_TILES:
+        zoom -= 1
+        tiles = _tile_range(lats.ravel(), lons.ravel(), zoom)
+    mosaic = _mosaic(zoom, tiles)
+    if mosaic is None:
+        return None
+    return _sample(mosaic, zoom, tiles, lats, lons)

@@ -2,6 +2,7 @@
 the runway and its glidepath, and the landing's events, inlined into the
 viewer with three.js so the page needs no network."""
 
+import base64
 import bisect
 import json
 import math
@@ -9,6 +10,9 @@ import os
 from pathlib import Path
 from statistics import median
 
+import numpy as np
+
+from ..core import terrain
 from ..core.apt import parse_airport_data
 from ..core.cifp import leg_from_row
 from ..core.xplane import XPlanePaths
@@ -55,6 +59,17 @@ EST_GS_DEG = 3.0
 # The ideal landing's Vapp without a logged one: the flown IAS between these
 # heights above the runway, ft
 EST_VAPP_FROM_FT, EST_VAPP_TO_FT = 1000, 100
+# Terrain round the approach: from this far before the threshold to this far
+# past the runway end, this far either side, on this grid, m
+TERRAIN_BEFORE_M, TERRAIN_AFTER_M, TERRAIN_SIDE_M, TERRAIN_STEP_M = 27_800, 5_600, 4_600, 80
+# Ground round the runway is held this far below it so the runway draws on
+# top, m, inside a strip this far beyond its sides and ends, blending out to
+# the terrain over TERRAIN_BLEND_M
+RUNWAY_BED_M, RUNWAY_MARGIN_SIDE_M, RUNWAY_MARGIN_END_M, TERRAIN_BLEND_M = 0.4, 60, 300, 400
+# The terrain eases back to the flat ground beyond it over this much of its edge, m
+TERRAIN_EDGE_M = 1_500
+# Heights are sent in this many m per step, as 16 bit integers
+TERRAIN_UNIT_M = 0.5
 # Ideal landing values the viewer uses
 IDEAL_KEYS = ("t", "x_m", "y_m", "h_ft", "pitch", "bank", "hdg_rel", "ias_kt", "vs_fpm", "g", "thr1")
 
@@ -185,11 +200,12 @@ def _events(samples: list[dict]) -> list[dict]:
 
 
 def replay_data(
-    paths: XPlanePaths, recording: LandingRecording, icaos: list[str], vapp_kt=None, wind=None
+    paths: XPlanePaths, recording: LandingRecording, icaos: list[str], vapp_kt=None, wind=None, terrain=True
 ) -> dict | None:
     """The viewer's data for a recording on a runway of the first of icaos it
     landed on; None when it touched down on none of them. wind is the
-    touchdown's (headwind, crosswind from the right) in kt"""
+    touchdown's (headwind, crosswind from the right) in kt; terrain=False
+    leaves the terrain out"""
     samples = recording.samples
     contact = next(
         (s for s in samples if any((v or 0) > STRUT_CONTACT_M for v in (s.strut0, s.strut1, s.strut2))),
@@ -323,6 +339,15 @@ def replay_data(
             "loc_dev_dots": s.loc_dev_dots,
         })
 
+    ground_msl = [alt_m[i] - agl_m[i] for i in range(len(samples))]
+    grid = None if not terrain else _terrain(
+        end, rwy_hdg, length_m, end.width_m,
+        np.array([s.lat for s in samples]), np.array([s.lon for s in samples]), np.array(ground_msl),
+        np.array([px for px, _ in profile]) if profile else None,
+        np.array([pz for _, pz in profile]) if profile else None,
+        surface(0),
+    )
+
     aim, tdz = _markings(length_m)
     gs_deg, tch_ft = None, None
     ils = _ils(paths, icao, end.name)
@@ -360,6 +385,54 @@ def replay_data(
             (s["t"] for s in out if any(s["on_ground"][k] for k, name in enumerate(GEAR) if name != "N")), None
         ),
         "ideal": _ideal(out, gs_deg, tch_ft, vapp_kt, wind),
+        "terrain": grid,
+    }
+
+
+def _terrain(end, rwy_hdg, length_m, width_m, lats, lons, ground_msl, profile_x, profile_z, level_m) -> dict | None:
+    """Heights round the approach in the viewer's frame, m above the runway:
+    the open elevation tiles shifted to agree with X-Plane's ground under the
+    flown path, the runway's bed levelled; None without tiles"""
+    xs = np.arange(-TERRAIN_BEFORE_M, length_m + TERRAIN_AFTER_M + TERRAIN_STEP_M, TERRAIN_STEP_M, dtype=float)
+    zs = np.arange(-TERRAIN_SIDE_M, TERRAIN_SIDE_M + TERRAIN_STEP_M, TERRAIN_STEP_M, dtype=float)
+    gx, gz = np.meshgrid(xs, zs)
+    # Runway frame to lat/lon, flat earth from the runway end
+    hdg = math.radians(rwy_hdg)
+    along = gx + end.displaced_m
+    north = along * math.cos(hdg) - gz * math.sin(hdg)
+    east = along * math.sin(hdg) + gz * math.cos(hdg)
+    m_per_deg = 111_320
+    lat = end.lat + north / m_per_deg
+    lon = end.lon + east / (m_per_deg * math.cos(math.radians(end.lat)))
+    tiles = terrain.heights(np.concatenate([lat.ravel(), lats]), np.concatenate([lon.ravel(), lons]))
+    if tiles is None:
+        return None
+    # The tiles give the sea bed; the sea's surface is what shows
+    tiles = np.maximum(tiles, 0.0)
+    dem, under_path = tiles[: lat.size].reshape(lat.shape), tiles[lat.size :]
+    shift = float(np.median(ground_msl - under_path))
+    # Relative to the runway surface as the aircraft's heights are
+    surface = np.interp(gx, profile_x, profile_z) if profile_x is not None else level_m
+    h = dem + shift - surface
+
+    # Runway bed, levelled and blended out
+    out_x = np.maximum(0, np.maximum(-RUNWAY_MARGIN_END_M - gx, gx - length_m - RUNWAY_MARGIN_END_M))
+    out_z = np.maximum(0, np.abs(gz) - width_m / 2 - RUNWAY_MARGIN_SIDE_M)
+    w = np.clip(np.hypot(out_x, out_z) / TERRAIN_BLEND_M, 0, 1)
+    w = w * w * (3 - 2 * w)
+    h = -RUNWAY_BED_M + (h + RUNWAY_BED_M) * w
+    # Eased back to the flat ground at the edges
+    edge = np.minimum.reduce([gx - xs[0], xs[-1] - gx, gz - zs[0], zs[-1] - gz]) / TERRAIN_EDGE_M
+    e = np.clip(edge, 0, 1)
+    h = h * (e * e * (3 - 2 * e))
+
+    q = np.clip(np.round(h / TERRAIN_UNIT_M), -32768, 32767).astype("<i2")
+    return {
+        "x0": float(xs[0]), "z0": float(zs[0]), "step": TERRAIN_STEP_M, "nx": len(xs), "nz": len(zs),
+        "unit": TERRAIN_UNIT_M, "shift_m": round(shift, 1),
+        # Where the tiles are at sea level, by cell, to draw as water
+        "sea": base64.b64encode(np.packbits((dem <= 0.0).ravel())).decode(),
+        "h": base64.b64encode(q.tobytes()).decode(),
     }
 
 

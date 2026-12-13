@@ -241,6 +241,27 @@ CONTACTS.sort((a, b) => a.t - b.t);
 const FIRST_TD = CONTACTS.length ? CONTACTS[0].t : null;
 const FIRST_MAIN = (CONTACTS.find(c => GEAR[c.k] !== "N") || {}).t ?? null;
 
+// Terrain round the approach, m above the runway on a grid; none when the app
+// couldn't get elevation tiles, and the ground is then flat
+const TER = DATA.terrain || null;
+const fromB64 = b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0));
+const TER_H = TER ? Float32Array.from(new Int16Array(fromB64(TER.h).buffer), v => v * TER.unit) : null;
+const TER_SEA = TER ? (() => {
+  const bits = fromB64(TER.sea), out = new Uint8Array(TER.nx * TER.nz);
+  for (let n = 0; n < out.length; n++) out[n] = (bits[n >> 3] >> (7 - (n & 7))) & 1;
+  return out;
+})() : null;
+// Terrain height at x along the runway and z across it, 0 beyond the grid
+function terrainAt(x, z) {
+  if (!TER) return 0;
+  const fi = (x - TER.x0) / TER.step, fj = (z - TER.z0) / TER.step;
+  if (fi < 0 || fj < 0 || fi > TER.nx - 1 || fj > TER.nz - 1) return 0;
+  const i = Math.min(Math.floor(fi), TER.nx - 2), j = Math.min(Math.floor(fj), TER.nz - 2);
+  const u = fi - i, v = fj - j, n = j * TER.nx + i;
+  const a = TER_H[n], b = TER_H[n + 1], c = TER_H[n + TER.nx], d = TER_H[n + TER.nx + 1];
+  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+}
+
 // ---------- three.js scene: X along the runway, Y up, Z right of the centreline ----------
 const view = document.getElementById("view");
 const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
@@ -417,6 +438,51 @@ const sky = (() => {
   ground.renderOrder = -3;
   ground.receiveShadow = true;
   scene.add(ground);
+
+  // Terrain: the same fields, shaped, writing depth so hills hide what's behind
+  // them; drawn after the flat ground and before the runway, which lies above its bed
+  if (TER) {
+    const { nx, nz, x0, z0, step } = TER, count = nx * nz;
+    const pos = new Float32Array(count * 3), uv = new Float32Array(count * 2), sea = new Float32Array(count);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const n = j * nx + i, X = x0 + i * step, Z = z0 + j * step;
+      pos.set([X, TER_H[n], Z], n * 3);
+      // As the flat ground's, so the fields carry on across its edge
+      uv.set([(X - RW.length_m / 2 + SIZE_M / 2) / SIZE_M, (SIZE_M / 2 - Z) / SIZE_M], n * 2);
+      sea[n] = TER_SEA[n];
+    }
+    const idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
+    let k = 0;
+    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+      idx.set([a, c, b, b, c, d], k);
+      k += 6;
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geom.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    geom.setAttribute("sea", new THREE.BufferAttribute(sea, 1));
+    geom.setIndex(new THREE.BufferAttribute(idx, 1));
+    geom.computeVertexNormals();
+    const tmat = mat.clone();
+    tmat.depthWrite = true;
+    tmat.customProgramCacheKey = () => "terrain";
+    tmat.onBeforeCompile = shader => {
+      mat.onBeforeCompile(shader);
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float sea;\nvarying float vSea;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSea = sea;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vSea;")
+        .replace("diffuseColor.rgb *= mix(1.0, fine, 0.55) * mix(1.0, broad, 0.35);",
+          "diffuseColor.rgb *= mix(1.0, fine, 0.55) * mix(1.0, broad, 0.35);\n"
+          + "        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.42, 0.56) * mix(1.0, broad, 0.15), vSea);");
+    };
+    const mesh = new THREE.Mesh(geom, tmat);
+    mesh.renderOrder = -2.5;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
 }
 
 // Flat rectangle on the ground from x0..x1 along the runway and z0..z1 across it.
@@ -523,7 +589,7 @@ const [pathMesh, curtainMesh] = (() => {
     const wheels = Math.min(...MAINS.map(k => wheelZAt(i, k) + STRUT[k][i]));
     const x = C.x[i], y = Math.max(0.08, wheels), z = C.y[i];
     rib.set([x, y, z - 1.2, x, y, z + 1.2], i * 6);
-    cur.set([x, y, z, x, 0, z], i * 6);
+    cur.set([x, y, z, x, terrainAt(x, z), z], i * 6);
     const c = vsColour(i);
     colours.set([c.r, c.g, c.b, c.r, c.g, c.b], i * 6);
     if (i < N - 1) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
@@ -833,6 +899,11 @@ function updateCamera(st) {
     camera.position.add(acPos.clone().sub(controls.target));
     controls.target.copy(acPos);
     controls.update();
+  }
+  // Fixed cameras stay above the terrain, so a hill never hides the aircraft from inside
+  if (camMode !== "free") {
+    const floor = terrainAt(camera.position.x, camera.position.z) + 3;
+    if (camera.position.y < floor) { camera.position.y = floor; camera.lookAt(acPos); }
   }
   if (camera.fov !== fov && camMode !== "free") { camera.fov = fov; camera.updateProjectionMatrix(); }
 }

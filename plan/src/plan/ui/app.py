@@ -244,7 +244,16 @@ class UI:
             with ui.row().classes("w-full items-center px-3 py-1"):
                 ui.label("Landing replay").classes("text-h6 flex-1")
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
-            ui.element("iframe").props(f'src="/replay/{flight_id}"').classes("w-full flex-1").style("border: 0")
+            # A loader until the page arrives: the first replay at an airport
+            # waits for its terrain tiles
+            with ui.element("div").classes("w-full flex-1 relative"):
+                with ui.column().classes("absolute-center items-center gap-2") as loader:
+                    ui.spinner(size="lg")
+                    ui.label("Loading replay…").classes("text-grey-6")
+                    ui.label("The first replay at an airport fetches its terrain").classes("text-caption text-grey-6")
+                frame = ui.element("iframe").props(f'src="/replay/{flight_id}"').classes("absolute-full")
+                frame.style("border: 0; width: 100%; height: 100%")
+                frame.on("load", lambda: loader.set_visibility(False))
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -263,7 +272,8 @@ class UI:
 
     def replay_json(self, flight_id: int, approach: int | None = None):
         """A landing's replay data, for flying it as another replay's ghost"""
-        data = self._replay_data(flight_id, approach)
+        # Flown as a ghost, it needs no terrain of its own
+        data = self._replay_data(flight_id, approach, terrain=False)
         if isinstance(data, str):
             return JSONResponse({"error": data}, status_code=404)
         return JSONResponse(data)
@@ -282,7 +292,7 @@ class UI:
             parts.append(f"{abs(touchdown.vs_fpm):.0f} fpm")
         return " · ".join(filter(None, parts))
 
-    def _replay_data(self, flight_id: int, approach: int | None) -> dict | str:
+    def _replay_data(self, flight_id: int, approach: int | None, terrain: bool = True) -> dict | str:
         """The viewer's data for a flight's landing, or why there is none"""
         store = self._flight_log.store
         flight, found = store.flight(flight_id), store.landing(flight_id, approach)
@@ -295,7 +305,7 @@ class UI:
         wind = None
         if touchdown and touchdown.wind_head_kt is not None:
             wind = (touchdown.wind_head_kt, touchdown.wind_cross_kt)
-        data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind)
+        data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind, terrain)
         if data is None:
             return "This landing was on no runway the app knows"
         if touchdown:
