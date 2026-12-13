@@ -53,6 +53,9 @@
   #hud .k { color: #8a94a0; }
   .ok { color: #4cd964; } .warn { color: #ffb340; } .bad { color: #ff5a52; }
   #hud .v { text-align: right; font-variant-numeric: tabular-nums; }
+  /* Fixed width, cut short, so a changing value doesn't resize the panel */
+  #hud .trunc { display: inline-block; width: 14ch; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; vertical-align: bottom; }
   #hud .ev { grid-column: 1 / 3; margin-top: 4px; color: #ffd24d; }
   #hud .gear { grid-column: 1 / 3; margin-top: 6px; display: grid; grid-template-columns: repeat(3, 26px);
     gap: 2px 6px; text-align: center; }
@@ -1073,7 +1076,7 @@ function drawHud(st) {
     ["Crab", signed(st.hdg, 1) + "°"], ["g", graded(fmt(st.g, 2), g("g"))],
     ["Flaps", graded(["0", "1", "2", "3", "FULL"][Math.round(THREE.MathUtils.clamp(st.flap, 0, 4))], g("flap"))],
     ["Spoilers", fmt(st.sb * 100) + " %"],
-    ["Thrust", graded(thrustText(st), g("thrust"))],
+    ["Thrust", `<span class="trunc" title="${thrustText(st)}">${graded(thrustText(st), g("thrust"))}</span>`],
   ].filter(Boolean);
   hud.innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("")
     + gearIndicator(st, ph)
