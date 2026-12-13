@@ -59,10 +59,10 @@ def _route(flight: Flight, board) -> str:
     return text
 
 
-def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select):
-    """A select box, then two lines: flight and route with the landing score
-    and whether its last approach was stable, then when, how long, trip fuel
-    and missed checklist items"""
+def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select, replay=None):
+    """A select box, then two lines: flight and route with the landing score,
+    whether its last approach was stable and a replay button when it has one,
+    then when, how long, trip fuel and missed checklist items"""
     flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         # Ticking the box doesn't open the flight
@@ -84,6 +84,11 @@ def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select)
                     ui.label(f"{row.score}/100").style(
                         f"color: {PART_COLOURS.get(share_grade(row.score, 100), 'inherit')}"
                     )
+                if replay:
+                    # Opens the replay without opening the flight
+                    ui.button(icon="3d_rotation").props("flat round dense size=sm").on(
+                        "click.stop", replay
+                    ).tooltip("Landing replay")
             with ui.row().classes("w-full items-baseline no-wrap gap-2 text-grey-6"):
                 ui.label(
                     " · ".join([
@@ -182,6 +187,9 @@ class FlightLogDialog:
                             row, self._board,
                             lambda i=row.flight.id: self._detail(self._store.flight(i), dialog),
                             selected, select,
+                            (lambda i=row.flight.id: self._replay(i))
+                            if self._replay and self._store.has_landing(row.flight.id)
+                            else None,
                         )
 
             def turn(page):
