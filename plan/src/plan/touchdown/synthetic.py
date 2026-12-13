@@ -242,6 +242,10 @@ def simulate():
     return samples, [{"t": tt, "label": label} for label, tt in order]
 
 
+# ToLiss's thrust lever detents as the sim reports them: idle, CL, MCT
+TOLISS_DETENTS = (0.309, 0.686, 0.849)
+
+
 @cache
 def _simulated():
     return simulate()
@@ -259,11 +263,7 @@ def recording_on(end, other, elevation_ft: float) -> LandingRecording:
         x, y = s["x_m"] + end.displaced_m, s["y_m"]
         north = x * math.cos(hdg) - y * math.sin(hdg)
         east = x * math.sin(hdg) + y * math.cos(hdg)
-        thr = s["thr1"]
-        # The viewer's scale: forward is the lever ratio, reverse the lever
-        # past REV IDLE with the reversers deployed
-        reverse = thr < 0
-        lever = (-thr - 0.15) / 0.85 if reverse else thr
+        lever = _lever(s["thr1"])
         strut = s["strut_m"]
         out.append(LandingSample(
             t=s["t"],
@@ -283,15 +283,27 @@ def recording_on(end, other, elevation_ft: float) -> LandingRecording:
             spoiler_l=s["speedbrake"],
             spoiler_r=s["speedbrake"],
             speedbrake_lever=-0.5,
-            thr1=round(max(0.0, lever), 3),
-            thr2=round(max(0.0, lever), 3),
-            rev1=1.0 if reverse else 0.0,
-            rev2=1.0 if reverse else 0.0,
+            thr1=lever,
+            thr2=lever,
             ap=s["ap"],
             gear_lever=1,
             gear_ind_n=2, gear_ind_l=2, gear_ind_r=2,
             door_n=0.0, door_l=0.0, door_r=0.0,
             strut0=strut[0], strut1=strut[1], strut2=strut[2],
         ))
-    # No thrust detents: the lever ratio is then shown as it is
-    return LandingRecording(samples=out)
+    idle, cl, mct = TOLISS_DETENTS
+    return LandingRecording(samples=out, thr_idle=idle, thr_cl=cl, thr_mct=mct)
+
+
+def _lever(thr: float) -> float:
+    """The viewer's -1..1 thrust as ToLiss's lever ratio: reverse below the
+    idle detent down to 0 at MAX REV, forward through its detents"""
+    idle, cl, mct = TOLISS_DETENTS
+    if thr < 0:
+        amount = (-thr - 0.15) / 0.85
+        return round(min(idle - 0.011, idle * (1 - amount)), 3)
+    if thr <= 0.56:
+        return round(idle + (cl - idle) * thr / 0.56, 3)
+    if thr <= 0.78:
+        return round(cl + (mct - cl) * (thr - 0.56) / 0.22, 3)
+    return round(mct + (1 - mct) * (thr - 0.78) / 0.22, 3)

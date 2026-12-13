@@ -54,11 +54,9 @@ class LandingSample:
     spoiler_l: float | None = None
     spoiler_r: float | None = None
     speedbrake_lever: float | None = None
-    # Thrust lever ratio, 0 idle to 1 TOGA, and reverser deployment, 0..1
+    # Thrust lever ratio, 0 MAX REV, then idle, CL, MCT at ToLiss's detents, 1 TOGA
     thr1: float | None = None
     thr2: float | None = None
-    rev1: float | None = None
-    rev2: float | None = None
     ap: int | None = None
     # Gear lever, 1 down; indicators 0 up, 1 in transit, 2 down and locked;
     # doors non zero while open
@@ -164,7 +162,6 @@ class LandingRecorder:
             return None
         elevation, gs, flap = read(drefs.ELEVATION_DREF), read(drefs.GROUNDSPEED_DREF), read(drefs.FLAP_LEVER_DREF)
         thr = [read(d) for d in drefs.THROTTLE_DREFS]
-        rev = [read(d) for d in drefs.REVERSER_DREFS]
         ind = [read(d) for d in approach_drefs.GEAR_IND_DREFS]
         door = [read(d) for d in drefs.GEAR_DOOR_DREFS]
         strut = [read(d) for d in drefs.STRUT_DREFS]
@@ -188,7 +185,7 @@ class LandingRecorder:
             spoiler_l=read(drefs.SPOILER_DREFS[0]),
             spoiler_r=read(drefs.SPOILER_DREFS[1]),
             speedbrake_lever=read(drefs.SPEEDBRAKE_LEVER_DREF),
-            thr1=thr[0], thr2=thr[1], rev1=rev[0], rev2=rev[1],
+            thr1=thr[0], thr2=thr[1],
             ap=None if all(a is None for a in aps) else int(any(aps)),
             gear_lever=_int(read(approach_drefs.GEAR_LEVER_DREF)),
             gear_ind_n=_int(ind[0]), gear_ind_l=_int(ind[1]), gear_ind_r=_int(ind[2]),

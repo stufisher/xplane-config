@@ -21,14 +21,11 @@ SPEEDBRAKE_LEVER_DREF = "sim/cockpit2/controls/speedbrake_ratio,2,10"
 # ToLiss's animation of one spoiler panel per wing, ground spoilers included;
 # which wing each is and the units are unverified
 SPOILER_DREFS = ["anim/spoiler/1,2,10", "anim/spoiler/6,2,10"]
-# Thrust levers per engine, 0 idle to 1 TOGA, and each reverser's deployment
+# Thrust levers per engine; ToLiss puts reverse below the idle detent, 0 being
+# MAX REV
 THROTTLE_DREFS = [
     "sim/cockpit2/engine/actuators/throttle_ratio[0],3,10",
     "sim/cockpit2/engine/actuators/throttle_ratio[1],3,10",
-]
-REVERSER_DREFS = [
-    "sim/flightmodel2/engines/thrust_reverser_deploy_ratio[0],2,10",
-    "sim/flightmodel2/engines/thrust_reverser_deploy_ratio[1],2,10",
 ]
 # ToLiss's detent positions on the thrust lever ratio, read once per landing;
 # the same keys as the checklist's thrust checks
@@ -63,7 +60,6 @@ SUBSCRIPTIONS = [
     SPEEDBRAKE_LEVER_DREF,
     *SPOILER_DREFS,
     *THROTTLE_DREFS,
-    *REVERSER_DREFS,
     *DETENT_DREFS.values(),
     *AP_DREFS,
     *approach_drefs.GEAR_IND_DREFS,

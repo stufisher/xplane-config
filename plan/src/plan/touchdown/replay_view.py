@@ -40,8 +40,8 @@ PROFILE_BIN_M = 50
 # The viewer's thrust scale: 0 IDLE, CL and FLX/MCT detents, 1 TOGA, negative
 # reverse down to -1 MAX REV
 SCALE_CL, SCALE_MCT, SCALE_REV_IDLE = 0.56, 0.78, 0.15
-# A reverser counts as deployed past this, 0..1
-REV_DEPLOYED = 0.05
+# A lever this far below the idle detent is in reverse, ratio
+DETENT_TOLERANCE = 0.01
 # A flare is pitch rising faster than this, deg/s over 1 s, below this
 # height above the threshold, ft
 FLARE_RATE = 0.8
@@ -117,14 +117,14 @@ def _filled(samples: list[LandingSample], name: str, default=0.0) -> list:
     return out
 
 
-def _thrust(lever, reverser, detents) -> float:
-    """Lever ratio and reverser deployment on the viewer's -1..1 scale, the
-    forward range mapped through ToLiss's detents when known"""
-    if reverser > REV_DEPLOYED:
-        return -reverser * (SCALE_REV_IDLE + (1 - SCALE_REV_IDLE) * lever)
+def _thrust(lever, detents) -> float:
+    """Lever ratio on the viewer's -1..1 scale through ToLiss's detents, as it
+    is without them. ToLiss puts reverse below its idle detent, 0 being MAX REV"""
     idle, cl, mct = detents
-    if None in (idle, cl, mct) or not idle < cl < mct < 1:
+    if None in (idle, cl, mct) or not 0 < idle < cl < mct < 1:
         return lever
+    if lever < idle - DETENT_TOLERANCE:
+        return -(SCALE_REV_IDLE + (1 - SCALE_REV_IDLE) * (idle - lever) / idle)
     if lever <= cl:
         return SCALE_CL * max(0.0, lever - idle) / (cl - idle)
     if lever <= mct:
@@ -260,7 +260,7 @@ def replay_data(
     detents = (recording.thr_idle, recording.thr_cl, recording.thr_mct)
     columns = {
         name: _filled(samples, name)
-        for name in ("ias_kt", "gs_kt", "vs_fpm", "g", "flap", "thr1", "thr2", "rev1", "rev2", "ap",
+        for name in ("ias_kt", "gs_kt", "vs_fpm", "g", "flap", "thr1", "thr2", "ap",
                      "gear_lever", "gear_ind_n", "gear_ind_l", "gear_ind_r", "door_n", "door_l", "door_r")
     }
     columns["g"] = _filled(samples, "g", 1.0)
@@ -268,8 +268,9 @@ def replay_data(
     for name in ("gear_ind_n", "gear_ind_l", "gear_ind_r"):
         columns[name] = _filled(samples, name, 2)
     # Spoiler panels, scaled to their peak as their units are unverified; the
-    # lever's deployment without them
-    panels = [max((v or 0.0) for v in (s.spoiler_l, s.spoiler_r)) for s in samples]
+    # lower wing's, as a panel also moves alone for roll; the lever's
+    # deployment without them
+    panels = [min((v or 0.0) for v in (s.spoiler_l, s.spoiler_r)) for s in samples]
     peak = max(panels, default=0.0)
     has_panels = any(s.spoiler_l is not None or s.spoiler_r is not None for s in samples)
     speedbrake = [
@@ -305,8 +306,8 @@ def replay_data(
             "gear_ind": ind,
             "gear_door": [c["door_n"], c["door_l"], c["door_r"]],
             "speedbrake": round(speedbrake[i], 3),
-            "thr1": round(_thrust(c["thr1"], c["rev1"], detents), 3),
-            "thr2": round(_thrust(c["thr2"], c["rev2"], detents), 3),
+            "thr1": round(_thrust(c["thr1"], detents), 3),
+            "thr2": round(_thrust(c["thr2"], detents), 3),
             "ap": int(bool(c["ap"])),
             "on_ground": on_ground,
             "strut_m": [round(v, 3) for v in strut],
