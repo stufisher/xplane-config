@@ -28,11 +28,14 @@ class LandingScore:
         generator: Generator,
         metar: Callable,
         divert_icao: Callable[[], str | None],
+        replay: Callable[[], None] | None = None,
     ):
         self._plan = plan
         self._generator = generator
         self._metar = metar
         self._divert_icao = divert_icao
+        # Opens the last landing's replay
+        self._replay = replay
         self.last: Touchdown | None = None
         self.previous: Touchdown | None = None
         # Gates of the approach being flown, and of the last landing's
@@ -123,6 +126,8 @@ class LandingScore:
                     landing_detail_html(touchdown, self.previous, self.last_gates), sanitize=False
                 )
                 with ui.row().classes("w-full justify-end"):
+                    if self._replay:
+                        ui.button("Replay", icon="3d_rotation", on_click=self._replay).props("flat")
                     ui.button("Close", on_click=dialog.close).props("flat")
                 if close_after:
                     ui.timer(close_after, dialog.close, once=True)

@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Landing replay</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #14171b; color: #d8dde3;
+    font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display: grid; grid-template-rows: auto auto minmax(200px, 1fr) 0; height: 100vh; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px;
+    background: #1c2026; border-bottom: 1px solid #2b3138; }
+  .group { display: flex; gap: 2px; align-items: center; margin-right: 10px; }
+  .group > span { color: #8a94a0; margin-right: 4px; }
+  button { background: #2a3038; color: #d8dde3; border: 1px solid #3a424c; border-radius: 4px;
+    padding: 3px 9px; font: inherit; cursor: pointer; }
+  button:hover { background: #343b45; }
+  button.on { background: #3d6fb3; border-color: #5b8bd0; color: #fff; }
+  #play { min-width: 70px; }
+  .popBtn { width: 28px; padding: 3px 0; font-weight: 600; }
+  #optBtn { margin-left: auto; }
+  .pop { position: fixed; z-index: 10; display: none; background: #1c2026;
+    border: 1px solid #3a424c; border-radius: 6px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
+  .pop.open { display: block; }
+  #options .row { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-bottom: 8px; max-width: 460px; }
+  #options .row > span { color: #8a94a0; min-width: 48px; }
+  #options .checks { display: grid; gap: 4px; }
+  #help table { border-collapse: collapse; }
+  #help td { padding: 2px 8px 2px 0; vertical-align: top; }
+  #help td:first-child { color: #ffd24d; white-space: nowrap; }
+  label { color: #aeb7c2; cursor: pointer; user-select: none; }
+  #scrubRow { padding: 4px 10px 6px; background: #1c2026; border-bottom: 1px solid #2b3138; }
+  #scrubber { width: 100%; height: 60px; display: block; cursor: pointer; }
+  #view { position: relative; overflow: hidden; }
+  #view canvas { display: block; width: 100%; height: 100%; }
+  .panel { position: absolute; background: rgba(16, 19, 23, 0.78); border: 1px solid #333b45;
+    border-radius: 6px; padding: 8px 10px; pointer-events: none;
+    font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #hud { left: 10px; top: 10px; display: grid; grid-template-columns: auto auto; gap: 1px 12px; }
+  #hud .k { color: #8a94a0; }
+  #hud .v { text-align: right; font-variant-numeric: tabular-nums; }
+  #hud .ev { grid-column: 1 / 3; margin-top: 4px; color: #ffd24d; }
+  #hud .gear { grid-column: 1 / 3; margin-top: 6px; display: grid; grid-template-columns: repeat(3, 26px);
+    gap: 2px 6px; text-align: center; }
+  #hud .gear .down { color: #4cd964; font-size: 15px; line-height: 15px; }
+  #hud .gear .off { visibility: hidden; }
+  .lamp { border: 1px solid #444; border-radius: 3px; color: #666; }
+  .lamp.lit { color: #111; background: #4cd964; border-color: #4cd964; }
+  #summary { right: 10px; top: 10px; min-width: 230px; }
+  #summary h3 { margin: 0 0 4px; font: 600 12px system-ui, sans-serif; color: #aeb7c2; }
+  #summary div { white-space: pre; }
+  #charts { border-top: 1px solid #2b3138; }
+  #charts { width: 100%; height: 100%; display: block; cursor: crosshair; background: #101317; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="bar">
+    <button id="play">▶ Play</button>
+    <button id="optBtn" class="popBtn" title="Speed and display options">⚙</button>
+    <button id="helpBtn" class="popBtn" title="Help">?</button>
+  </div>
+  <div id="scrubRow">
+    <canvas id="scrubber"></canvas>
+  </div>
+  <div id="view">
+    <div id="hud" class="panel"></div>
+    <div id="summary" class="panel"></div>
+  </div>
+  <canvas id="charts"></canvas>
+</div>
+<div id="options" class="pop">
+  <div class="row" id="cams"><span>Camera</span></div>
+  <div class="row" id="speeds"><span>Speed</span></div>
+  <div class="checks">
+    <label><input type="checkbox" id="tPath" checked> flown path</label>
+    <label><input type="checkbox" id="tCurtain" checked> curtain</label>
+    <label><input type="checkbox" id="tGlide" checked> glidepath</label>
+  </div>
+  <div class="row" id="spans" style="margin: 8px 0 0"><span>Charts</span></div>
+</div>
+<div id="help" class="pop"><table>
+  <tr><td>Space</td><td>play / pause</td></tr>
+  <tr><td>← / →</td><td>step one sample</td></tr>
+  <tr><td>Shift + ← / →</td><td>step 1 s</td></tr>
+  <tr><td>Click / drag</td><td>on the scrubber or a chart: seek</td></tr>
+  <tr><td>Event label or tick</td><td>jump to 3 s before the event</td></tr>
+  <tr><td>1 – 5</td><td>camera: chase, tower, side, gear close-up, free orbit</td></tr>
+  <tr><td>Wheel</td><td>zoom the camera</td></tr>
+  <tr><td>Drag</td><td>orbit (free orbit camera)</td></tr>
+  <tr><td>?</td><td>show / hide this help</td></tr>
+</table></div>
+
+<script>/*__THREE__*/</script>
+<script>const DATA = /*__DATA__*/;</script>
+<script>
+"use strict";
+
+// ---------- data ----------
+const FT = 0.3048, D2R = Math.PI / 180;
+const RW = DATA.runway, S = DATA.samples, N = S.length, GEAR = DATA.gear;
+const AC = Object.assign({ ref_height_m: 4.0, gear_x_m: [11.43, -1.2, -1.2], gear_y_m: [0, -3.8, 3.8] },
+  DATA.aircraft || {});
+const EVENTS = (DATA.events || []).slice().sort((a, b) => a.t - b.t);
+const col = k => Float64Array.from(S, s => s[k] ?? 0);
+const C = {
+  t: col("t"), x: col("x_m"), y: col("y_m"), h: col("h_ft"), pitch: col("pitch"), bank: col("bank"),
+  hdg: col("hdg_rel"), ias: col("ias_kt"), gs: col("gs_kt"), vs: col("vs_fpm"), g: col("g"),
+  thr1: col("thr1"), thr2: col("thr2"), sb: col("speedbrake"), gearDown: col("gear_down"), flap: col("flap"),
+};
+// Gear: per-gear indicator 0 up, 1 in transit, 2 down (gear_ind), door flags (gear_door)
+// and the lever (gear_lever, 1 down) when recorded; otherwise all follow gear_down.
+const GEAR_TRANSIT_S = 10, DOOR_TRANSIT_S = 2;
+const HAS_IND = S.some(s => Array.isArray(s.gear_ind));
+const HAS_DOOR = S.some(s => Array.isArray(s.gear_door));
+const LEVER = Float64Array.from(S, s => s.gear_lever ?? s.gear_down ?? 1);
+function rateLimit(src, transit) {
+  const out = new Float64Array(N);
+  out[0] = THREE.MathUtils.clamp(src[0], 0, 1);
+  for (let i = 1; i < N; i++) {
+    const step = (C.t[i] - C.t[i - 1]) / transit;
+    out[i] = out[i - 1] + THREE.MathUtils.clamp(src[i] - out[i - 1], -step, step);
+  }
+  return out;
+}
+// Flap surfaces follow the lever (0..4) at about this many seconds per detent.
+const FLAP_S_PER_DETENT = 7;
+const FLAP_POS = (() => {
+  const out = new Float64Array(N);
+  out[0] = C.flap[0];
+  for (let i = 1; i < N; i++) {
+    const step = (C.t[i] - C.t[i - 1]) / FLAP_S_PER_DETENT;
+    out[i] = out[i - 1] + THREE.MathUtils.clamp(C.flap[i] - out[i - 1], -step, step);
+  }
+  return out;
+})();
+// Position 0 up .. 1 down. With indicators, each swing spans the time its indicator reads 1.
+function gearPosFromInd(ind) {
+  const out = new Float64Array(N);
+  for (let i = 0; i < N; ) {
+    if (ind[i] !== 1) { out[i] = ind[i] >= 2 ? 1 : 0; i++; continue; }
+    let b = i;
+    while (b < N && ind[b] === 1) b++;
+    const from = i > 0 ? out[i - 1] : 1 - (LEVER[i] >= 0.5 ? 1 : 0);
+    const to = b < N ? (ind[b] >= 2 ? 1 : 0) : (LEVER[i] >= 0.5 ? 1 : 0);
+    const t0 = C.t[i], t1 = b < N ? C.t[b] : t0 + GEAR_TRANSIT_S;
+    for (let j = i; j < b; j++) out[j] = from + (to - from) * THREE.MathUtils.clamp((C.t[j] - t0) / (t1 - t0), 0, 1);
+    i = b;
+  }
+  return out;
+}
+const GEAR_POS = GEAR.map((_, k) => HAS_IND
+  ? gearPosFromInd(Float64Array.from(S, s => s.gear_ind?.[k] ?? 2))
+  : rateLimit(C.gearDown, GEAR_TRANSIT_S));
+// Indicator as the cockpit shows it, derived from the position when not recorded.
+const GEAR_IND = GEAR.map((_, k) => HAS_IND
+  ? Float64Array.from(S, s => s.gear_ind?.[k] ?? 2)
+  : Float64Array.from(GEAR_POS[k], v => (v >= 0.999 ? 2 : v <= 0.001 ? 0 : 1)));
+// Door flag; without one, a door is open while its leg moves.
+const DOOR_FLAG = GEAR.map((_, k) => HAS_DOOR
+  ? Float64Array.from(S, s => ((s.gear_door?.[k] ?? 0) > 0 ? 1 : 0))
+  : Float64Array.from(GEAR_IND[k], v => (v === 1 ? 1 : 0)));
+const DOOR_POS = DOOR_FLAG.map(a => rateLimit(a, DOOR_TRANSIT_S));
+const STRUT = GEAR.map((_, k) => Float64Array.from(S, s => s.strut_m[k]));
+const GND = GEAR.map((_, k) => Uint8Array.from(S, s => s.on_ground[k]));
+const T0 = C.t[0], T1 = C.t[N - 1];
+// VS colour bands for the path, fpm of descent.
+const VS_GREEN = 600, VS_AMBER = 1000;
+
+function locate(t) {
+  if (t <= T0) return [0, 0];
+  if (t >= T1) return [N - 1, 0];
+  let lo = 0, hi = N - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (C.t[m] <= t) lo = m; else hi = m; }
+  return [lo, (t - C.t[lo]) / (C.t[hi] - C.t[lo])];
+}
+const lerp = (a, i, f) => (f && i < N - 1 ? a[i] + (a[i + 1] - a[i]) * f : a[i]);
+function lerpAngle(a, i, f) {
+  if (!f || i >= N - 1) return a[i];
+  const d = ((a[i + 1] - a[i] + 540) % 360) - 180;
+  return a[i] + d * f;
+}
+function stateAt(t) {
+  const [i, f] = locate(t);
+  return {
+    t, i, f,
+    x: lerp(C.x, i, f), y: lerp(C.y, i, f), h: lerp(C.h, i, f) * FT,
+    pitch: lerp(C.pitch, i, f), bank: lerp(C.bank, i, f), hdg: lerpAngle(C.hdg, i, f),
+    ias: lerp(C.ias, i, f), gs: lerp(C.gs, i, f), vs: lerp(C.vs, i, f), g: lerp(C.g, i, f),
+    thr1: lerp(C.thr1, i, f), thr2: lerp(C.thr2, i, f), gearPos: GEAR_POS.map(a => lerp(a, i, f)),
+    door: DOOR_POS.map(a => lerp(a, i, f)), gearInd: GEAR_IND.map(a => a[i]),
+    flap: lerp(C.flap, i, f), flapPos: lerp(FLAP_POS, i, f), sb: lerp(C.sb, i, f),
+    strut: STRUT.map(a => lerp(a, i, f)), gnd: GND.map(a => a[i]),
+  };
+}
+const MAINS = GEAR.map((n, k) => (n === "N" ? -1 : k)).filter(k => k >= 0);
+
+// Uncompressed wheel bottom above the runway, m. Bank first, then pitch.
+function wheelZ(h, pitch, bank, k) {
+  const th = pitch * D2R, ph = bank * D2R, x = AC.gear_x_m[k], y = AC.gear_y_m[k], z = -AC.ref_height_m;
+  return h + x * Math.sin(th) + (z * Math.cos(ph) - y * Math.sin(ph)) * Math.cos(th);
+}
+const wheelZAt = (i, k) => wheelZ(C.h[i] * FT, C.pitch[i], C.bank[i], k);
+
+// Every 0→1 contact per gear, timed between samples from the wheel geometry.
+const CONTACTS = [];
+GEAR.forEach((name, k) => {
+  for (let i = 1; i < N; i++) {
+    if (!GND[k][i] || GND[k][i - 1]) continue;
+    const z0 = wheelZAt(i - 1, k), z1 = wheelZAt(i, k);
+    let t = C.t[i];
+    if (z0 > 0 && z1 < z0) t = C.t[i - 1] + (C.t[i] - C.t[i - 1]) * Math.min(1, z0 / (z0 - z1));
+    CONTACTS.push({ k, name, t });
+  }
+});
+CONTACTS.sort((a, b) => a.t - b.t);
+const FIRST_TD = CONTACTS.length ? CONTACTS[0].t : null;
+
+// ---------- three.js scene: X along the runway, Y up, Z right of the centreline ----------
+const view = document.getElementById("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+view.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+// Fog uses the horizon colour so the ground fades into the sky.
+const HORIZON = 0xc9dae8;
+scene.background = new THREE.Color(HORIZON);
+scene.fog = new THREE.Fog(HORIZON, 4000, 30000);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.3, 60000);
+scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x4d5a3c, 1.7));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 400 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+const SUN_OFFSET = new THREE.Vector3(-40, 150, -60);
+
+const lit = color => new THREE.MeshLambertMaterial({ color });
+
+// Deterministic random numbers, so the ground looks the same on every load.
+function prng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// Tileable fractal value noise, size×size values in 0..1.
+function tileNoise(size, baseCells, octaves, rand) {
+  const out = new Float32Array(size * size);
+  let amp = 1, total = 0;
+  for (let o = 0, cells = baseCells; o < octaves; o++, cells *= 2, amp *= 0.5) {
+    const lat = Float32Array.from({ length: cells * cells }, rand);
+    const at = (x, y) => lat[((y + cells) % cells) * cells + ((x + cells) % cells)];
+    for (let y = 0; y < size; y++) {
+      const fy = y / size * cells, y0 = Math.floor(fy), ty = fy - y0, sy = ty * ty * (3 - 2 * ty);
+      for (let x = 0; x < size; x++) {
+        const fx = x / size * cells, x0 = Math.floor(fx), tx = fx - x0, sx = tx * tx * (3 - 2 * tx);
+        const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+        const b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+        out[y * size + x] += (a + (b - a) * sy) * amp;
+      }
+    }
+    total += amp;
+  }
+  for (let i = 0; i < out.length; i++) out[i] /= total;
+  return out;
+}
+function texture(canvas, repeat) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  if (repeat) tex.repeat.set(repeat, repeat);
+  return tex;
+}
+
+// Sky: gradient dome round the camera, hazy at the horizon, with a glow towards the sun.
+const sky = (() => {
+  const rgb = hex => new THREE.Vector3(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
+    uniforms: {
+      zenith: { value: rgb(0x3d74bd) }, mid: { value: rgb(0x8db6e3) }, horizon: { value: rgb(0xd9e6f0) },
+      sunDir: { value: SUN_OFFSET.clone().normalize() },
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 zenith, mid, horizon, sunDir;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float h = max(d.y, 0.0);
+        vec3 col = mix(horizon, mid, smoothstep(0.0, 0.18, h));
+        col = mix(col, zenith, smoothstep(0.12, 0.9, h));
+        float s = max(dot(d, normalize(sunDir)), 0.0);
+        col += vec3(1.0, 0.96, 0.88) * (pow(s, 900.0) * 1.5 + pow(s, 16.0) * 0.12);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(45000, 48, 24), mat);
+  mesh.renderOrder = -1;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+})();
+
+// Ground: a patchwork of fields (2.4 km tile) with hedgerows, times two scales of grass detail.
+{
+  const FIELD_TILE_M = 2400, DETAIL_TILE_M = 24, SIZE = 1024, rand = prng(7);
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = SIZE;
+  const c = cv.getContext("2d");
+  const palette = [["#5d7a3c", 5], ["#6a8544", 5], ["#577238", 4], ["#76904a", 3], ["#8b9552", 2],
+    ["#9c9258", 1], ["#7a6c4a", 1], ["#4f6a35", 2]];
+  const weight = palette.reduce((a, [, w]) => a + w, 0);
+  const pick = () => { let r = rand() * weight; for (const [col, w] of palette) if ((r -= w) < 0) return col; return palette[0][0]; };
+  const GRID = 6, cell = SIZE / GRID;
+  const hedges = [];
+  for (let gy = 0; gy < GRID; gy++) for (let gx = 0; gx < GRID; gx++) {
+    const x0 = gx * cell, y0 = gy * cell, n = 1 + Math.floor(rand() * 3), vertical = rand() < 0.5;
+    let at = 0;
+    for (let k = 0; k < n; k++) {
+      const share = k === n - 1 ? 1 - at : (0.25 + rand() * 0.5) * (1 - at);
+      c.fillStyle = pick();
+      if (vertical) c.fillRect(x0 + at * cell, y0, share * cell + 1, cell + 1);
+      else c.fillRect(x0, y0 + at * cell, cell + 1, share * cell + 1);
+      at += share;
+      if (k < n - 1) hedges.push(vertical ? [x0 + at * cell, y0, x0 + at * cell, y0 + cell] : [x0, y0 + at * cell, x0 + cell, y0 + at * cell]);
+    }
+    hedges.push([x0, y0, x0 + cell, y0], [x0, y0, x0, y0 + cell]);
+  }
+  c.strokeStyle = "#3e5230";
+  c.lineWidth = 2.5;
+  for (const [ax, ay, bx, by] of hedges) { c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); }
+  // Trees along some hedgerows.
+  c.fillStyle = "#34472a";
+  for (const [ax, ay, bx, by] of hedges) {
+    if (rand() < 0.5) continue;
+    for (let u = 0; u < 1; u += 0.03 + rand() * 0.05) c.fillRect(ax + (bx - ax) * u - 2, ay + (by - ay) * u - 2, 4, 4);
+  }
+  // Mottle every field.
+  const img = c.getImageData(0, 0, SIZE, SIZE), px = img.data, mott = tileNoise(SIZE, 8, 5, rand);
+  for (let i = 0; i < mott.length; i++) {
+    const m = 0.8 + mott[i] * 0.4;
+    px[i * 4] *= m; px[i * 4 + 1] *= m; px[i * 4 + 2] *= m;
+  }
+  c.putImageData(img, 0, 0);
+  const fields = texture(cv);
+  fields.colorSpace = THREE.SRGBColorSpace;
+
+  // Grass detail: grey noise around mid grey, multiplied in at two scales.
+  const DS = 256, dcv = document.createElement("canvas");
+  dcv.width = dcv.height = DS;
+  const dc = dcv.getContext("2d"), dimg = dc.createImageData(DS, DS), dn = tileNoise(DS, 4, 6, rand);
+  for (let i = 0; i < dn.length; i++) {
+    const v = 128 + (dn[i] - 0.5) * 150 + (rand() - 0.5) * 30;
+    dimg.data.set([v, v, v, 255], i * 4);
+  }
+  dc.putImageData(dimg, 0, 0);
+  const detail = texture(dcv);
+
+  const SIZE_M = 80000;
+  fields.repeat.set(SIZE_M / FIELD_TILE_M, SIZE_M / FIELD_TILE_M);
+  const mat = new THREE.MeshLambertMaterial({ map: fields });
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.detailMap = { value: detail };
+    shader.uniforms.detailScale = { value: FIELD_TILE_M / DETAIL_TILE_M };
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform sampler2D detailMap;\nuniform float detailScale;")
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        float fine = texture2D(detailMap, vMapUv * detailScale).r * 2.0;
+        float broad = texture2D(detailMap, vMapUv * detailScale * 0.093).r * 2.0;
+        diffuseColor.rgb *= mix(1.0, fine, 0.55) * mix(1.0, broad, 0.35);`);
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE_M, SIZE_M).rotateX(-Math.PI / 2), mat);
+  ground.position.set(RW.length_m / 2, -0.05, 0);
+  ground.receiveShadow = true;
+  scene.add(ground);
+}
+
+// Flat rectangle on the ground from x0..x1 along the runway and z0..z1 across it.
+function rect(x0, x1, z0, z1, mat, lift) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2), mat);
+  m.position.set((x0 + x1) / 2, lift, (z0 + z1) / 2);
+  m.receiveShadow = true;
+  scene.add(m);
+  return m;
+}
+
+// Runway and markings.
+{
+  const L = RW.length_m, W = RW.width_m, hw = W / 2;
+  const paint = lit(0xe9e9e6);
+  rect(0, L, -hw, hw, lit(0x3b3c3f), 0);
+  const MK = 0.02;
+  rect(0, L, -hw, -hw + 0.9, paint, MK);
+  rect(0, L, hw - 0.9, hw, paint, MK);
+  // Threshold bars at both ends.
+  const bars = Math.max(2, Math.round((W - 8) / 7.2));
+  for (let n = 0; n < bars; n++) {
+    const z = hw - 3 - n * 3.6;
+    for (const s of [1, -1]) {
+      rect(6, 36, s * z - 0.9, s * z + 0.9, paint, MK);
+      rect(L - 36, L - 6, s * z - 0.9, s * z + 0.9, paint, MK);
+    }
+  }
+  // Designator, read from the approach: number above the letter.
+  {
+    const cv = document.createElement("canvas");
+    cv.width = 256; cv.height = 512;
+    const c = cv.getContext("2d");
+    c.fillStyle = "#e9e9e6"; c.textAlign = "center"; c.textBaseline = "middle";
+    const m = /^(\d+)([LCR]?)$/.exec(RW.name) || [null, RW.name, ""];
+    c.font = "bold 200px sans-serif";
+    c.fillText(m[1], 128, m[2] ? 140 : 256, 240);
+    if (m[2]) c.fillText(m[2], 128, 380, 240);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const g = new THREE.PlaneGeometry(14, 28).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2);
+    const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex, transparent: true }));
+    mesh.position.set(60, MK, 0);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  // Centreline dashes.
+  for (let x = 90; x + 30 < L - 60; x += 50) rect(x, x + 30, -0.45, 0.45, paint, MK);
+  // Aiming point.
+  const ap = RW.aiming_point_m;
+  for (const s of [1, -1]) rect(ap, ap + 45, s > 0 ? 9 : -15, s > 0 ? 15 : -9, paint, MK);
+  // Touchdown zone bar pairs every 150 m, thinning out along the zone.
+  const tdzBars = [3, 3, 2, 2, 1, 1];
+  for (let n = 0; (n + 1) * 150 <= RW.tdz_m; n++) {
+    const x = (n + 1) * 150;
+    if (x > ap - 40 && x < ap + 60) continue;
+    const count = tdzBars[Math.min(n, tdzBars.length - 1)];
+    for (let j = 0; j < count; j++) {
+      const z = 10.5 + j * 3.75;
+      for (const s of [1, -1]) rect(x, x + 22.5, s * z - 1.5, s * z + 1.5, paint, MK);
+    }
+  }
+  // Approach lights: centreline row and a crossbar at 300 m.
+  const light = new THREE.MeshBasicMaterial({ color: 0xfff4d0 });
+  const box = new THREE.BoxGeometry(0.8, 0.5, 0.8);
+  for (let x = -900; x <= -30; x += 30) {
+    const b = new THREE.Mesh(box, light); b.position.set(x, 0.25, 0); scene.add(b);
+  }
+  for (let z = -15; z <= 15; z += 1.5) {
+    const b = new THREE.Mesh(box, light); b.position.set(-300, 0.25, z); scene.add(b);
+  }
+}
+
+// Glidepath: through the TCH over the threshold, down to the ground and back out;
+// none without a known angle.
+const glide = (() => {
+  if (!(RW.gs_deg > 0) || RW.tch_ft == null) return null;
+  const tan = Math.tan(RW.gs_deg * D2R), tch = RW.tch_ft * FT;
+  const pts = [new THREE.Vector3(-15000, tch + 15000 * tan, 0), new THREE.Vector3(tch / tan, 0, 0)];
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.9 }));
+  scene.add(line);
+  return line;
+})();
+
+// Flown path ribbon and a faint curtain down to the ground, coloured by V/S.
+function vsColour(i) {
+  if (GND.some(a => a[i])) return new THREE.Color(0xa0a4a8);
+  const d = -C.vs[i];
+  return new THREE.Color(d < VS_GREEN ? 0x38d058 : d <= VS_AMBER ? 0xffb020 : 0xff3b30);
+}
+const [pathMesh, curtainMesh] = (() => {
+  const rib = new Float32Array(N * 6), cur = new Float32Array(N * 6), colours = new Float32Array(N * 6);
+  const idx = [];
+  for (let i = 0; i < N; i++) {
+    const x = C.x[i], y = C.h[i] * FT, z = C.y[i];
+    rib.set([x, y, z - 1.2, x, y, z + 1.2], i * 6);
+    cur.set([x, y, z, x, 0, z], i * 6);
+    const c = vsColour(i);
+    colours.set([c.r, c.g, c.b, c.r, c.g, c.b], i * 6);
+    if (i < N - 1) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  }
+  const make = (pos, opacity) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.BufferAttribute(colours, 3));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+      vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false }));
+    scene.add(m);
+    return m;
+  };
+  return [make(rib, 0.9), make(cur, 0.16)];
+})();
+
+// ---------- mock A320, real size; origin at the reference point, nose along +X ----------
+const ac = new THREE.Group();
+const gearParts = [], doorParts = [];
+const surfaces = { flaps: [], spoilers: [], slats: [] };
+{
+  const std = (color, rough = 0.55) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.15 });
+  const white = std(0xf1f2f4), grey = std(0xc6ccd4), nacelle = std(0xdde1e6), dark = std(0x23272c, 0.8);
+  const fin = std(0x2c4f8f), strut = std(0x8a9098), tyre = std(0x1b1b1c, 0.9);
+  const add = (geom, mat, parent = ac) => {
+    const m = new THREE.Mesh(geom, mat);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  };
+  // Fuselage, 37.57 m long, ~4 m across: one lathe from tail to nose.
+  const prof = [[0, -21.07], [0.35, -21.0], [0.9, -19], [1.5, -15.5], [1.9, -11.5], [1.98, -8], [1.98, 11],
+    [1.86, 13], [1.58, 14.6], [1.08, 15.7], [0.52, 16.3], [0, 16.5]].map(([r, y]) => new THREE.Vector2(r, y));
+  add(new THREE.LatheGeometry(prof, 40).rotateZ(-Math.PI / 2), white);
+
+  // Planform in (x, span) → horizontal plate of the given thickness, span along ±Z.
+  function plate(points, thick, side, dihedral) {
+    const shape = new THREE.Shape(points.map(([x, s]) => new THREE.Vector2(x, side * s)));
+    const g = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false });
+    g.rotateX(Math.PI / 2);
+    g.rotateX(-side * dihedral * D2R);
+    return g;
+  }
+  // Movable surface: a planform quad hinged along its first two points. Angles turn it about
+  // that line (pointing right), so positive moves the part aft of the hinge down.
+  function surface(points, thick, side, yTop, mat, parent) {
+    const [a, b] = points;
+    const A = new THREE.Vector3(a[0], yTop, side * a[1]), B = new THREE.Vector3(b[0], yTop, side * b[1]);
+    const pivot = new THREE.Group();
+    pivot.position.copy(A);
+    add(plate(points, thick, side, 0).translate(-A.x, 0, -A.z), mat, pivot);
+    parent.add(pivot);
+    const axis = B.clone().sub(A).normalize();
+    if (axis.z < 0) axis.negate();
+    return { pivot, axis, base: A };
+  }
+  // Wing: span 35.8 m, ~25° quarter-chord sweep, straight inboard trailing edge, 5° dihedral.
+  // Trailing edge notched for the flaps; spoilers sit ahead of the notch.
+  const LE_TAN = Math.tan(27 * D2R);
+  const leX = s => 2.6 - s * LE_TAN;
+  const notchX = s => (s <= 6.3 ? -3.3 : -3.3 - (s - 6.3) * (2.11 / 7.2));
+  const wing = [[2.6, 0], [leX(17.9), 17.9], [-8.0, 17.9], [-6.71, 13.5], [-5.41, 13.5], [-3.3, 6.3],
+    [-3.3, 1.98], [-4.6, 1.98], [-4.6, 0]];
+  const flapQuads = [[[-3.3, 1.98], [-3.3, 6.3], [-4.6, 6.3], [-4.6, 1.98]],
+    [[-3.3, 6.3], [-5.41, 13.5], [-6.71, 13.5], [-4.6, 6.3]]];
+  const spoilerMat = std(0xaab1ba);
+  for (const side of [1, -1]) {
+    const wg = new THREE.Group();
+    wg.position.y = -1.1;
+    wg.rotation.x = -side * 5 * D2R;
+    ac.add(wg);
+    add(plate(wing, 0.35, side, 0), grey, wg);
+    for (const q of flapQuads) surfaces.flaps.push(surface(q, 0.22, side, -0.02, grey, wg));
+    for (let n = 0; n < 5; n++) {
+      const s0 = 2.2 + n * 2.12, s1 = s0 + 2.12;
+      surfaces.spoilers.push(surface([[notchX(s0) + 1.0, s0], [notchX(s1) + 1.0, s1],
+        [notchX(s1), s1], [notchX(s0), s0]], 0.06, side, 0.06, spoilerMat, wg));
+    }
+    surfaces.slats.push(surface([[leX(2.2), 2.2], [leX(17.4), 17.4], [leX(17.4) + 0.8, 17.4],
+      [leX(2.2) + 0.8, 2.2]], 0.2, side, -0.08, grey, wg));
+    // Engine under each wing.
+    const z = side * 5.75;
+    const n = add(new THREE.CylinderGeometry(0.95, 0.82, 4.4, 28).rotateZ(-Math.PI / 2), nacelle);
+    n.position.set(3.2, -2.35, z);
+    const intake = add(new THREE.CircleGeometry(0.86, 28).rotateY(Math.PI / 2), dark);
+    intake.position.set(5.41, -2.35, z);
+    const pylon = add(new THREE.BoxGeometry(3.4, 0.9, 0.3), grey);
+    pylon.position.set(1.6, -1.25, z);
+    // Tailplane: span 12.45 m.
+    const tp = add(plate([[-17.2, 0], [-20.0, 6.2], [-20.9, 6.2], [-20.9, 0]], 0.2, side, 3), grey);
+    tp.position.y = 0.35;
+  }
+  // Fin.
+  {
+    const shape = new THREE.Shape([[-14.5, 1.3], [-19.0, 7.6], [-20.6, 7.6], [-20.9, 0.4]]
+      .map(([x, y]) => new THREE.Vector2(x, y)));
+    const g = new THREE.ExtrudeGeometry(shape, { depth: 0.3, bevelEnabled: false }).translate(0, 0, -0.15);
+    add(g, fin);
+  }
+  // Gear legs: attach point, wheel radius, two wheels per leg.
+  const spec = { N: { attach: -1.8, r: 0.38, half: 0.3, w: 0.23 }, L: { attach: -1.5, r: 0.58, half: 0.45, w: 0.42 },
+    R: { attach: -1.5, r: 0.58, half: 0.45, w: 0.42 } };
+  GEAR.forEach((name, k) => {
+    const sp = spec[name] || spec.L;
+    // Pivot at the attach point; the leg hangs from it in g.
+    const pivot = new THREE.Group();
+    pivot.position.set(AC.gear_x_m[k], sp.attach, AC.gear_y_m[k]);
+    const g = new THREE.Group();
+    g.position.y = -sp.attach;
+    pivot.add(g);
+    const leg = add(new THREE.CylinderGeometry(0.13, 0.13, 1, 12), strut, g);
+    const wheels = new THREE.Group();
+    for (const s of [-1, 1]) {
+      const wh = add(new THREE.CylinderGeometry(sp.r, sp.r, sp.w, 24).rotateX(Math.PI / 2), tyre, wheels);
+      wh.position.z = s * sp.half;
+    }
+    const axle = add(new THREE.CylinderGeometry(0.07, 0.07, sp.half * 2, 8).rotateX(Math.PI / 2), strut, wheels);
+    axle.position.z = 0;
+    g.add(wheels);
+    ac.add(pivot);
+    gearParts.push({ name, pivot, leg, wheels, side: Math.sign(AC.gear_y_m[k]), ...sp });
+  });
+  // Gear doors, hinged fore-aft; each spans d (±1) across from its hinge and swings down.
+  const doorMat = std(0xe3e6ea);
+  function door(k, x, len, y, zHinge, d, w) {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, zHinge);
+    add(new THREE.BoxGeometry(len, 0.05, w).translate(0, 0, d * w / 2), doorMat, pivot);
+    ac.add(pivot);
+    doorParts.push({ k, pivot, d });
+  }
+  GEAR.forEach((name, k) => {
+    if (name === "N") {
+      for (const sd of [1, -1]) door(k, AC.gear_x_m[k] + 0.9, 2.6, -1.92, sd * 0.55, -sd, 0.5);
+    } else {
+      const sd = Math.sign(AC.gear_y_m[k]);
+      door(k, AC.gear_x_m[k], 2.0, -1.95, sd * 0.25, sd, 1.6);
+    }
+  });
+}
+scene.add(ac);
+
+function setPose(obj, st) {
+  obj.position.set(st.x, st.h, st.y);
+  obj.rotation.set(st.bank * D2R, -st.hdg * D2R, st.pitch * D2R, "YZX");
+}
+// Surface angles by flap lever position 0..4 (0, 1, 2, 3, FULL); config 1 is slats only.
+const FLAP_DEG = [0, 0, 15, 20, 40], SLAT_DEG = [0, 18, 22, 22, 27];
+const SPOILER_DEG = 50;
+function byLever(table, lever) {
+  const l = THREE.MathUtils.clamp(lever, 0, 4), i = Math.min(3, Math.floor(l));
+  return table[i] + (table[i + 1] - table[i]) * (l - i);
+}
+function setSurface(sf, deg, slide) {
+  sf.pivot.quaternion.setFromAxisAngle(sf.axis, deg * D2R);
+  sf.pivot.position.copy(sf.base);
+  sf.pivot.position.x += slide;
+}
+function updateSurfaces(st) {
+  const flap = byLever(FLAP_DEG, st.flapPos), slat = byLever(SLAT_DEG, st.flapPos);
+  // Fowler flaps run aft as they go down; slats droop and run forward.
+  for (const sf of surfaces.flaps) setSurface(sf, flap, -0.6 * flap / 40);
+  for (const sf of surfaces.slats) { sf.pivot.visible = slat > 0.5; setSurface(sf, -slat, 0.25 * slat / 27); }
+  for (const sf of surfaces.spoilers) setSurface(sf, -SPOILER_DEG * st.sb, 0);
+}
+function updateGear(st) {
+  gearParts.forEach((p, k) => {
+    // Retracting: the nose leg folds forward, the mains fold inboard.
+    const up = (1 - st.gearPos[k]) * Math.PI / 2;
+    p.pivot.visible = st.gearPos[k] > 0.02;
+    if (p.name === "N") p.pivot.rotation.set(0, 0, up);
+    else p.pivot.rotation.set(p.side * up, 0, 0);
+    const wc = -AC.ref_height_m + st.strut[k] + p.r;
+    const len = Math.max(0.05, p.attach - wc);
+    p.leg.scale.y = len;
+    p.leg.position.y = (p.attach + wc) / 2;
+    p.wheels.position.y = wc;
+  });
+  for (const d of doorParts) {
+    // The nose doors stay open with the nose gear down; the mains' close behind it.
+    const open = GEAR[d.k] === "N" ? Math.max(st.door[d.k], st.gearPos[d.k]) : st.door[d.k];
+    d.pivot.visible = open > 0.02;
+    d.pivot.rotation.set(d.d * open * Math.PI / 2, 0, 0);
+  }
+}
+
+// A ring flashes on the ground under each wheel for 1 s after it touches.
+const rings = (() => {
+  const geom = new THREE.RingGeometry(1.0, 1.6, 48).rotateX(-Math.PI / 2);
+  const dummy = new THREE.Object3D();
+  return CONTACTS.map(c => {
+    const st = stateAt(c.t);
+    setPose(dummy, st);
+    dummy.updateMatrixWorld(true);
+    const p = dummy.localToWorld(new THREE.Vector3(AC.gear_x_m[c.k], -AC.ref_height_m, AC.gear_y_m[c.k]));
+    const m = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({
+      color: 0xffe14d, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    m.position.set(p.x, 0.06, p.z);
+    m.visible = false;
+    scene.add(m);
+    return { m, t: c.t };
+  });
+})();
+function updateRings(t) {
+  for (const r of rings) {
+    const dt = t - r.t;
+    r.m.visible = dt >= 0 && dt < 1;
+    if (r.m.visible) { r.m.scale.setScalar(1 + dt * 2.5); r.m.material.opacity = 1 - dt; }
+  }
+}
+
+// ---------- cameras ----------
+const CAMS = [["chase", "Chase"], ["tower", "Tower"], ["side", "Side"], ["gear", "Gear close-up"], ["free", "Free orbit"]];
+let camMode = "chase";
+const zoom = { chase: 1, tower: 1, side: 1, gear: 1 };
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enabled = false;
+controls.addEventListener("change", () => requestRender());
+const acPos = new THREE.Vector3();
+
+function updateCamera(st) {
+  acPos.set(st.x, st.h, st.y);
+  const z = zoom[camMode] || 1;
+  const fwd = new THREE.Vector3(Math.cos(st.hdg * D2R), 0, Math.sin(st.hdg * D2R));
+  let fov = 45;
+  if (camMode === "chase") {
+    camera.position.set(st.x - 48 * z, st.h + 12 * z, st.y - 4 * z);
+    camera.lookAt(st.x + 6, st.h, st.y);
+  } else if (camMode === "tower") {
+    camera.position.set(RW.aiming_point_m + 150, 30, -(RW.width_m / 2 + 180));
+    camera.lookAt(acPos);
+    const dist = camera.position.distanceTo(acPos);
+    fov = THREE.MathUtils.clamp(2 * Math.atan(45 * z / dist) / D2R, 0.8, 60);
+  } else if (camMode === "side") {
+    camera.position.set(st.x, Math.max(st.h, 1.5), st.y + 140 * z);
+    camera.lookAt(st.x, st.h, st.y);
+    fov = 30;
+  } else if (camMode === "gear") {
+    camera.position.copy(acPos).addScaledVector(fwd, -26 * z);
+    camera.position.y = Math.max(0.7, st.h - 2.6);
+    const look = acPos.clone().addScaledVector(fwd, -1.2);
+    look.y = st.h - 3.0;
+    camera.lookAt(look);
+    fov = 40;
+  } else {
+    // Free orbit keeps its offset from the moving aircraft.
+    camera.position.add(acPos.clone().sub(controls.target));
+    controls.target.copy(acPos);
+    controls.update();
+  }
+  if (camera.fov !== fov && camMode !== "free") { camera.fov = fov; camera.updateProjectionMatrix(); }
+}
+
+function setCam(mode) {
+  if (mode === "free") {
+    controls.target.copy(acPos);
+    camera.fov = 45;
+    camera.updateProjectionMatrix();
+  }
+  camMode = mode;
+  controls.enabled = mode === "free";
+  document.querySelectorAll("#cams button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
+  requestRender();
+}
+
+renderer.domElement.addEventListener("wheel", e => {
+  if (camMode === "free") return;
+  e.preventDefault();
+  zoom[camMode] = THREE.MathUtils.clamp(zoom[camMode] * Math.exp(e.deltaY * 0.001), 0.15, 8);
+  requestRender();
+}, { passive: false });
+
+// ---------- playback ----------
+let t = FIRST_TD != null ? Math.max(T0, FIRST_TD - 8) : T0;
+let playing = false, speed = 1, lastNow = null, rafPending = false;
+
+function requestRender() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(frame);
+}
+function frame(now) {
+  rafPending = false;
+  if (playing) {
+    if (lastNow != null) t += (now - lastNow) / 1000 * speed;
+    lastNow = now;
+    if (t >= T1) { t = T1; setPlaying(false); }
+  }
+  renderAll();
+  // The loop runs only while playing.
+  if (playing) requestRender();
+}
+function setPlaying(on) {
+  playing = on;
+  lastNow = null;
+  if (on && t >= T1) t = T0;
+  document.getElementById("play").textContent = on ? "❚❚ Pause" : "▶ Play";
+  requestRender();
+}
+function seek(nt) {
+  t = THREE.MathUtils.clamp(nt, T0, T1);
+  lastNow = null;
+  requestRender();
+}
+
+// ---------- HUD and touchdown summary ----------
+const hud = document.getElementById("hud");
+const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "—");
+const signed = (v, d = 0) => (v > 0 ? "+" : "") + fmt(v, d);
+function lastEvent(tt) {
+  let e = null;
+  for (const ev of EVENTS) { if (ev.t <= tt + 1e-6) e = ev; else break; }
+  return e;
+}
+// Thrust lever detents on the -1..1 scale: 0 IDLE, 1 TOGA, negative reverse.
+const DETENTS = [[1, "TOGA"], [0.78, "FLX/MCT"], [0.56, "CL"], [0, "IDLE"], [-0.15, "REV IDLE"], [-1, "MAX REV"]];
+const DETENT_TOL = 0.03;
+function leverText(v) {
+  for (const [d, name] of DETENTS) if (Math.abs(v - d) <= DETENT_TOL) return name;
+  // Between two detents: name the pair.
+  for (let n = 0; n < DETENTS.length - 1; n++) {
+    const [hi, a] = DETENTS[n], [lo, b] = DETENTS[n + 1];
+    if (v < hi && v > lo) return `${b}–${a}`;
+  }
+  return v > 1 ? "TOGA" : "MAX REV";
+}
+function thrustText(st) {
+  const a = leverText(st.thr1), b = leverText(st.thr2);
+  return a === b ? a : `${a} / ${b}`;
+}
+// Per gear: ▼ when down and locked, over a lamp lit while that wheel is on the ground.
+function gearIndicator(st) {
+  const arrows = GEAR.map((_, k) => `<span class="down${st.gearInd[k] >= 2 ? "" : " off"}">▼</span>`);
+  const contact = GEAR.map((n, k) => `<span class="lamp${st.gnd[k] ? " lit" : ""}">${n}</span>`);
+  return `<div class="gear">${arrows.join("")}${contact.join("")}</div>`;
+}
+function drawHud(st) {
+  const ht = Math.max(0, Math.min(...MAINS.map(k => wheelZ(st.h, st.pitch, st.bank, k) + st.strut[k]))) / FT;
+  const ev = lastEvent(st.t);
+  const rows = [
+    ["IAS", fmt(st.ias) + " kt"], ["GS", fmt(st.gs) + " kt"], ["V/S", signed(st.vs) + " fpm"],
+    ["Height", fmt(ht) + " ft"], ["Pitch", signed(st.pitch, 1) + "°"], ["Bank", signed(st.bank, 1) + "°"],
+    ["Crab", signed(st.hdg, 1) + "°"], ["g", fmt(st.g, 2)],
+    ["Flaps", ["0", "1", "2", "3", "FULL"][Math.round(THREE.MathUtils.clamp(st.flap, 0, 4))]],
+    ["Spoilers", fmt(st.sb * 100) + " %"],
+    ["Thrust", thrustText(st)],
+  ];
+  hud.innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("")
+    + gearIndicator(st)
+    + `<div class="ev">${ev ? ev.label : "&nbsp;"}</div>`;
+}
+
+function glideText() {
+  if (!(RW.gs_deg > 0)) return " · no glidepath";
+  return ` · ${RW.gs_source ? RW.gs_source + " " : ""}${RW.gs_deg.toFixed(2)}°`;
+}
+if (DATA.icao) document.title = `Landing replay · ${DATA.icao} ${RW.name}`;
+
+(function summary() {
+  const box = document.getElementById("summary");
+  if (FIRST_TD == null) { box.innerHTML = "<h3>Touchdown</h3><div>no wheel contact</div>"; return; }
+  const firsts = GEAR.map((n, k) => CONTACTS.find(c => c.k === k)).filter(Boolean).sort((a, b) => a.t - b.t);
+  const order = firsts.map((c, n) => (n ? `${c.name} +${(c.t - FIRST_TD).toFixed(2)} s` : c.name)).join(", ");
+  const st = stateAt(FIRST_TD);
+  let gPeak = -Infinity;
+  for (let i = 0; i < N; i++) if (C.t[i] >= FIRST_TD - 0.2 && C.t[i] <= FIRST_TD + 5) gPeak = Math.max(gPeak, C.g[i]);
+  const bounces = CONTACTS.length - firsts.length;
+  const side = st.y < 0 ? "left" : "right";
+  box.innerHTML = "<h3>Touchdown</h3><div>" + [
+    `runway    ${[DATA.icao, RW.name].filter(Boolean).join(" ")}${glideText()}`,
+    `order     ${order}`,
+    `V/S       ${fmt(st.vs)} fpm`,
+    `g peak    ${fmt(gPeak, 2)}`,
+    `pitch     ${fmt(st.pitch, 1)}°   bank ${signed(st.bank, 1)}°`,
+    `crab      ${signed(st.hdg, 1)}°`,
+    `distance  ${fmt(st.x)} m (${fmt(st.x / FT)} ft) past threshold`,
+    `offset    ${fmt(Math.abs(st.y), 1)} m ${side} of centreline`,
+    bounces ? `bounces   ${bounces}` : null,
+  ].filter(Boolean).join("\n") + "</div>";
+})();
+
+// ---------- scrubber ----------
+const scrub = document.getElementById("scrubber");
+const SCRUB_PAD = 12;
+const scrubX = (tt, w) => SCRUB_PAD + (tt - T0) / (T1 - T0) * (w - 2 * SCRUB_PAD);
+function fitCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [c, w, h];
+}
+// Event labels sit in one row above the track, each with a leader to its tick. Labels that
+// would overlap are merged into blocks and spread as little as possible around their ticks.
+const LABEL_GAP = 6, LABEL_BOTTOM = 29, TRACK_Y_FROM_BOTTOM = 12;
+let labelRects = [], hoverEvent = null;
+function layoutLabels(c, w) {
+  const items = EVENTS.map(ev => {
+    c.font = "600 11px system-ui, sans-serif";
+    const wn = c.measureText(ev.label).width;
+    c.font = "10px system-ui, sans-serif";
+    const wt = c.measureText(`${ev.t.toFixed(1)} s`).width;
+    return { ev, x: scrubX(ev.t, w), width: Math.max(wn, wt) + 10 };
+  });
+  const place = b => {
+    let off = 0, sum = 0;
+    for (const it of b.items) { sum += it.x - it.width / 2 - off; off += it.width + LABEL_GAP; }
+    b.width = off - LABEL_GAP;
+    b.start = Math.min(Math.max(sum / b.items.length, 2), w - 2 - b.width);
+  };
+  const blocks = [];
+  for (const it of items) {
+    const b = { items: [it] };
+    place(b);
+    blocks.push(b);
+    while (blocks.length > 1) {
+      const prev = blocks[blocks.length - 2], last = blocks[blocks.length - 1];
+      if (prev.start + prev.width + LABEL_GAP <= last.start) break;
+      prev.items.push(...last.items);
+      blocks.pop();
+      place(prev);
+    }
+  }
+  const out = [];
+  for (const b of blocks) {
+    let x = b.start;
+    for (const it of b.items) { out.push({ ev: it.ev, tick: it.x, x, w: it.width }); x += it.width + LABEL_GAP; }
+  }
+  return out;
+}
+function drawScrubber() {
+  const [c, w, h] = fitCanvas(scrub);
+  c.clearRect(0, 0, w, h);
+  const y = h - TRACK_Y_FROM_BOTTOM;
+  c.fillStyle = "#2c333c"; c.fillRect(SCRUB_PAD, y - 3, w - 2 * SCRUB_PAD, 6);
+  c.fillStyle = "#3d6fb3"; c.fillRect(SCRUB_PAD, y - 3, scrubX(t, w) - SCRUB_PAD, 6);
+  labelRects = layoutLabels(c, w);
+  const current = lastEvent(t);
+  c.textAlign = "center";
+  for (const r of labelRects) {
+    const passed = r.ev.t <= t + 1e-6, cx = r.x + r.w / 2;
+    c.strokeStyle = passed ? "#8c7a3c" : "#3d444d";
+    c.lineWidth = 1;
+    c.beginPath(); c.moveTo(cx, LABEL_BOTTOM); c.lineTo(r.tick, y - 8); c.stroke();
+    c.fillStyle = passed ? "#ffd24d" : "#59626d";
+    c.fillRect(r.tick - 1, y - 8, 2, 11);
+    if (r.ev === hoverEvent || r.ev === current) {
+      c.fillStyle = r.ev === hoverEvent ? "#2f3a48" : "rgba(255,210,77,0.14)";
+      c.fillRect(r.x, 2, r.w, LABEL_BOTTOM - 2);
+    }
+    c.font = "600 11px system-ui, sans-serif";
+    c.fillStyle = r.ev === hoverEvent ? "#fff" : passed ? "#ffd24d" : "#9aa3ad";
+    c.fillText(r.ev.label, cx, 14);
+    c.font = "10px system-ui, sans-serif";
+    c.fillStyle = passed ? "#b39a4a" : "#6b737c";
+    c.fillText(`${r.ev.t.toFixed(1)} s`, cx, 26);
+  }
+  const x = scrubX(t, w);
+  c.fillStyle = "#fff";
+  c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.fill();
+}
+function scrubTime(e) {
+  const r = scrub.getBoundingClientRect();
+  return T0 + (e.clientX - r.left - SCRUB_PAD) / (r.width - 2 * SCRUB_PAD) * (T1 - T0);
+}
+// The event under the pointer: its label, or its tick on the track.
+function eventAt(e) {
+  const r = scrub.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  const lbl = labelRects.find(l => px >= l.x && px <= l.x + l.w && py <= LABEL_BOTTOM);
+  if (lbl) return lbl.ev;
+  const y = r.height - TRACK_Y_FROM_BOTTOM;
+  if (py < y - 10) return null;
+  const tick = labelRects.find(l => Math.abs(l.tick - px) <= 3);
+  return tick ? tick.ev : null;
+}
+scrub.addEventListener("pointerdown", e => {
+  scrub.setPointerCapture(e.pointerId);
+  setPlaying(false);
+  const hit = eventAt(e);
+  if (hit) { seek(hit.t - 3); return; }
+  seek(scrubTime(e));
+  const move = m => seek(scrubTime(m));
+  const up = () => { scrub.removeEventListener("pointermove", move); scrub.removeEventListener("pointerup", up); };
+  scrub.addEventListener("pointermove", move);
+  scrub.addEventListener("pointerup", up);
+});
+scrub.addEventListener("pointermove", e => {
+  if (e.buttons) return;
+  const hit = eventAt(e);
+  scrub.title = hit ? "Jump to 3 s before" : "";
+  if (hit !== hoverEvent) { hoverEvent = hit; requestRender(); }
+});
+scrub.addEventListener("pointerleave", () => {
+  if (hoverEvent) { hoverEvent = null; requestRender(); }
+});
+
+// ---------- strip charts ----------
+const charts = document.getElementById("charts");
+const ROWS = [
+  { name: "IAS", unit: "kt", series: [[C.ias, "#5ec8ff"], [C.gs, "#6d7884"]], refs: DATA.vapp_kt != null ? [[DATA.vapp_kt, "#ff4fd8", "VAPP"]] : [], min: 8 },
+  { name: "V/S", unit: "fpm", series: [[C.vs, "#7dd87d"]], refs: [[0, "#444"]], min: 200 },
+  { name: "Pitch", unit: "°", d: 1, series: [[C.pitch, "#f0a35e"]], refs: [[0, "#444"]], min: 2 },
+  { name: "Bank", unit: "°", d: 1, series: [[C.bank, "#c792ea"]], refs: [[0, "#444"]], min: 2 },
+  { name: "g", unit: "", d: 2, series: [[C.g, "#ffd24d"]], refs: [[1, "#444"]], min: 0.2 },
+  { name: "Thrust", unit: "", d: 2, series: [[C.thr1, "#5ce1e6"], [C.thr2, "#e65c9c"]], refs: [[0, "#555"]], fixed: [-1.05, 1.05] },
+  { name: "Gear", gear: true },
+];
+const GEAR_COLOURS = ["#ffd24d", "#ff8a5c", "#5ce1ff"];
+const CH_LEFT = 120, CH_RIGHT = 10, CH_TOP = 14, ROW_PX = 46;
+// Whether the charts are shown is remembered per page.
+// Charts off (default), over the whole landing, or a ±10 s window; remembered per page.
+const CHARTS_KEY = "landingReplay.charts";
+let chartSpan = "off";
+try { chartSpan = ["off", "full", "window"].find(m => m === localStorage.getItem(CHARTS_KEY)) || "off"; } catch (e) { chartSpan = "off"; }
+function layoutCharts() {
+  const chartsOn = chartSpan !== "off";
+  charts.style.display = chartsOn ? "block" : "none";
+  document.getElementById("app").style.gridTemplateRows =
+    `auto auto minmax(200px, 1fr) ${chartsOn ? CH_TOP + ROWS.length * ROW_PX : 0}px`;
+}
+
+function chartWindow() {
+  if (chartSpan === "full") return [T0, T1];
+  const half = 10;
+  let a = t - half, b = t + half;
+  if (a < T0) { b += T0 - a; a = T0; }
+  if (b > T1) { a -= b - T1; b = T1; }
+  return [Math.max(T0, a), b];
+}
+function drawCharts(st) {
+  const [c, w, h] = fitCanvas(charts);
+  c.clearRect(0, 0, w, h);
+  const [ta, tb] = chartWindow();
+  const X = tt => CH_LEFT + (tt - ta) / (tb - ta) * (w - CH_LEFT - CH_RIGHT);
+  const i0 = Math.max(0, locate(ta)[0] - 1), i1 = Math.min(N - 1, locate(tb)[0] + 2);
+  if (chartSpan === "off" || !w) return;
+  const rowH = (h - CH_TOP) / ROWS.length;
+  c.font = "11px system-ui, sans-serif";
+
+  // Events as faint vertical lines across all rows.
+  c.textAlign = "center";
+  for (const ev of EVENTS) {
+    if (ev.t < ta || ev.t > tb) continue;
+    const x = X(ev.t);
+    c.fillStyle = "rgba(255,210,77,0.18)"; c.fillRect(x, CH_TOP, 1, h - CH_TOP);
+    c.fillStyle = "#9c8a4a"; c.fillText(ev.label, x, 10);
+  }
+
+  ROWS.forEach((row, r) => {
+    const y0 = CH_TOP + r * rowH, y1 = y0 + rowH - 6;
+    c.fillStyle = "#181c21"; c.fillRect(CH_LEFT, y0, w - CH_LEFT - CH_RIGHT, rowH - 6);
+    c.textAlign = "left";
+    c.fillStyle = "#8a94a0";
+    c.fillText(row.name, 8, y0 + 13);
+    if (row.gear) {
+      const lane = (rowH - 6) / GEAR.length;
+      GEAR.forEach((name, k) => {
+        const ly = y0 + k * lane;
+        c.fillStyle = GEAR_COLOURS[k % 3];
+        c.fillText(name, 60 + k * 18, y0 + 13);
+        let start = null;
+        for (let i = i0; i <= i1; i++) {
+          const on = GND[k][i];
+          if (on && start == null) start = i;
+          if ((!on || i === i1) && start != null) {
+            const xa = X(Math.max(ta, C.t[start])), xb = X(Math.min(tb, C.t[on ? i : i - 1] + 0.05));
+            c.fillRect(xa, ly + 2, Math.max(1, xb - xa), lane - 4);
+            start = null;
+          }
+        }
+      });
+      return;
+    }
+    let lo = Infinity, hi = -Infinity;
+    if (row.fixed) [lo, hi] = row.fixed;
+    else {
+      for (const [a] of row.series) for (let i = i0; i <= i1; i++) { lo = Math.min(lo, a[i]); hi = Math.max(hi, a[i]); }
+      for (const [v] of row.refs || []) if (v >= lo - (hi - lo) && v <= hi + (hi - lo)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      if (hi - lo < row.min) { const m = (hi + lo) / 2; lo = m - row.min / 2; hi = m + row.min / 2; }
+      const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    }
+    const Y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0 - 2) - 1;
+    c.save();
+    c.beginPath(); c.rect(CH_LEFT, y0, w - CH_LEFT - CH_RIGHT, rowH - 6); c.clip();
+    for (const [v, colr, label] of row.refs || []) {
+      if (v < lo || v > hi) continue;
+      c.strokeStyle = colr; c.setLineDash(label ? [5, 4] : []); c.lineWidth = 1;
+      c.beginPath(); c.moveTo(CH_LEFT, Y(v)); c.lineTo(w - CH_RIGHT, Y(v)); c.stroke();
+      if (label) { c.fillStyle = colr; c.fillText(label, CH_LEFT + 4, Y(v) - 3); }
+    }
+    c.setLineDash([]);
+    for (const [a, colr] of row.series) {
+      c.strokeStyle = colr; c.lineWidth = 1.3;
+      c.beginPath();
+      for (let i = i0; i <= i1; i++) { const x = X(C.t[i]), y = Y(a[i]); i === i0 ? c.moveTo(x, y) : c.lineTo(x, y); }
+      c.stroke();
+    }
+    c.restore();
+    // Scale and current value.
+    c.fillStyle = "#59626d";
+    c.fillText(fmt(hi, row.d || 0), CH_LEFT - 44, y0 + 10);
+    c.fillText(fmt(lo, row.d || 0), CH_LEFT - 44, y1);
+    const [i, f] = locate(t);
+    c.fillStyle = row.series[0][1];
+    c.fillText(`${fmt(lerp(row.series[0][0], i, f), row.d || 0)} ${row.unit}`, 8, y0 + 28);
+  });
+
+  // Cursor.
+  if (t >= ta && t <= tb) {
+    c.fillStyle = "#fff";
+    c.fillRect(X(t) - 0.5, CH_TOP, 1, h - CH_TOP);
+  }
+}
+charts.addEventListener("pointerdown", e => {
+  charts.setPointerCapture(e.pointerId);
+  setPlaying(false);
+  const go = m => {
+    const r = charts.getBoundingClientRect();
+    const [ta, tb] = chartWindow();
+    seek(ta + (m.clientX - r.left - CH_LEFT) / (r.width - CH_LEFT - CH_RIGHT) * (tb - ta));
+  };
+  go(e);
+  const up = () => { charts.removeEventListener("pointermove", go); charts.removeEventListener("pointerup", up); };
+  charts.addEventListener("pointermove", go);
+  charts.addEventListener("pointerup", up);
+});
+
+// ---------- render ----------
+function renderAll() {
+  const st = stateAt(t);
+  setPose(ac, st);
+  updateGear(st);
+  updateSurfaces(st);
+  updateRings(t);
+  updateCamera(st);
+  sun.target.position.copy(acPos);
+  sun.position.copy(acPos).add(SUN_OFFSET);
+  sky.position.copy(camera.position);
+  renderer.render(scene, camera);
+  drawHud(st);
+  drawScrubber();
+  drawCharts(st);
+}
+
+// ---------- UI wiring ----------
+document.getElementById("play").onclick = () => setPlaying(!playing);
+const speeds = document.getElementById("speeds");
+for (const s of [0.25, 1, 2, 4]) {
+  const b = document.createElement("button");
+  b.textContent = s + "×";
+  b.classList.toggle("on", s === speed);
+  b.onclick = () => {
+    speed = s;
+    speeds.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  };
+  speeds.appendChild(b);
+}
+const cams = document.getElementById("cams");
+CAMS.forEach(([mode, label], n) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.title = `key ${n + 1}`;
+  b.dataset.mode = mode;
+  b.onclick = () => setCam(mode);
+  cams.appendChild(b);
+});
+const spans = document.getElementById("spans");
+for (const [mode, label] of [["off", "Off"], ["full", "Whole landing"], ["window", "±10 s"]]) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.classList.toggle("on", mode === chartSpan);
+  b.onclick = () => {
+    chartSpan = mode;
+    spans.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    try { localStorage.setItem(CHARTS_KEY, mode); } catch (e) { /* storage blocked: not remembered */ }
+    layoutCharts();
+    requestRender();
+  };
+  spans.appendChild(b);
+}
+layoutCharts();
+const toggle = (id, obj) => {
+  const el = document.getElementById(id);
+  if (!obj) { el.parentElement.style.display = "none"; return; }
+  obj.visible = el.checked;
+  el.onchange = () => { obj.visible = el.checked; requestRender(); };
+};
+toggle("tPath", pathMesh);
+toggle("tCurtain", curtainMesh);
+toggle("tGlide", glide);
+
+// Popovers open under their button; one at a time.
+const POPS = [["optBtn", "options"], ["helpBtn", "help"]].map(([b, p]) =>
+  ({ btn: document.getElementById(b), pop: document.getElementById(p) }));
+function setPop(target) {
+  for (const { btn, pop } of POPS) {
+    const open = pop === target;
+    pop.classList.toggle("open", open);
+    btn.classList.toggle("on", open);
+    if (open) {
+      const r = btn.getBoundingClientRect();
+      pop.style.top = `${r.bottom + 6}px`;
+      pop.style.right = `${Math.max(6, window.innerWidth - r.right)}px`;
+    }
+  }
+}
+const isOpen = pop => pop.classList.contains("open");
+for (const { btn, pop } of POPS) btn.onclick = e => { e.stopPropagation(); setPop(isOpen(pop) ? null : pop); };
+document.addEventListener("pointerdown", e => {
+  if (!POPS.some(({ btn, pop }) => pop.contains(e.target) || btn.contains(e.target))) setPop(null);
+});
+const help = document.getElementById("help");
+
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type !== "checkbox") return;
+  if (e.key === "?") { setPop(isOpen(help) ? null : help); return; }
+  if (e.key >= "1" && e.key <= String(CAMS.length) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    setCam(CAMS[+e.key - 1][0]);
+    return;
+  }
+  if (e.key === "Escape") { setPop(null); return; }
+  if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    setPlaying(false);
+    const [i, f] = locate(t);
+    const step = e.shiftKey ? 10 : 1;
+    const base = e.key === "ArrowRight" ? i : (f > 0 ? i + 1 : i);
+    const j = THREE.MathUtils.clamp(base + (e.key === "ArrowRight" ? step : -step), 0, N - 1);
+    seek(C.t[j]);
+  }
+});
+
+new ResizeObserver(() => {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(1, h);
+  camera.updateProjectionMatrix();
+  requestRender();
+}).observe(view);
+new ResizeObserver(() => requestRender()).observe(charts);
+
+// Start in free orbit, behind and left of the aircraft.
+{
+  const st = stateAt(t);
+  acPos.set(st.x, st.h, st.y);
+  camera.position.set(st.x - 40, st.h + 10, st.y - 28);
+  camera.lookAt(acPos);
+  setCam("free");
+}
+</script>
+</body>
+</html>

@@ -94,14 +94,17 @@ def _list_row(row: FlightRow, board, open_detail):
                     ui.label(f"{missed} missed").style(f"color: {NOTE_COLOUR}")
 
 
-def _breakdown(touchdown, gates: list[Gate]):
-    """The landing's score with its last approach's gates"""
+def _breakdown(touchdown, gates: list[Gate], replay=None):
+    """The landing's score with its last approach's gates; replay opens the
+    landing's replay"""
     last = [g for g in gates if g.approach == gates[-1].approach]
     with ui.dialog() as dialog, ui.card().classes("text-sm"):
         ui.label("Landing").classes("text-h6")
         # Built by landing_detail_html from escaped values
         ui.html(landing_detail_html(touchdown, None, last), sanitize=False)
         with ui.row().classes("w-full justify-end"):
+            if replay:
+                ui.button("Replay", icon="3d_rotation", on_click=replay).props("flat")
             ui.button("Close", on_click=dialog.close).props("flat")
     dialog.on("hide", dialog.delete)
     dialog.open()
@@ -112,8 +115,10 @@ PAGE_SIZE = 20
 
 
 class FlightLogDialog:
-    def __init__(self, store: FlightStore, board):
+    def __init__(self, store: FlightStore, board, replay=None):
         self._store = store
+        # Opens a flight's landing replay by its id
+        self._replay = replay
         # ICAO -> (IATA code, city), each "" when unknown
         self._board = board
 
@@ -161,6 +166,11 @@ class FlightLogDialog:
             "width: 960px; max-width: 95vw"
         ):
             _header(flight, self._board, dialog)
+            replay = (
+                (lambda: self._replay(flight.id))
+                if self._replay and self._store.has_landing(flight.id)
+                else None
+            )
             # Filled once the tabs the tiles turn to exist
             tiles = ui.row().classes("w-full no-wrap gap-2")
             found = flight.checklist
@@ -176,7 +186,7 @@ class FlightLogDialog:
                 with ui.tab_panel(fuel).classes("p-0"):
                     _fuel_and_load(flight)
                 with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
-                    _takeoff_and_landing(flight, self._board, self._store.gates(flight.id))
+                    _takeoff_and_landing(flight, self._board, self._store.gates(flight.id), replay)
                 with ui.tab_panel(checklist).classes("p-0"):
                     _checklist(found)
             with tiles:
@@ -204,7 +214,10 @@ class FlightLogDialog:
                 confirm = ui.button("Delete", on_click=lambda: (confirm.set_visibility(False), sure.set_visibility(True))).props("flat color=negative")
                 sure = ui.button("Delete this flight?", on_click=delete).props("color=negative")
                 sure.set_visibility(False)
-                ui.button("Close", on_click=dialog.close).props("flat")
+                with ui.row().classes("gap-1"):
+                    if replay:
+                        ui.button("Replay", icon="3d_rotation", on_click=replay).props("flat")
+                    ui.button("Close", on_click=dialog.close).props("flat")
         dialog.on("hide", dialog.delete)
         dialog.open()
 
@@ -583,9 +596,9 @@ def _metar(raw: str | None, runway: str | None, date: str | None):
     box.tooltip(raw)
 
 
-def _takeoff_and_landing(flight: Flight, board, gates: list[Gate]):
+def _takeoff_and_landing(flight: Flight, board, gates: list[Gate], replay=None):
     """Side by side, each with its airport's METAR; the approach gates
-    under them"""
+    under them. replay opens the landing's replay, None without one"""
     speeds = f"{flight.v1} / {flight.vr} / {flight.v2}" if flight.v1 is not None else "-"
     touchdown = flight.touchdown
     with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
@@ -619,7 +632,7 @@ def _takeoff_and_landing(flight: Flight, board, gates: list[Gate]):
                     ui.label(f"{touchdown.score}/100 {touchdown.rating}").style(
                         f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
                     )
-                    ui.button("Breakdown", on_click=lambda: _breakdown(touchdown, gates)).props(
+                    ui.button("Breakdown", on_click=lambda: _breakdown(touchdown, gates, replay)).props(
                         "flat dense no-caps size=sm"
                     )
             _metar(flight.arr_metar, flight.arr_runway, flight.date)

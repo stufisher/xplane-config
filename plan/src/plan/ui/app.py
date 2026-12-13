@@ -7,6 +7,7 @@ from pathlib import Path
 import uuid
 import webbrowser
 
+from fastapi.responses import HTMLResponse
 from nicegui import Client, background_tasks, ui, app, run
 
 from ..core.plan import Plan
@@ -31,6 +32,7 @@ from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
 from ..landing.dialog import LandingDialog
 from ..touchdown.popup import LandingScore
+from ..touchdown.replay_view import render_page, replay_data
 from ..fuel.panel import FuelPanel
 from ..checklist.dialog import ChecklistDialog
 from ..log.dialog import FlightLogDialog
@@ -64,6 +66,7 @@ class UI:
         is_offline: bool = False,
         rest_port: int = 8086,
     ):
+        self._paths = paths
         self._apt = APT(paths)
         self._plan = Plan(
             self._apt,
@@ -72,6 +75,7 @@ class UI:
             paths,
             on_touchdown=self._on_touchdown,
             host=host,
+            on_landing_recorded=self._on_landing_recorded,
             rest_drefs=rest_drefs,
             is_offline=is_offline,
             rest_port=rest_port,
@@ -119,6 +123,7 @@ class UI:
             self._generator,
             self._plan.weather.metar,
             lambda: self._tracker.target[0] if self._tracker.target else None,
+            replay=lambda: self.open_replay(self._flight_log.last_landing_flight_id),
         )
         # Landing popup for the arrival runway
         self._landing = LandingDialog(
@@ -201,7 +206,7 @@ class UI:
             departed_elsewhere=self._departed_elsewhere,
             on_gate=self._landing_score.on_gate,
         )
-        self._flight_log_dialog = FlightLogDialog(self._flight_log.store, self._generator.board)
+        self._flight_log_dialog = FlightLogDialog(self._flight_log.store, self._generator.board, self.open_replay)
         # Widgets UI reads, set once the page is built
         self._controls: Controls | None = None
 
@@ -209,6 +214,9 @@ class UI:
         # The landing score places the touchdown on a runway before it's logged
         self._landing_score.on_touchdown(touchdown, track)
         self._flight_log.on_touchdown(touchdown)
+
+    def _on_landing_recorded(self, recording):
+        self._flight_log.on_landing_recorded(recording)
 
     def _flight_inputs(self):
         """(flight number, cost index, cruise FL) from the inputs row"""
@@ -219,6 +227,35 @@ class UI:
             self._controls.cost_index.value,
             self._fuel.cruise_fl(),
         )
+
+    def open_replay(self, flight_id: int | None):
+        """The flight's landing replay in a full-window popup; the page sits in
+        an iframe so its keys and render loop stay its own"""
+        if flight_id is None or not self._flight_log.store.has_landing(flight_id):
+            ui.notify("The replay is saved once the rollout ends")
+            return
+        with ui.dialog().props("maximized") as dialog, ui.card().classes("p-0 gap-0 w-full h-full no-wrap"):
+            with ui.row().classes("w-full items-center px-3 py-1"):
+                ui.label("Landing replay").classes("text-h6 flex-1")
+                ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+            ui.element("iframe").props(f'src="/replay/{flight_id}"').classes("w-full flex-1").style("border: 0")
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+
+    def replay_page(self, flight_id: int, approach: int | None = None):
+        """The landing replay page; the flight's last approach by default"""
+        store = self._flight_log.store
+        flight, found = store.flight(flight_id), store.landing(flight_id, approach)
+        if flight is None or found is None:
+            return HTMLResponse("No landing replay for this flight", status_code=404)
+        touchdown = flight.touchdown
+        icaos = [touchdown.icao if touchdown else None, flight.diverted_to, flight.arr]
+        if touchdown:
+            icaos.append(self._generator.nearest_airport(touchdown.lat, touchdown.lon, scheduled_only=False))
+        data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None)
+        if data is None:
+            return HTMLResponse("This landing was on no runway the app knows", status_code=404)
+        return HTMLResponse(render_page(data))
 
     def open_flight_log(self):
         self._flight_log_dialog.show()
@@ -610,6 +647,7 @@ def main(reload=False, show=True):
         "kiosk", None, webbrowser.BackgroundBrowser(cmd), preferred=True
     )
     app.add_static_files("/assets", Path(__file__).parent.parent / "assets")
+    app.get("/replay/{flight_id}")(ui_inst.replay_page)
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally

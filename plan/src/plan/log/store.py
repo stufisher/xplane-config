@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..approach.gate import Gate
 from ..core.paths import DATA_DIR
+from ..touchdown.replay import LandingRecording, LandingSample
 from ..touchdown.touchdown import Touchdown
 
 DB_FILE = "flights.sqlite"
@@ -294,6 +295,7 @@ COLUMNS = [name for name, _ in FLIGHT_COLUMNS]
 POINT_COLUMNS = _columns(TrackPoint)
 TOUCHDOWN_COLUMNS = _columns(Touchdown)
 GATE_COLUMNS = _columns(Gate)
+LANDING_COLUMNS = _columns(LandingSample)
 # Gate fields kept as 0 or 1
 GATE_BOOLS = [f.name for f in fields(Gate) if typing.get_type_hints(Gate)[f.name] == bool | None]
 
@@ -318,6 +320,23 @@ CREATE TABLE IF NOT EXISTS approach_gates (
     {_sql(GATE_COLUMNS)},
     PRIMARY KEY (flight_id, approach, gate_ft)
 );
+-- Each recorded landing approach for the replay: the thrust detents, then
+-- its 10 Hz samples ordered by rowid
+CREATE TABLE IF NOT EXISTS landing_replays (
+    flight_id INTEGER NOT NULL REFERENCES flights(id) ON DELETE CASCADE,
+    approach INTEGER NOT NULL,
+    thr_idle REAL,
+    thr_cl REAL,
+    thr_mct REAL,
+    PRIMARY KEY (flight_id, approach)
+);
+CREATE TABLE IF NOT EXISTS landing_samples (
+    id INTEGER PRIMARY KEY,
+    flight_id INTEGER NOT NULL REFERENCES flights(id) ON DELETE CASCADE,
+    approach INTEGER NOT NULL,
+    {_sql(LANDING_COLUMNS)}
+);
+CREATE INDEX IF NOT EXISTS landing_samples_flight ON landing_samples(flight_id, approach);
 """
 
 
@@ -389,6 +408,53 @@ class FlightStore:
         ).fetchall()
         return [_gate(row) for row in rows]
 
+    def save_landing(self, flight_id: int, approach: int, recording: LandingRecording):
+        """An approach's replay, replacing any saved for it, in one transaction"""
+        names = ["flight_id", "approach", *(name for name, _ in LANDING_COLUMNS)]
+        marks = ", ".join("?" for _ in names)
+        with self._db:
+            for table in ("landing_samples", "landing_replays"):
+                self._db.execute(
+                    f"DELETE FROM {table} WHERE flight_id = ? AND approach = ?", (flight_id, approach)
+                )
+            self._db.execute(
+                "INSERT INTO landing_replays (flight_id, approach, thr_idle, thr_cl, thr_mct) VALUES (?, ?, ?, ?, ?)",
+                (flight_id, approach, recording.thr_idle, recording.thr_cl, recording.thr_mct),
+            )
+            self._db.executemany(
+                f"INSERT INTO landing_samples ({', '.join(names)}) VALUES ({marks})",
+                [(flight_id, approach, *astuple(s)) for s in recording.samples],
+            )
+
+    def has_landing(self, flight_id: int) -> bool:
+        """Whether the flight has a landing replay"""
+        row = self._db.execute("SELECT 1 FROM landing_replays WHERE flight_id = ? LIMIT 1", (flight_id,))
+        return row.fetchone() is not None
+
+    def landing(self, flight_id: int, approach: int | None = None) -> tuple[int, LandingRecording] | None:
+        """(approach, its replay) for the given approach, or the flight's last
+        one recorded; None without any"""
+        if approach is None:
+            row = self._db.execute(
+                "SELECT MAX(approach) FROM landing_replays WHERE flight_id = ?", (flight_id,)
+            ).fetchone()
+            approach = row[0]
+        meta = self._db.execute(
+            "SELECT thr_idle, thr_cl, thr_mct FROM landing_replays WHERE flight_id = ? AND approach = ?",
+            (flight_id, approach),
+        ).fetchone()
+        if meta is None:
+            return None
+        names = ", ".join(name for name, _ in LANDING_COLUMNS)
+        rows = self._db.execute(
+            f"SELECT {names} FROM landing_samples WHERE flight_id = ? AND approach = ? ORDER BY id",
+            (flight_id, approach),
+        ).fetchall()
+        return approach, LandingRecording(
+            samples=[LandingSample(*row) for row in rows],
+            thr_idle=meta["thr_idle"], thr_cl=meta["thr_cl"], thr_mct=meta["thr_mct"],
+        )
+
     def add_points(self, flight_id: int, points: list[TrackPoint]):
         names = ["flight_id", *(name for name, _ in POINT_COLUMNS)]
         marks = ", ".join("?" for _ in names)
@@ -443,7 +509,7 @@ class FlightStore:
         return [Landing(**{**dict(row), "stable": _bool(row["stable"])}) for row in rows]
 
     def delete(self, flight_id: int):
-        """The flight, its track, touchdown and gates"""
+        """The flight, its track, touchdown, gates and landing replays"""
         self._db.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
         self._db.commit()
 

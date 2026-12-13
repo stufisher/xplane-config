@@ -17,6 +17,8 @@ from ..ground import drefs as ground_drefs
 from ..ground.services import GroundServices
 from ..takeoff.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
 from ..touchdown import drefs as touchdown_drefs
+from ..touchdown import replay_drefs
+from ..touchdown.replay import LandingRecorder
 from ..touchdown.touchdown import TouchdownMonitor
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,7 @@ class Plan:
         is_offline: bool = False,
         on_touchdown: callable = None,
         rest_port: int = 8086,
+        on_landing_recorded: callable = None,
     ):
         self._fms = FMS(apt, paths)
         # MCDU input and display always go through REST
@@ -88,6 +91,9 @@ class Plan:
         self._update_location = update_location
         self._on_touchdown = on_touchdown
         self._touchdown = TouchdownMonitor()
+        # Each landing's 10 Hz samples for the replay, handed to on_landing_recorded
+        self.landing_recorder = LandingRecorder()
+        self._on_landing_recorded = on_landing_recorded
 
     def on_drefs_changed(self, drefs: dict[str, any]):
         for dref in drefs:
@@ -100,6 +106,7 @@ class Plan:
                     self._update_location()
         if touchdown_drefs.TRIGGERS.intersection(drefs):
             self._check_touchdown()
+            self._record_landing()
         self.loading.on_drefs_changed(drefs)
 
     def _check_touchdown(self):
@@ -126,6 +133,11 @@ class Plan:
         if touchdown and self._on_touchdown:
             self._on_touchdown(touchdown, value(location.HEADING_DREF))
 
+    def _record_landing(self):
+        recording = self.landing_recorder.update(self.dref_value)
+        if recording and self._on_landing_recorded:
+            self._on_landing_recorded(recording)
+
     def _wind_true(self) -> float | None:
         """The wind's magnetic direction turned true by the heading's
         magnetic variation"""
@@ -144,6 +156,7 @@ class Plan:
             + fuel_drefs.SUBSCRIPTIONS
             + ground_drefs.SUBSCRIPTIONS
             + touchdown_drefs.SUBSCRIPTIONS
+            + replay_drefs.SUBSCRIPTIONS
             + self._extra_drefs
         ))
         background_tasks.create(self._drefs.socket_client())

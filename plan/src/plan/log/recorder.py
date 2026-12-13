@@ -3,6 +3,7 @@
 import datetime
 import json
 import logging
+import time
 from typing import Callable
 
 from ..approach.gate import Gate, stable
@@ -16,6 +17,8 @@ from ..core.plan import Plan
 from ..fuel import drefs as fuel_drefs
 from ..planner.generate import Generator, nm
 from ..takeoff.airframe import a20n
+from ..touchdown.replay import LandingRecording
+from ..touchdown.synthetic import recording_on
 from ..touchdown.touchdown import Touchdown
 from .store import DAY_S, Flight, FlightStore, TrackPoint
 
@@ -126,6 +129,10 @@ class FlightRecorder(BaseFeature):
         # Whether the flight was joined in the air, so has nothing of the plan
         # but its MCDU inputs
         self._joined = False
+        # (flight id, approach, monotonic time) of the last landing logged, and
+        # a landing replay that finished before its landing was logged
+        self._last_landing: tuple[int, int, float] | None = None
+        self._pending_replay: LandingRecording | None = None
 
     def _value(self, dref):
         return self._plan.dref_value(dref)
@@ -376,6 +383,7 @@ class FlightRecorder(BaseFeature):
         if s.ap_phase == AP_PHASE_GO_AROUND and self._ap_phase != AP_PHASE_GO_AROUND:
             flight.go_arounds = (flight.go_arounds or 0) + 1
             self._approach.go_around()
+            self._plan.landing_recorder.go_around()
             self._gates_changed()
             self._save()
             logger.info("Flight log: go-around")
@@ -488,6 +496,26 @@ class FlightRecorder(BaseFeature):
         self._save()
         self.store.save_touchdown(flight.id, touchdown)
         logger.info(f"Flight log: landed at {flight.diverted_to or flight.arr}")
+        self._last_landing = (flight.id, self._approach.approach, time.monotonic())
+        if self._pending_replay:
+            replay, self._pending_replay = self._pending_replay, None
+            self.on_landing_recorded(replay)
+
+    @property
+    def last_landing_flight_id(self) -> int | None:
+        """The flight the last landing was logged for"""
+        return self._last_landing[0] if self._last_landing else None
+
+    def on_landing_recorded(self, recording: LandingRecording):
+        """Saves a landing's replay with the landing logged after its first
+        contact, or keeps it until that landing is logged"""
+        last = self._last_landing
+        if last and (recording.contact_at is None or last[2] >= recording.contact_at):
+            flight_id, approach, _ = last
+            self.store.save_landing(flight_id, approach, recording)
+            logger.info(f"Flight log: landing replay saved, {len(recording.samples)} samples")
+        else:
+            self._pending_replay = recording
 
 
 class OfflineFlightRecorder(FlightRecorder, offline=True):
@@ -502,6 +530,17 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
             self.store.add_points(saved.id, track)
             for gate in gates:
                 self.store.save_gate(saved.id, gate)
+            self._seed_replay(saved.id, flight.arr, flight.arr_runway)
+
+    def _seed_replay(self, flight_id, icao, runway):
+        """The synthetic landing as the flight's replay, on its arrival runway"""
+        ends = self._generator.runway_ends(icao)
+        end = ends.get(runway)
+        other = end and next(
+            (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
+        )
+        if other:
+            self.store.save_landing(flight_id, 1, recording_on(end, other, end.elevation))
 
 
 def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
