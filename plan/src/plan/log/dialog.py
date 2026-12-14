@@ -12,7 +12,7 @@ from ..briefing.weather import metar_summary
 from ..map.route_map import RouteMap
 from ..touchdown.score import landing_detail_html
 from ..touchdown.touchdown import share_grade
-from ..ui.style import BETTER_COLOUR, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
+from ..ui.style import BETTER_COLOUR, ECAM_CYAN, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
 from .recorder import MANUAL_APPROACH_FT
 from .store import DAY_S, Flight, FlightRow, FlightStore, Landing, TrackPoint
 
@@ -226,7 +226,7 @@ class FlightLogDialog:
         """The faults that came up in more than one of the last landings"""
         with ui.dialog() as dialog, ui.card().classes("text-sm gap-2").style("width: 760px; max-width: 95vw"):
             with ui.row().classes("w-full items-center no-wrap"):
-                ui.label("Common faults").classes("text-h6 flex-1")
+                ui.label("Common Faults").classes("text-h6 flex-1")
                 count = ui.select(
                     {n: f"Last {n}" for n in REVIEW_COUNTS}, value=REVIEW_COUNTS[1]
                 ).props("dense outlined options-dense")
@@ -403,97 +403,104 @@ def _stat(caption: str, value: str, detail: str = "", colour: str | None = None,
 
 # Landings shown at first; a slider reaches the earlier ones
 LANDINGS_SHOWN = 25
+# The landings chart's figures cover the last this many
+RECENT = 10
+# Its rolling mean covers this many landings, drawn from as many
+ROLLING = 5
+# Quasar's dark card, inside a hollow dot
+SURFACE_COLOUR = "#1d1d1d"
 
 
 def _landings_dialog(landed: list[Landing], open_detail, open_review=None):
-    """Every scored landing, oldest first: the score as a bar in its grade's
-    colour, with the descent rate and g at touchdown; the last
-    LANDINGS_SHOWN at first, with a slider over the rest. Clicking a
-    landing opens its flight; open_review opens the common faults."""
-    labels = [f"{(l.date or '')[5:]}\n{l.dep or '?'}-{l.arr or '?'}" for l in landed]
-
-    def axis(name, colour, position, offset=0, **more):
-        return {
-            "type": "value",
-            "name": name,
-            "position": position,
-            "offset": offset,
-            "nameTextStyle": {"color": colour},
-            "axisLine": {"show": True, "lineStyle": {"color": colour}},
-            "axisLabel": {"color": colour},
-            "splitLine": {"show": False},
-            **more,
-        }
-
-    def line(name, values, colour, y_axis):
-        return {
-            "name": name,
-            "type": "line",
-            "yAxisIndex": y_axis,
-            "data": values,
-            "symbolSize": 6,
-            "lineStyle": {"width": 2, "color": colour},
-            "itemStyle": {"color": colour},
-        }
+    """Every scored landing, oldest first: the mean score and stable
+    approaches of the last RECENT, then a dot per landing for its score in
+    its grade's colour, hollow for an unstable approach, with a rolling mean; the last LANDINGS_SHOWN at first, with a
+    slider over the rest. Clicking a landing opens its flight; open_review
+    opens the common faults."""
+    recent, before = landed[-RECENT:], landed[-2 * RECENT:-RECENT]
+    mean = sum(l.score for l in recent) / len(recent)
+    trend, trend_colour = "", None
+    if before:
+        change = round(mean - sum(l.score for l in before) / len(before))
+        arrow = "▲" if change > 0 else "▼" if change < 0 else "="
+        trend = f"{arrow} {abs(change)} on the {len(before)} before" if change else f"= the {len(before)} before"
+        trend_colour = BETTER_COLOUR if change > 0 else WORSE_COLOUR if change < 0 else None
+    judged = [l for l in recent if l.stable is not None]
 
     zoom = []
     if len(landed) > LANDINGS_SHOWN:
         window = {"startValue": len(landed) - LANDINGS_SHOWN, "endValue": len(landed) - 1}
         zoom = [
-            {
-                "type": "slider",
-                "bottom": 8,
-                "height": 20,
-                "minValueSpan": 1,
-                "textStyle": {"color": AXIS_COLOUR},
-                # Dates only, as the axis labels carry the route on a second line
-                ":labelFormatter": "(index, value) => value.split('\\n')[0]",
-                **window,
-            },
+            {"type": "slider", "bottom": 8, "height": 20, "minValueSpan": 1,
+             "textStyle": {"color": AXIS_COLOUR}, **window},
             {"type": "inside", **window},
         ]
+    series = [{
+        "name": "Score",
+        "type": "scatter",
+        "data": [_landing_point(l) for l in landed],
+        "symbolSize": 11,
+        "z": 3,
+    }]
+    if len(landed) >= ROLLING:
+        rolling = []
+        for k in range(len(landed)):
+            window_scores = [l.score for l in landed[max(0, k - ROLLING + 1):k + 1]]
+            rolling.append(round(sum(window_scores) / len(window_scores), 1))
+        series.append({
+            "name": f"Mean of last {ROLLING}", "type": "line", "data": rolling, "showSymbol": False,
+            "silent": True, "z": 2, "lineStyle": {"width": 2, "color": ECAM_CYAN},
+        })
+
     with ui.dialog() as dialog, ui.card().classes("text-sm").style("width: 720px; max-width: 95vw"):
         with ui.row().classes("w-full items-center"):
             ui.label("Landings").classes("text-h6 flex-1")
             if open_review:
-                ui.button("Common faults", icon="fact_check", on_click=open_review).props(
+                ui.button("Common Faults", icon="fact_check", on_click=open_review).props(
                     "flat dense no-caps"
                 ).tooltip("Faults that came up in more than one of the last landings")
             ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+        with ui.grid(columns=2).classes("w-full gap-2"):
+            _stat(f"Score, last {len(recent)}", f"{mean:.0f}/100", trend, trend_colour)
+            _stat(
+                f"Stable approaches, last {len(recent)}",
+                f"{sum(1 for l in judged if l.stable)} of {len(judged)}" if judged else "-",
+            )
         ui.echart({
             "backgroundColor": "transparent",
             "animation": False,
-            "grid": {"left": 48, "right": 104, "top": 40, "bottom": 48 + (40 if zoom else 0)},
-            "legend": {"top": 0, "left": "center", "textStyle": {"color": AXIS_COLOUR}},
-            "tooltip": {"trigger": "axis"},
+            "grid": {"left": 40, "right": 16, "top": 12, "bottom": 32 + (40 if zoom else 0)},
+            "tooltip": {"trigger": "item", ":formatter": "p => p.data && p.data.tip"},
             "dataZoom": zoom,
             "xAxis": {
                 "type": "category",
-                "data": labels,
+                "data": [(l.date or "")[5:] for l in landed],
                 "axisLabel": {"color": AXIS_COLOUR},
+                "axisTick": {"show": False},
                 "axisLine": {"lineStyle": {"color": GRID_COLOUR}},
             },
-            "yAxis": [
-                axis("score", AXIS_COLOUR, "left", min=0, max=100,
-                     splitLine={"show": True, "lineStyle": {"color": GRID_COLOUR}}),
-                axis("fpm", IAS_COLOUR, "right", min=0),
-                axis("g", GS_COLOUR, "right", offset=52, min=1),
-            ],
-            "series": [
-                {
-                    "name": "Score",
-                    "type": "bar",
-                    "barMaxWidth": 32,
-                    "itemStyle": {"color": AXIS_COLOUR},
-                    "data": [_landing_bar(l) for l in landed],
-                    "label": {"show": True, "position": "top", "color": AXIS_COLOUR},
-                },
-                line("Descent fpm", [round(l.vs_fpm) for l in landed], IAS_COLOUR, 1),
-                line("g", [round(l.g, 2) for l in landed], GS_COLOUR, 2),
-            ],
-        }).style("width: 100%; height: 360px; cursor: pointer").on_point_click(
-            lambda e: open_detail(landed[e.data_index].flight_id, dialog)
+            "yAxis": {
+                "type": "value", "min": 0, "max": 100, "interval": 25,
+                "axisLabel": {"color": AXIS_COLOUR},
+                "splitLine": {"lineStyle": {"color": GRID_COLOUR}},
+            },
+            "series": series,
+        }).style("width: 100%; height: 300px; cursor: pointer").on_point_click(
+            lambda e: e.series_index == 0 and open_detail(landed[e.data_index].flight_id, dialog)
         )
+        dot = "display: inline-block; width: 10px; height: 10px; border-radius: 50%;"
+        key = [
+            (f"{dot} background: {AXIS_COLOUR}", "Stable approach"),
+            (f"{dot} border: 2px solid {AXIS_COLOUR}", "Unstable approach"),
+        ]
+        if len(landed) >= ROLLING:
+            key.append((f"display: inline-block; width: 14px; height: 2px; background: {ECAM_CYAN}",
+                        f"Mean of the last {ROLLING}"))
+        with ui.row().classes("items-center gap-4 text-caption text-grey-6"):
+            for style, text in key:
+                with ui.row().classes("items-center gap-1 no-wrap"):
+                    ui.element("span").style(style)
+                    ui.label(text)
     dialog.on("hide", dialog.delete)
     dialog.open()
 
@@ -544,17 +551,21 @@ def _common_faults(found: dict, replay):
     )
 
 
-def _landing_bar(landing: Landing) -> dict:
-    """The score's bar in its grade's colour; an unstable last approach is
-    outlined and labelled"""
-    bar = {
+def _landing_point(landing: Landing) -> dict:
+    """The score's dot in its grade's colour: hollow for an unstable last
+    approach; its tooltip carries the touchdown"""
+    colour = PART_COLOURS.get(share_grade(landing.score, 100), AXIS_COLOUR)
+    parts = [f"{landing.score}/100", f"{abs(landing.vs_fpm):.0f} fpm", f"{landing.g:.2f} g"]
+    if landing.stable is not None:
+        parts.append("stable" if landing.stable else "unstable")
+    point = {
         "value": landing.score,
-        "itemStyle": {"color": PART_COLOURS.get(share_grade(landing.score, 100), AXIS_COLOUR)},
+        "tip": f"{landing.date or '-'} {landing.dep or '?'}-{landing.arr or '?'}<br>{' · '.join(parts)}",
+        "itemStyle": {"color": colour},
     }
     if landing.stable is False:
-        bar["itemStyle"].update(borderColor=NOTE_COLOUR, borderWidth=2)
-        bar["label"] = {"formatter": "unstable\n{c}", "color": NOTE_COLOUR}
-    return bar
+        point["itemStyle"] = {"color": SURFACE_COLOUR, "borderColor": colour, "borderWidth": 2}
+    return point
 
 
 def _card_tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
