@@ -19,13 +19,13 @@ from ..briefing.in_use import RouteInUse
 from ..briefing.lines import RouteLines
 from ..briefing.weather import WeatherBoxes
 from ..alternate.panel import AlternatePanel
-from ..planner.generate import Generator
+from ..planner.generate import Generator, block_minutes
 from ..route.divert import Divert, speeds
 from ..route.divert_view import DivertDialog
 from ..route.progress import RouteProgress
 from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
-from ..planner.generate_view import PlannerDialog
+from ..planner.generate_view import PlannerDialog, hours_minutes
 from ..core.places import download_missing
 from ..map.view import MapView
 from ..takeoff.airframe import a20n
@@ -376,9 +376,12 @@ class UI:
         opts = {}
         plans = sorted(self._plan.plans, key=lambda d: d.departure_board)
         for plan in plans:
+            # Block time estimate, as in the plans table
+            distance = self._generator.distance_nm(plan.ADEP, plan.ADES)
+            time = f" · {hours_minutes(block_minutes(distance))}" if distance else ""
             opts[plan.file_path] = (
                 f"{plan.departure_board} ({plan.ADEP}) -> "
-                f"{plan.destination_board} ({plan.ADES})"
+                f"{plan.destination_board} ({plan.ADES}){time}"
             )
 
         self._controls.plan_select.set_options(opts, value=list(opts.keys())[0])
