@@ -37,6 +37,7 @@ class Runway:
     surface: int = 0
     # Threshold displaced along the runway from this end, m
     displaced_m: float = 0.0
+    width_m: float = 45.0
 
 
 @dataclass
@@ -113,6 +114,7 @@ def parse_airport_data(apt_path: str, icao_code: str):
                     elevation=elevation,
                     surface=int(fields[2]) if fields[2].isdigit() else 0,
                     displaced_m=float(rw_fields[3]),
+                    width_m=float(fields[1]),
                 )
 
             rw_idx += 1

@@ -3,6 +3,7 @@
 import datetime
 import json
 import logging
+import time
 from typing import Callable
 
 from ..approach.gate import Gate, stable
@@ -16,6 +17,8 @@ from ..core.plan import Plan
 from ..fuel import drefs as fuel_drefs
 from ..planner.generate import Generator, nm
 from ..takeoff.airframe import a20n
+from ..touchdown.replay import LandingRecording
+from ..touchdown.synthetic import recording_on
 from ..touchdown.touchdown import Touchdown
 from .store import DAY_S, Flight, FlightStore, TrackPoint
 
@@ -126,6 +129,12 @@ class FlightRecorder(BaseFeature):
         # Whether the flight was joined in the air, so has nothing of the plan
         # but its MCDU inputs
         self._joined = False
+        # (flight id, approach, monotonic time) of the last landing logged, and
+        # a landing replay that finished before its landing was logged
+        self._last_landing: tuple[int, int, float] | None = None
+        self._pending_replay: LandingRecording | None = None
+        # The _last_landing whose replay has been saved
+        self._replay_saved_for: tuple[int, int, float] | None = None
 
     def _value(self, dref):
         return self._plan.dref_value(dref)
@@ -376,6 +385,7 @@ class FlightRecorder(BaseFeature):
         if s.ap_phase == AP_PHASE_GO_AROUND and self._ap_phase != AP_PHASE_GO_AROUND:
             flight.go_arounds = (flight.go_arounds or 0) + 1
             self._approach.go_around()
+            self._plan.landing_recorder.go_around()
             self._gates_changed()
             self._save()
             logger.info("Flight log: go-around")
@@ -488,10 +498,36 @@ class FlightRecorder(BaseFeature):
         self._save()
         self.store.save_touchdown(flight.id, touchdown)
         logger.info(f"Flight log: landed at {flight.diverted_to or flight.arr}")
+        self._last_landing = (flight.id, self._approach.approach, time.monotonic())
+        if self._pending_replay:
+            replay, self._pending_replay = self._pending_replay, None
+            self.on_landing_recorded(replay)
+
+    @property
+    def last_landing_flight_id(self) -> int | None:
+        """The flight the last landing was logged for"""
+        return self._last_landing[0] if self._last_landing else None
+
+    @property
+    def last_landing_replay_saved(self) -> bool:
+        """Whether the last landing's replay is saved; not until its rollout ends"""
+        return self._last_landing is not None and self._replay_saved_for == self._last_landing
+
+    def on_landing_recorded(self, recording: LandingRecording):
+        """Saves a landing's replay with the landing logged after its first
+        contact, or keeps it until that landing is logged"""
+        last = self._last_landing
+        if last and (recording.contact_at is None or last[2] >= recording.contact_at):
+            flight_id, approach, _ = last
+            self.store.save_landing(flight_id, approach, recording)
+            self._replay_saved_for = last
+            logger.info(f"Flight log: landing replay saved, {len(recording.samples)} samples")
+        else:
+            self._pending_replay = recording
 
 
 class OfflineFlightRecorder(FlightRecorder, offline=True):
-    """Two made-up flights in memory, so --offline neither shows nor
+    """Four made-up flights in memory, so --offline neither shows nor
     changes the real log"""
 
     def __init__(self, *args, store=None, **kwargs):
@@ -502,6 +538,17 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
             self.store.add_points(saved.id, track)
             for gate in gates:
                 self.store.save_gate(saved.id, gate)
+            self._seed_replay(saved.id, flight.arr, flight.arr_runway)
+
+    def _seed_replay(self, flight_id, icao, runway):
+        """The synthetic landing as the flight's replay, on its arrival runway"""
+        ends = self._generator.runway_ends(icao)
+        end = ends.get(runway)
+        other = end and next(
+            (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
+        )
+        if other:
+            self.store.save_landing(flight_id, 1, recording_on(end, other, end.elevation))
 
 
 def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
@@ -618,6 +665,44 @@ OFFLINE_FLIGHTS = [
         gates=[
             _offline_gate(1000, 31 * 60, "EGLL", "27L", ias_kt=138, vapp_kt=134),
             _offline_gate(500, 31 * 60 + 38, "EGLL", "27L", ias_kt=146, vapp_kt=134, bank_deg=-4),
+        ],
+    ),
+    # Geneva 22, its approach along the lake, for the replay's terrain and water
+    _offline_flight(
+        "2026-12-07", "EGLL", "LSGG", 9 * 3600, 95, 80, 7400, 3600, 3700,
+        Touchdown(vs_fpm=180, g=1.24, bounces=0, lat=46.24, lon=6.11, icao="LSGG",
+                  runway="22", past_threshold_ft=1450, off_centre_ft=-6, float_s=5.1,
+                  crab=2.0, wind_dir=230, wind_kt=9, wind_head_kt=8.9, wind_cross_kt=1.6),
+        dep_runway="27R", sid="DET2J", arr_runway="22", star="BELUS2N", approach="I22",
+        ap_off_ft=1200,
+        checklist_json="[]",
+        flight_no="A125", cruise_fl=370, max_alt_ft=37000, alternate="LFLL",
+        planned_nm=430, planned_tailwind_kt=8, flown_nm=448,
+        dep_metar="EGLL 070830Z 24010KT 9999 SCT025 09/05 Q1015",
+        arr_metar="LSGG 071030Z 23009KT CAVOK 06/M02 Q1021",
+        track=_offline_track((51.47, -0.45), (46.24, 6.11), 9 * 3600 + 14 * 60, 80, 37000, 7200, 3700),
+        gates=[
+            _offline_gate(1000, 10 * 3600 + 34 * 60, "LSGG", "22", ias_kt=139, vapp_kt=137),
+            _offline_gate(500, 10 * 3600 + 34 * 60 + 40, "LSGG", "22", ias_kt=140, vapp_kt=137),
+        ],
+    ),
+    # Wick 13 on the coast, with a tailwind
+    _offline_flight(
+        "2026-12-08", "EGPH", "EGPC", 14 * 3600, 55, 40, 5200, 1900, 1950,
+        Touchdown(vs_fpm=260, g=1.33, bounces=0, lat=58.455, lon=-3.085, icao="EGPC",
+                  runway="13", past_threshold_ft=2100, off_centre_ft=10, float_s=7.8,
+                  crab=2.5, wind_dir=280, wind_kt=14, wind_head_kt=-12.8, wind_cross_kt=5.7),
+        dep_runway="24", sid="GOSA1C", arr_runway="13", star="", approach="R13",
+        ap_off_ft=900,
+        checklist_json="[]",
+        flight_no="A126", cruise_fl=210, max_alt_ft=21000, alternate="EGPE",
+        planned_nm=185, planned_tailwind_kt=10, flown_nm=192,
+        dep_metar="EGPH 081330Z 27012KT 9999 FEW030 06/01 Q1009",
+        arr_metar="EGPC 081430Z 28014KT 9999 SCT028 05/00 Q1010",
+        track=_offline_track((55.95, -3.37), (58.455, -3.085), 14 * 3600 + 10 * 60, 40, 21000, 5000, 1950),
+        gates=[
+            _offline_gate(1000, 14 * 3600 + 49 * 60, "EGPC", "13", ias_kt=144, vapp_kt=142),
+            _offline_gate(500, 14 * 3600 + 49 * 60 + 35, "EGPC", "13", ias_kt=145, vapp_kt=142),
         ],
     ),
 ]

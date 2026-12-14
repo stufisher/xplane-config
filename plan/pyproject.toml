@@ -22,4 +22,4 @@ plan-gen = "plan.planner.generate:main"
 
 [tool.setuptools.package-data]
 "*" = ["*.css", "*.js", "*.yaml"]
-plan = ["assets/*.ttf", "assets/icon/*.png"]
+plan = ["assets/*.ttf", "assets/icon/*.png", "touchdown/viewer/*.html", "touchdown/viewer/THREE_LICENSE"]

@@ -28,11 +28,17 @@ class LandingScore:
         generator: Generator,
         metar: Callable,
         divert_icao: Callable[[], str | None],
+        replay: Callable[[], None] | None = None,
+        replay_saved: Callable[[], bool] | None = None,
     ):
         self._plan = plan
         self._generator = generator
         self._metar = metar
         self._divert_icao = divert_icao
+        # Opens the last landing's replay
+        self._replay = replay
+        # Whether that replay is saved yet
+        self._replay_saved = replay_saved
         self.last: Touchdown | None = None
         self.previous: Touchdown | None = None
         # Gates of the approach being flown, and of the last landing's
@@ -123,6 +129,21 @@ class LandingScore:
                     landing_detail_html(touchdown, self.previous, self.last_gates), sanitize=False
                 )
                 with ui.row().classes("w-full justify-end"):
+                    if self._replay:
+                        replay = ui.button("Replay", icon="3d_rotation", on_click=self._replay).props("flat")
+                        if self._replay_saved:
+                            # Greyed out until the rollout ends and the replay is
+                            # saved, then pulsing if that happens while it's open
+                            replay.tooltip("Saved once the rollout ends")
+                            replay.set_enabled(self._replay_saved())
+
+                            def refresh():
+                                saved = self._replay_saved()
+                                if saved and not replay.enabled:
+                                    replay.classes("animate-pulse").props("color=primary")
+                                replay.set_enabled(saved)
+
+                            ui.timer(1, refresh)
                     ui.button("Close", on_click=dialog.close).props("flat")
                 if close_after:
                     ui.timer(close_after, dialog.close, once=True)
