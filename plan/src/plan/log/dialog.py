@@ -141,10 +141,15 @@ class FlightLogDialog:
             with ui.row().classes("w-full items-center"):
                 ui.label("Flight log").classes("text-h6 flex-1")
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
-            if not count:
-                ui.label("No flights yet").classes("text-grey-6")
-            else:
-                _totals(self._store, lambda flight_id, chart: self._detail(self._store.flight(flight_id), dialog, chart))
+            # Refreshed after a delete, as the dialog stays open
+            @ui.refreshable
+            def totals():
+                if not self._store.count():
+                    ui.label("No flights yet").classes("text-grey-6")
+                else:
+                    _totals(self._store, lambda flight_id, chart: self._detail(self._store.flight(flight_id), dialog, chart))
+
+            totals()
 
             # Ticked flights, kept across pages
             selected: set[int] = set()
@@ -169,8 +174,10 @@ class FlightLogDialog:
                 for flight_id in selected:
                     self._store.delete(flight_id)
                 sure.close()
-                dialog.close()
-                self.show()
+                selected.clear()
+                delete_selected.set_text("Delete selected")
+                delete_selected.set_enabled(False)
+                self._refresh_log()
 
             if count:
                 with ui.row().classes("w-full"):
@@ -191,6 +198,9 @@ class FlightLogDialog:
                             if self._replay and self._store.has_landing(row.flight.id)
                             else None,
                         )
+
+            # A delete here or from a flight's details refreshes the open log
+            self._refresh_log = lambda: (totals.refresh(), rows.refresh())
 
             def turn(page):
                 rows.refresh(page)
@@ -254,8 +264,7 @@ class FlightLogDialog:
                 dialog.close()
                 if chart_dialog:
                     chart_dialog.close()
-                log_dialog.close()
-                self.show()
+                self._refresh_log()
 
             with ui.row().classes("w-full justify-between"):
                 confirm = ui.button("Delete", on_click=lambda: (confirm.set_visibility(False), sure.set_visibility(True))).props("flat color=negative")
