@@ -16,6 +16,7 @@ from ..core import terrain
 from ..core.apt import parse_airport_data
 from ..core.cifp import leg_from_row
 from ..core.xplane import XPlanePaths
+from .debrief import LIMITS, debrief
 from .replay import LandingRecording, LandingSample
 from .synthetic import simulate
 from .touchdown import _offsets, runway_at
@@ -365,7 +366,7 @@ def replay_data(
     gs_source = "ILS" if ils else "CIFP" if gs_deg else "est."
     if not gs_deg:
         gs_deg, tch_ft = EST_GS_DEG, CIFP_TCH_FT
-    return {
+    data = {
         "icao": icao,
         "runway": {
             "name": end.name,
@@ -390,7 +391,12 @@ def replay_data(
         ),
         "ideal": _ideal(out, gs_deg, tch_ft, vapp_kt, wind),
         "terrain": grid,
+        "limits": LIMITS,
     }
+    checked = debrief(data)
+    data["debrief"] = checked["items"]
+    data["contacts"] = checked["contacts"]
+    return data
 
 
 def _terrain(end, rwy_hdg, length_m, width_m, lats, lons, ground_msl, profile_x, profile_z, level_m) -> dict | None:

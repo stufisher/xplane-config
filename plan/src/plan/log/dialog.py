@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace as NS
 
 from metar import Metar
-from nicegui import ui
+from nicegui import run, ui
 
 from ..approach.gate import Gate
 from ..approach.view import approach_part, gates_html
@@ -125,10 +125,12 @@ PAGE_SIZE = 20
 
 
 class FlightLogDialog:
-    def __init__(self, store: FlightStore, board, replay=None):
+    def __init__(self, store: FlightStore, board, replay=None, review=None):
         self._store = store
-        # Opens a flight's landing replay by its id
+        # Opens a flight's landing replay by its id, and a time in it
         self._replay = replay
+        # The common faults of the last n landings with a replay
+        self._review = review
         # ICAO -> (IATA code, city), each "" when unknown
         self._board = board
 
@@ -147,7 +149,11 @@ class FlightLogDialog:
                 if not self._store.count():
                     ui.label("No flights yet").classes("text-grey-6")
                 else:
-                    _totals(self._store, lambda flight_id, chart: self._detail(self._store.flight(flight_id), dialog, chart))
+                    _totals(
+                        self._store,
+                        lambda flight_id, chart: self._detail(self._store.flight(flight_id), dialog, chart),
+                        self.show_review if self._review and self._replay else None,
+                    )
 
             totals()
 
@@ -215,6 +221,38 @@ class FlightLogDialog:
                     ).props("max-pages=7 boundary-numbers")
         dialog.on("hide", dialog.delete)
         dialog.open()
+
+    async def show_review(self):
+        """The faults that came up in more than one of the last landings"""
+        with ui.dialog() as dialog, ui.card().classes("text-sm gap-2").style("width: 760px; max-width: 95vw"):
+            with ui.row().classes("w-full items-center no-wrap"):
+                ui.label("Common faults").classes("text-h6 flex-1")
+                count = ui.select(
+                    {n: f"Last {n}" for n in REVIEW_COUNTS}, value=REVIEW_COUNTS[1]
+                ).props("dense outlined options-dense")
+                ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+            body = ui.column().classes("w-full gap-2")
+        # Only the newest request fills the body
+        latest = [0]
+
+        async def load(_=None):
+            latest[0] += 1
+            mine = latest[0]
+            body.clear()
+            with body, ui.column().classes("w-full items-center py-8"):
+                ui.spinner(size="lg")
+                ui.label("Reading the landings…").classes("text-grey-6")
+            found = await run.io_bound(self._review, count.value)
+            if mine != latest[0] or body.is_deleted:
+                return
+            body.clear()
+            with body:
+                _common_faults(found, self._replay)
+
+        count.on_value_change(load)
+        dialog.on("hide", dialog.delete)
+        dialog.open()
+        await load()
 
     def _detail(self, flight: Flight, log_dialog, chart_dialog=None):
         """chart_dialog, the landings chart it was opened from, closes with
@@ -317,10 +355,10 @@ def _header(flight: Flight, board, dialog):
         ui.button(icon="close", on_click=dialog.close).props("flat round dense")
 
 
-def _totals(store: FlightStore, open_detail):
+def _totals(store: FlightStore, open_detail, open_review=None):
     """The whole log at a glance: flights, time, distance, fuel, landings
     and checklists; open_detail(flight id, chart dialog) opens a flight from
-    the landings chart"""
+    the landings chart, open_review the common faults"""
     t = store.totals()
     diff, colour = _difference(t.trip_used_kg, t.trip_planned_kg)
     with ui.grid(columns=3).classes("w-full gap-2"):
@@ -339,7 +377,7 @@ def _totals(store: FlightStore, open_detail):
                 f"{t.stable_approaches}/{t.approaches} stable" if t.approaches else "",
                 f"{t.go_arounds} go-around{'s' if t.go_arounds != 1 else ''}",
             ])),
-            on_click=(lambda: _landings_dialog(store.landings(), open_detail)) if t.landings else None,
+            on_click=(lambda: _landings_dialog(store.landings(), open_detail, open_review)) if t.landings else None,
         )
         _stat(
             "Checklist",
@@ -367,11 +405,11 @@ def _stat(caption: str, value: str, detail: str = "", colour: str | None = None,
 LANDINGS_SHOWN = 25
 
 
-def _landings_dialog(landed: list[Landing], open_detail):
+def _landings_dialog(landed: list[Landing], open_detail, open_review=None):
     """Every scored landing, oldest first: the score as a bar in its grade's
     colour, with the descent rate and g at touchdown; the last
     LANDINGS_SHOWN at first, with a slider over the rest. Clicking a
-    landing opens its flight."""
+    landing opens its flight; open_review opens the common faults."""
     labels = [f"{(l.date or '')[5:]}\n{l.dep or '?'}-{l.arr or '?'}" for l in landed]
 
     def axis(name, colour, position, offset=0, **more):
@@ -417,6 +455,10 @@ def _landings_dialog(landed: list[Landing], open_detail):
     with ui.dialog() as dialog, ui.card().classes("text-sm").style("width: 720px; max-width: 95vw"):
         with ui.row().classes("w-full items-center"):
             ui.label("Landings").classes("text-h6 flex-1")
+            if open_review:
+                ui.button("Common faults", icon="fact_check", on_click=open_review).props(
+                    "flat dense no-caps"
+                ).tooltip("Faults that came up in more than one of the last landings")
             ui.button(icon="close", on_click=dialog.close).props("flat round dense")
         ui.echart({
             "backgroundColor": "transparent",
@@ -454,6 +496,52 @@ def _landings_dialog(landed: list[Landing], open_detail):
         )
     dialog.on("hide", dialog.delete)
     dialog.open()
+
+
+# Landings the common faults can cover, the second shown at first
+REVIEW_COUNTS = (5, 10, 20, 50)
+# A check's grade as the replay's debrief colours it
+GRADE_COLOURS = {"warn": PART_COLOURS["fair"], "bad": PART_COLOURS["bad"]}
+
+
+def _common_faults(found: dict, replay):
+    """Each fault seen in more than one landing: how often, its typical value
+    and target, a tip and a chip per landing that opens its replay at the
+    fault"""
+    n = found["landings"]
+    if not n:
+        ui.label("No landing replays yet").classes("text-grey-6")
+        return
+    ui.label(f"Over the last {n} landing{'s' if n > 1 else ''} with a replay, most common first").classes(
+        "text-grey-6"
+    )
+    if not found["faults"]:
+        ui.label("Nothing missed more than once").classes("text-grey-6")
+        return
+    with ui.list().props("separator dense").classes("w-full"):
+        for row in found["faults"]:
+            with ui.item().classes("w-full px-1"), ui.item_section().classes("gap-1"):
+                with ui.row().classes("w-full items-baseline no-wrap gap-2"):
+                    ui.label(row["text"]).classes("text-subtitle2").style(
+                        f"color: {GRADE_COLOURS.get(row['grade'], 'inherit')}"
+                    )
+                    ui.label(row["check"]).classes("text-grey-6")
+                    ui.space()
+                    ui.label(f"{row['count']} of {row['of']}").classes("text-weight-medium")
+                detail = [f"typical {row['typical']}" if row["typical"] else "", f"target {row['target']}"]
+                ui.label(" · ".join(filter(None, detail))).classes("text-grey-6")
+                if row["tip"]:
+                    ui.label(row["tip"]).style(f"color: {NOTE_COLOUR}")
+                with ui.row().classes("gap-1"):
+                    for landing in row["landings"]:
+                        # e.g. "12-13 1432Z", from "2026-12-13 1432Z · A123 · 338 fpm"
+                        ui.chip(
+                            landing["label"].split(" · ")[0][5:] or landing["label"], icon="3d_rotation",
+                            on_click=lambda l=landing: replay(l["id"], l["t"]),
+                        ).props("dense clickable outline").tooltip(f"{landing['label']}: {landing['flown']}")
+    ui.label("Targets are Airbus figures where known, otherwise typical values.").classes(
+        "text-caption text-grey-6"
+    )
 
 
 def _landing_bar(landing: Landing) -> dict:

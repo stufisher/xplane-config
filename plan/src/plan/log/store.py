@@ -441,6 +441,13 @@ class FlightStore:
         )
         return [row[0] for row in rows]
 
+    def replay_flights(self, limit: int) -> list[int]:
+        """Flights with a landing replay, newest first"""
+        rows = self._db.execute(
+            "SELECT DISTINCT flight_id FROM landing_replays ORDER BY flight_id DESC LIMIT ?", (limit,)
+        )
+        return [row[0] for row in rows]
+
     def landing(self, flight_id: int, approach: int | None = None) -> tuple[int, LandingRecording] | None:
         """(approach, its replay) for the given approach, or the flight's last
         one recorded; None without any"""
