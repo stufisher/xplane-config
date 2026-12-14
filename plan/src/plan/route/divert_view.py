@@ -111,6 +111,11 @@ class DivertDialog:
                 self._map = RouteMap()
                 self._map.leaflet.style(f"width: {MAP_WIDTH}; height: 200px")
 
+            # Shown while the sim's airport positions are read the first time
+            with ui.row().classes("items-center gap-2") as self._loading:
+                ui.spinner(size="sm")
+                ui.label("Reading the sim's airport positions…").classes("text-sm")
+            self._loading.set_visibility(False)
             self._airport_label = ui.label("").classes("text-sm")
             self._runways_table = ui.table(
                 columns=[
@@ -164,7 +169,7 @@ class DivertDialog:
                 )
             )
         if icao:
-            position = self._generator.positions([icao]).get(icao)
+            position = self._divert.position(icao)
             if position:
                 points.append(
                     SimpleNamespace(
@@ -225,8 +230,12 @@ class DivertDialog:
                 )
             ]
 
-        with busy(self._airports_table, self._refresh):
-            self._airports_table.rows = await run.io_bound(rows)
+        self._loading.set_visibility(not self._divert.positions_loaded)
+        try:
+            with busy(self._airports_table, self._refresh):
+                self._airports_table.rows = await run.io_bound(rows)
+        finally:
+            self._loading.set_visibility(False)
         self._airports_table.selected = []
         self._airports_table.update()
         self._show_route()
@@ -236,9 +245,13 @@ class DivertDialog:
             return
         aircraft = self._aircraft()
         lat, lon, altitude, variation = aircraft if aircraft else (0, 0, 0, 0)
-        airport = self._divert.airport(
-            e.value, lat, lon, altitude, self._speed() or None
-        )
+        self._loading.set_visibility(not self._divert.positions_loaded)
+        try:
+            airport = await run.io_bound(
+                self._divert.airport, e.value, lat, lon, altitude, self._speed() or None
+            )
+        finally:
+            self._loading.set_visibility(False)
         if airport is None:
             return
         row = await run.io_bound(self._row, airport, variation)

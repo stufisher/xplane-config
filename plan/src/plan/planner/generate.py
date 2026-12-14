@@ -547,6 +547,10 @@ class Generator:
         info = self._airports.get(icao, {})
         return place.iata or info.get("iata") or "", place.city or ""
 
+    def openflights_iata(self, icao):
+        """IATA code from OpenFlights alone, '' when it has none"""
+        return self._places.lookup(icao).iata or ""
+
     def _pool(self, scheduled_only, small=False):
         if small:
             return self._small_candidates if scheduled_only else self._small_plannable

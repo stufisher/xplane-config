@@ -3,8 +3,10 @@ onto the final approach of the chosen runway."""
 
 from dataclasses import dataclass, field
 import math
+import threading
 
-from ..core.apt import heading_and_length
+from ..core import paths
+from ..core.apt import airport_positions, heading_and_length
 from ..planner.generate import Generator, course, nm
 
 # Final approach length, nm: the intercept point is this far from the threshold
@@ -68,6 +70,9 @@ LANDING_MARGIN = 1.15
 # Airports listed as nearby, and how far to look, nm
 NEARBY_COUNT = 30
 NEARBY_RADIUS = 400
+# airports-py and the sim's apt.dat further apart than this, nm, are taken
+# as different places, and the sim's name is shown
+SAME_PLACE_NM = 5
 M_TO_FT = 3.28084
 
 
@@ -617,6 +622,9 @@ class Divert:
     def __init__(self, generator: Generator):
         self._generator = generator
         self._ils = None
+        # ICAO -> (lat, lon, elevation ft) from the sim's apt.dat, read once
+        self._positions = None
+        self._positions_lock = threading.Lock()
         # Airports an airliner could use, short runways included; requiring an
         # IATA code leaves out private and military fields, which airports-py
         # often marks as having scheduled service
@@ -642,6 +650,42 @@ class Divert:
             choices[icao] = f"{label} ({icao}) {info.get('airport', '')}".strip()
         return dict(sorted(choices.items(), key=lambda item: item[1]))
 
+    @property
+    def positions_loaded(self) -> bool:
+        return self._positions is not None
+
+    def load_positions(self) -> dict:
+        """The sim's airport positions, which replace airports-py's, some of
+        which are far off; read from apt.dat the first time"""
+        with self._positions_lock:
+            if self._positions is None:
+                self._positions = airport_positions(
+                    self._generator.paths.apt, paths.CACHE_DIR
+                )
+        return self._positions
+
+    def position(self, icao):
+        """(lat, lon) from the sim's apt.dat, else airports-py's; None when
+        neither knows it"""
+        found = self.load_positions().get(icao)
+        if found:
+            return found[0], found[1]
+        info = self._generator.airports.get(icao)
+        return (info["latitude"], info["longitude"]) if info else None
+
+    def names(self, icao) -> tuple[str, str, str]:
+        """(IATA, city, name); when airports-py's entry is somewhere else, the
+        sim's name, OpenFlights' IATA code alone, and the sim's city only
+        where OpenFlights has none"""
+        iata, city = self._generator.board(icao)
+        info = self._generator.airports.get(icao, {})
+        sim = self.load_positions().get(icao)
+        if sim and info:
+            theirs = (info["latitude"], info["longitude"])
+            if nm(theirs, (sim[0], sim[1])) > SAME_PLACE_NM:
+                return self._generator.openflights_iata(icao), city or sim[4], sim[3]
+        return iata, city, info.get("airport", "")
+
     def ils(self, icao):
         if self._ils is None:
             try:
@@ -656,10 +700,11 @@ class Divert:
         info = self._airports.get(icao) or self._generator.airports.get(icao)
         if info is None:
             return None
-        here, there = (lat, lon), (info["latitude"], info["longitude"])
+        here, there = (lat, lon), self.position(icao)
         distance = nm(here, there)
-        iata, city = self._generator.board(icao)
-        elevation = self._generator.field_elevation(icao)
+        iata, city, name = self.names(icao)
+        sim = self.load_positions().get(icao)
+        elevation = sim[2] if sim else self._generator.field_elevation(icao)
         # Height to lose before the final approach, at an expedited descent
         intercept = elevation + FINAL_NM * DESCENT_FT_PER_NM
         gradient = expedite_ft_per_nm(ground_speed_kt)
@@ -669,7 +714,7 @@ class Divert:
             icao=icao,
             iata=iata,
             city=city,
-            name=info.get("airport", ""),
+            name=name,
             distance=distance,
             bearing_true=course(here, there),
             elevation_ft=elevation,
@@ -690,8 +735,8 @@ class Divert:
         here = (lat, lon)
         close = []
         airports = self._all if small else self._airports
-        for icao, info in airports.items():
-            distance = nm(here, (info["latitude"], info["longitude"]))
+        for icao in airports:
+            distance = nm(here, self.position(icao))
             if distance <= NEARBY_RADIUS:
                 close.append((distance, icao))
         close.sort()
