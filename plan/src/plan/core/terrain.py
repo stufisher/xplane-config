@@ -303,3 +303,75 @@ def heights(lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     if zoom >= LAKE_ZOOM:
         water |= _lakes(mosaic)
     return _sample(mosaic, zoom, tiles, lats, lons), _sample(water, zoom, tiles, lats, lons)
+
+
+# Spacing of the samples along and across a corridor, nm
+CORRIDOR_STEP_NM = 0.2
+
+
+class Ground:
+    """Terrain heights over an area, loaded once and sampled along corridors"""
+
+    def __init__(self, mosaic, zoom, tiles, bounds):
+        self._mosaic = mosaic
+        self._zoom = zoom
+        self._tiles = tiles
+        # (south, west, north, east) the area covers
+        self.bounds = bounds
+
+    @classmethod
+    def load(cls, points, margin_nm) -> "Ground | None":
+        """Heights round points ((lat, lon) pairs) out to margin_nm, from the
+        finest zoom whose tiles stay within MAX_HEIGHT_TILES; None when no
+        tile could be had"""
+        lats = [p[0] for p in points]
+        lons = [p[1] for p in points]
+        scale = max(math.cos(math.radians(max(abs(min(lats)), abs(max(lats))))), 0.1)
+        south, north = min(lats) - margin_nm / 60, max(lats) + margin_nm / 60
+        west = min(lons) - margin_nm / (60 * scale)
+        east = max(lons) + margin_nm / (60 * scale)
+        zoom = MAX_ZOOM
+        tiles = _tile_range([south, north], [west, east], zoom)
+        while zoom > MIN_ZOOM and _count(tiles) > MAX_HEIGHT_TILES:
+            zoom -= 1
+            tiles = _tile_range([south, north], [west, east], zoom)
+        mosaic = _mosaic(zoom, tiles)
+        if mosaic is None:
+            return None
+        # The sea and polders count as sea level
+        return cls(np.maximum(mosaic, 0) * M_TO_FT, zoom, tiles, (south, west, north, east))
+
+    def covers(self, points) -> bool:
+        south, west, north, east = self.bounds
+        return all(south <= lat <= north and west <= lon <= east for lat, lon in points)
+
+    def corridor(self, path, half_width_nm, step_nm=CORRIDOR_STEP_NM):
+        """(distance along path, nm; highest ground across the corridor, ft) at
+        points every step_nm along path, a list of (lat, lon), checking
+        half_width_nm either side"""
+        across = np.arange(-half_width_nm, half_width_nm + step_nm / 2, step_nm)
+        distances, lats, lons = [], [], []
+        start = 0.0
+        segments = list(zip(path, path[1:]))
+        for n, (a, b) in enumerate(segments):
+            scale = math.cos(math.radians(a[0]))
+            dx, dy = (b[1] - a[1]) * 60 * scale, (b[0] - a[0]) * 60
+            length = math.hypot(dx, dy)
+            if length < 1e-6:
+                continue
+            ux, uy = dx / length, dy / length
+            along = np.arange(0, length, step_nm)
+            if n == len(segments) - 1:
+                along = np.append(along, length)
+            # Each point along, then across from left to right
+            x = along[:, None] * ux + across[None, :] * uy
+            y = along[:, None] * uy - across[None, :] * ux
+            lats.append(a[0] + y / 60)
+            lons.append(a[1] + x / (60 * scale))
+            distances.append(start + along)
+            start += length
+        if not distances:
+            return np.zeros(1), np.zeros(1)
+        lat, lon = np.concatenate(lats), np.concatenate(lons)
+        heights = _sample(self._mosaic, self._zoom, self._tiles, lat, lon)
+        return np.concatenate(distances), heights.max(axis=1)

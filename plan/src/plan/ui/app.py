@@ -433,6 +433,7 @@ class UI:
             await run.io_bound(self._plan.refresh_live_weather)
         self._weather.update()
         self._progress.update_enroute()
+        await self._tracker.refresh_terrain()
         self._tracker.update()
         self._lines.update()
         await self._alternate.refresh()

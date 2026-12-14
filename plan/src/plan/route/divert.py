@@ -5,8 +5,13 @@ from dataclasses import dataclass, field
 import math
 import threading
 
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
 from ..core import paths
 from ..core.apt import airport_positions, heading_and_length
+from ..core.cifp import procedure_legs
+from ..core.terrain import CORRIDOR_STEP_NM
 from ..planner.generate import Generator, course, nm
 
 # Final approach length, nm: the intercept point is this far from the threshold
@@ -74,6 +79,27 @@ NEARBY_RADIUS = 400
 # as different places, and the sim's name is shown
 SAME_PLACE_NM = 5
 M_TO_FT = 3.28084
+# Terrain clearance off the final: 1000ft, 2000ft over ground above 5000ft,
+# as grid MORA and mountainous-area minimum vectoring altitudes
+TERRAIN_MARGIN_FT = 1000
+MOUNTAIN_MARGIN_FT = 2000
+MOUNTAIN_FT = 5000
+# Ground this far either side of, and ahead and behind, a point off the final
+# sets its safe altitude, nm
+CORRIDOR_NM = 5
+# The final clears ground within this of the centreline by FINAL_MARGIN_FT
+# (about the PANS-OPS intermediate segment's 150m) from FINAL_CHECK_NM out
+FINAL_CORRIDOR_NM = 0.5
+FINAL_MARGIN_FT = 500
+FINAL_CHECK_NM = 3
+# Final lengths tried when terrain is known, nm, and the longest a published
+# approach's IF or FAF altitude can ask for
+FINAL_CHOICES_NM = (10, 12, 15)
+MAX_FINAL_NM = 20
+# Descent legs tried, nm: the intercept line extended back by this much
+DESCENT_LEG_NM = (5, 10, 15, 20)
+# Terrain loaded round the aircraft and runway, nm
+TERRAIN_AREA_NM = 50
 
 
 @dataclass
@@ -138,6 +164,10 @@ class Leg:
     minutes: float = 0
     # Already flown
     done: bool = False
+    # Lowest altitude for the terrain ahead, ft, and nm until past it; None
+    # when the terrain is unknown or below the leg's end altitude
+    min_ft: int | None = None
+    min_nm: float | None = None
 
 
 @dataclass
@@ -285,6 +315,10 @@ class Vectors:
     # how far off it the aircraft is, nm, positive to the right
     steer_mag: float | None = None
     off_centreline_nm: float = 0.0
+    # Before a descent leg: nm to its start, and its heading; 0 and None
+    # without one
+    via_nm: float = 0.0
+    via_heading_mag: float | None = None
 
 
 def read_ils(earth_nav_path) -> dict:
@@ -363,17 +397,56 @@ class Route:
     intercept: tuple[float, float]
     final_true: float
     intercept_true: float
+    final_nm: float = FINAL_NM
+    intercept_alt_ft: int = 0
+    # Start of a descent leg flown along the intercept line to the join
+    # point, None without one
+    via: tuple[float, float] | None = None
+    # "" when terrain is unknown, "ok", "ridge" when the direct leg crosses
+    # ground above the intercept altitude, "conflict" when the intercept leg or
+    # the final doesn't clear it
+    terrain: str = ""
+    # What terrain changed or found, for tooltips and the legs display
+    notes: list[str] = field(default_factory=list)
 
 
-def plan_route(lat, lon, runway: RunwayEnd) -> Route:
-    """Join point and intercept point for joining final from the side of the
-    extended centreline the aircraft is on, turning towards the runway"""
+def glide_ft_per_nm(runway: RunwayEnd) -> float:
+    angle = runway.ils.glideslope if runway.ils and runway.ils.glideslope else 3.0
+    return math.tan(math.radians(angle)) * 6076
+
+
+def intercept_alt(runway: RunwayEnd, final_nm) -> int:
+    """Glide path altitude final_nm out, to the nearest 100ft"""
+    alt = runway.elevation_ft + THRESHOLD_HEIGHT + final_nm * glide_ft_per_nm(runway)
+    return int(round(alt, -2))
+
+
+def published_final_nm(cifp_dir, icao, approach, runway: RunwayEnd) -> float | None:
+    """Final length whose intercept altitude meets the approach's IF and FAF
+    minimum altitudes, at most MAX_FINAL_NM; None without one"""
+    if not approach:
+        return None
+    floors = []
+    for leg in procedure_legs(cifp_dir, icao, "APPCH", approach):
+        if leg.missed or leg.route == "A" or leg.role not in ("IF", "FAF") or not leg.alt1:
+            continue
+        if leg.alt_kind in ("+", "@"):
+            floors.append(leg.alt1)
+        elif leg.alt_kind == "B":
+            floors.append(min(leg.alt1, leg.alt2 or leg.alt1))
+    if not floors:
+        return None
+    needed = (max(floors) - runway.elevation_ft - THRESHOLD_HEIGHT) / glide_ft_per_nm(runway)
+    return min(needed, MAX_FINAL_NM)
+
+
+def _geometry(runway: RunwayEnd, final_nm, side) -> Route:
+    """Join and intercept points for joining a final_nm final from side (1 or
+    -1) of the extended centreline"""
     threshold = (runway.lat, runway.lon)
     final_true = runway.final_true
     ux, uy = unit(final_true)
-    intercept = (-FINAL_NM * ux, -FINAL_NM * uy)
-    ax, ay = to_local(threshold, (lat, lon))
-    side = 1 if ux * ay - uy * ax > 0 else -1
+    intercept = (-final_nm * ux, -final_nm * uy)
     intercept_true = (final_true + side * INTERCEPT_ANGLE) % 360
     ix, iy = unit(intercept_true)
     join = (intercept[0] - INTERCEPT_NM * ix, intercept[1] - INTERCEPT_NM * iy)
@@ -383,7 +456,159 @@ def plan_route(lat, lon, runway: RunwayEnd) -> Route:
         intercept=from_local(threshold, intercept),
         final_true=final_true,
         intercept_true=intercept_true,
+        final_nm=final_nm,
+        intercept_alt_ft=intercept_alt(runway, final_nm),
     )
+
+
+def _extended(route: Route, extra_nm) -> tuple[float, float]:
+    """The intercept line extended back from the join point by extra_nm"""
+    ix, iy = unit(route.intercept_true)
+    jx, jy = to_local(route.threshold, route.join)
+    return from_local(route.threshold, (jx - extra_nm * ix, jy - extra_nm * iy))
+
+
+def safe_floor(ground, path):
+    """(distance along path, nm; safe altitude, ft): the highest ground in the
+    corridor, ahead and behind within CORRIDOR_NM too, plus the margin"""
+    s, high = ground.corridor(path, CORRIDOR_NM)
+    safe = high + np.where(high > MOUNTAIN_FT, MOUNTAIN_MARGIN_FT, TERRAIN_MARGIN_FT)
+    n = int(round(CORRIDOR_NM / CORRIDOR_STEP_NM))
+    return s, sliding_window_view(np.pad(safe, n, mode="edge"), 2 * n + 1).max(axis=1)
+
+
+def _stair(safe):
+    """Lowest altitude at each point that never needs a climb later"""
+    return np.maximum.accumulate(safe[::-1])[::-1]
+
+
+def extra_nm(s, safe, end_nm, end_alt, gradient, start_alt=None) -> float:
+    """Track to add to stay above the floor and still get down to end_alt by
+    end_nm along at gradient ft per nm; start_alt also counts the height to
+    lose from the aircraft"""
+    stair = _stair(safe)
+    needed = np.where(stair > end_alt, (stair - end_alt) / gradient - (end_nm - s), 0)
+    extra = max(float(needed.max(initial=0)), 0.0)
+    if start_alt is not None:
+        extra = max(extra, (start_alt - end_alt) / gradient - end_nm)
+    return extra
+
+
+def plan_route(lat, lon, runway: RunwayEnd, ground=None, min_final_nm=None) -> Route:
+    """Join and intercept points, turning towards the runway. Without ground
+    (core.terrain.Ground) final is joined from the side of the extended
+    centreline the aircraft is on. With it, either side and longer finals are
+    tried: the intercept leg and the final must clear the terrain, then the
+    one needing the fewest extra miles to get down after any ridge on the
+    direct leg is kept, own side and shorter final first; still too high, a
+    descent leg along the extended intercept line is added. min_final_nm, from
+    the published approach, sets the shortest final."""
+    here = (lat, lon)
+    threshold = (runway.lat, runway.lon)
+    ux, uy = unit(runway.final_true)
+    ax, ay = to_local(threshold, here)
+    side = 1 if ux * ay - uy * ax > 0 else -1
+    shortest = min(max(FINAL_NM, min_final_nm or 0), MAX_FINAL_NM)
+    if ground is None:
+        return _geometry(runway, shortest, side)
+
+    finals = sorted({max(f, shortest) for f in FINAL_CHOICES_NM})
+    # A published ILS's own obstacle clearance is trusted on its final
+    trusted = bool(min_final_nm and runway.aligned_ils and runway.aligned_ils.glideslope)
+    glide = glide_ft_per_nm(runway)
+    candidates = []
+    for order, (s_, final_nm) in enumerate((s_, f) for s_ in (side, -side) for f in finals):
+        route = _geometry(runway, final_nm, s_)
+        alt = route.intercept_alt_ft
+        _, safe = ground.corridor([route.join, route.intercept], CORRIDOR_NM)
+        safe = safe + np.where(safe > MOUNTAIN_FT, MOUNTAIN_MARGIN_FT, TERRAIN_MARGIN_FT)
+        intercept_over = max(float(safe.max()) - alt, 0)
+        final_over = 0.0
+        if not trusted:
+            out = route.final_nm - FINAL_CHECK_NM
+            start = from_local(threshold, (-FINAL_CHECK_NM * ux, -FINAL_CHECK_NM * uy))
+            d, high = ground.corridor([start, route.intercept], FINAL_CORRIDOR_NM)
+            path = runway.elevation_ft + THRESHOLD_HEIGHT + (FINAL_CHECK_NM + d) * glide
+            final_over = max(float((high + FINAL_MARGIN_FT - path).max()), 0) if out > 0 else 0
+        d, safe = safe_floor(ground, [here, route.join])
+        extra = extra_nm(d, safe, d[-1], alt, DESCENT_FT_PER_NM)
+        valid = not intercept_over and not final_over
+        candidates.append(((not valid, final_over, intercept_over, extra, order), route, d, safe))
+    key, route, d, safe = min(candidates, key=lambda c: c[0])
+    _, final_over, intercept_over, extra, _ = key
+    alt = route.intercept_alt_ft
+
+    if final_over:
+        route.terrain = "conflict"
+        route.notes.append("final below terrain: no safe vectors, fly the published approach")
+    elif intercept_over:
+        route.terrain = "conflict"
+        route.notes.append(
+            f"intercept {intercept_over:.0f}ft below safe altitude: "
+            "no safe vectors, fly the published approach"
+        )
+    if route.intercept_true != _geometry(runway, route.final_nm, side).intercept_true:
+        route.notes.append("joins from the other side")
+    if route.final_nm > shortest:
+        route.notes.append(f"final {route.final_nm:.0f}nm")
+    elif route.final_nm > FINAL_NM:
+        route.notes.append(f"final {route.final_nm:.0f}nm for the published approach")
+
+    if extra > 0 and route.terrain != "conflict":
+        for leg_nm in DESCENT_LEG_NM:
+            via = _extended(route, leg_nm)
+            d2, safe2 = safe_floor(ground, [here, via, route.join])
+            if extra_nm(d2, safe2, d2[-1], alt, DESCENT_FT_PER_NM) == 0:
+                route.via = via
+                d, safe = d2, safe2
+                route.notes.append(f"descent leg {leg_nm}nm after the ridge")
+                break
+        else:
+            route.notes.append(f"ridge leaves too little room to descend, +{math.ceil(extra)}nm")
+    highest = float(_stair(safe)[0])
+    if highest > alt and route.terrain != "conflict":
+        route.terrain = "ridge"
+        route.notes.insert(0, f"ridge en route, MIN {math.ceil(highest / 100) * 100:.0f}ft")
+    elif not route.terrain:
+        route.terrain = "ok"
+    return route
+
+
+def via_passed(route: Route, lat, lon) -> bool:
+    """The descent leg's start is behind: close to it, or on the extended
+    intercept line past it"""
+    if route.via is None:
+        return True
+    thr = route.threshold
+    ax, ay = to_local(thr, (lat, lon))
+    vx, vy = to_local(thr, route.via)
+    ix, iy = unit(route.intercept_true)
+    along = (ax - vx) * ix + (ay - vy) * iy
+    off_line = abs(ix * (ay - vy) - iy * (ax - vx))
+    return math.hypot(ax - vx, ay - vy) <= JOIN_TOLERANCE_NM or (
+        along > 0 and off_line <= ON_LINE_NM
+    )
+
+
+@dataclass
+class Floor:
+    """Safe altitude along what is left of the direct leg, from where it was
+    worked out"""
+
+    at: tuple[float, float]
+    # Distance left to the join point, nm, decreasing, and the safe altitude
+    # there, ft
+    to_join: np.ndarray
+    safe_ft: np.ndarray
+
+
+def direct_floor(ground, lat, lon, route: Route, passed_via=True) -> Floor:
+    path = [(lat, lon)]
+    if route.via and not passed_via:
+        path.append(route.via)
+    path.append(route.join)
+    d, safe = safe_floor(ground, path)
+    return Floor((lat, lon), d[-1] - d, safe)
 
 
 def next_phase(route: Route, lat, lon, phase="direct") -> str:
@@ -398,8 +623,8 @@ def next_phase(route: Route, lat, lon, phase="direct") -> str:
     # Distance out on the approach side, and off the extended centreline
     out = -(ax * ux + ay * uy)
     off_final = abs(ux * ay - uy * ax)
-    on_final = 0 < out <= FINAL_NM + EARLY_FINAL_NM and off_final <= ON_FINAL_NM
-    past_intercept = 0 < out < FINAL_NM and off_final <= ON_LINE_NM
+    on_final = 0 < out <= route.final_nm + EARLY_FINAL_NM and off_final <= ON_FINAL_NM
+    past_intercept = 0 < out < route.final_nm and off_final <= ON_LINE_NM
     if phase == "final" or on_final or past_intercept:
         return "final"
 
@@ -422,6 +647,8 @@ def vectors(
     speeds: Speeds | None = None,
     route: Route | None = None,
     phase="direct",
+    floor: Floor | None = None,
+    passed_via=True,
 ) -> Vectors:
     """Direct to a join point, a 30 degree intercept, then the final approach,
     from the leg being flown; legs already flown have no distance and are done.
@@ -432,11 +659,14 @@ def vectors(
     it meets the final, so the direct leg descends to it from altitude_ft,
     then levels off to slow to green dot by the join point. The intercept leg slows to about F speed
     and the final to Vapp by 1000ft. Speeds are taken as ground speeds, with
-    the runway headwind taken off the final.
+    the runway headwind taken off the final. A route's descent leg is part of
+    the direct leg until passed_via. floor, the safe altitude along the
+    direct leg, keeps the descent advice above the terrain.
     """
     route = route or plan_route(lat, lon, runway)
     here = (lat, lon)
     step = PHASES.index(phase)
+    via = route.via if step == 0 and route.via and not passed_via else None
     # Where the aircraft is against the extended centreline: distance out on
     # the approach side, and off it, positive to the right
     thr = route.threshold
@@ -448,12 +678,15 @@ def vectors(
     def centreline(distance_out):
         return from_local(thr, (-distance_out * ux, -distance_out * uy))
 
-    to_join = nm(here, route.join) if step == 0 else 0.0
+    via_nm = nm(here, via) if via else 0.0
+    to_join = 0.0
+    if step == 0:
+        to_join = via_nm + nm(via, route.join) if via else nm(here, route.join)
     intercept_heading = (route.intercept_true + variation) % 360
     steer_mag = None
     if step == 0:
         to_intercept = INTERCEPT_NM
-        to_threshold = FINAL_NM
+        to_threshold = route.final_nm
     elif step == 1:
         # Head for the centreline ahead, closing at no more than the
         # intercept angle, from wherever the join point was passed
@@ -471,7 +704,7 @@ def vectors(
             aim = centreline(max(out - FINAL_LEAD_NM, 0))
             steer_mag = (course(here, aim) + variation) % 360
     legs = [
-        Leg("Direct", (course(here, route.join) + variation) % 360, to_join),
+        Leg("Direct", (course(here, via or route.join) + variation) % 360, to_join),
         Leg("Intercept", intercept_heading, to_intercept),
         Leg("Final", runway.heading_mag(variation), to_threshold),
     ]
@@ -482,7 +715,7 @@ def vectors(
     glide_ft_per_nm = math.tan(math.radians(angle)) * 6076
     # On the glide path where final is joined: the planned intercept point,
     # or the centreline point being steered for once past the join point
-    join_out = to_threshold if step < 2 else FINAL_NM
+    join_out = to_threshold if step < 2 else route.final_nm
     intercept_alt = runway.elevation_ft + THRESHOLD_HEIGHT + join_out * glide_ft_per_nm
     intercept_alt = int(round(intercept_alt, -2))
     total = sum(leg.distance for leg in legs)
@@ -517,13 +750,27 @@ def vectors(
         eta = total / ground_speed_kt * 60
 
     # The intercept leg is level, so the descent ends where it starts
-    if step == 0:
+    if step == 0 and floor is not None:
+        ahead = floor.to_join <= to_join + CORRIDOR_STEP_NM
+        descent, legs[0].min_ft, legs[0].min_nm = terrain_advice(
+            altitude_ft,
+            to_join - floor.to_join[ahead],
+            floor.safe_ft[ahead],
+            to_join - decel_nm,
+            intercept_alt,
+            speed,
+        )
+    elif step == 0:
         descent = descent_advice(altitude_ft - intercept_alt, to_join - decel_nm, speed)
     elif step == 1:
         descent = descent_advice(altitude_ft - intercept_alt, to_intercept, speed)
     else:
         descent = ""
     fixed = [route.join, route.intercept, route.threshold][step:]
+    labels = ["JOIN", "FINAL", "RWY"][step:]
+    if via:
+        fixed.insert(0, via)
+        labels.insert(0, "DESC")
     return Vectors(
         legs=legs,
         intercept_alt_ft=intercept_alt,
@@ -531,14 +778,43 @@ def vectors(
         total_nm=total,
         eta_min=eta,
         points=[here] + fixed,
-        point_labels=["JOIN", "FINAL", "RWY"][step:],
+        point_labels=labels,
         descent=descent,
         speeds=speeds,
         decel_nm=decel_nm,
         phase=phase,
         steer_mag=steer_mag,
         off_centreline_nm=off_right,
+        via_nm=via_nm,
+        via_heading_mag=(course(via, route.join) + variation) % 360 if via else None,
     )
+
+
+def terrain_advice(altitude_ft, s, safe, end_nm, end_alt, ground_speed_kt):
+    """(descent advice, lowest altitude ahead or None, nm until past it) for
+    getting down to end_alt by end_nm along without going below safe, the
+    safe altitude s nm along"""
+    stair = _stair(safe)
+    if len(stair) == 0 or stair[0] <= end_alt + 100:
+        return descent_advice(altitude_ft - end_alt, end_nm, ground_speed_kt), None, None
+    lowest = math.ceil(stair[0] / 100) * 100
+    # Past the ridge once the floor ahead drops below its highest
+    past = float(s[stair >= stair[0]].max())
+    if altitude_ft < stair[0] - 100:
+        ridge = float(s[np.argmax(safe)])
+        return f"climb to {lowest} now, ridge in {ridge:.0f}nm", lowest, past
+    if extra_nm(s, safe, end_nm, end_alt, DESCENT_FT_PER_NM) == 0:
+        advice = descent_advice(altitude_ft - end_alt, end_nm, ground_speed_kt)
+        return advice, lowest, past
+    expedite = expedite_ft_per_nm(ground_speed_kt)
+    extra = extra_nm(s, safe, end_nm, end_alt, expedite, altitude_ft)
+    if extra > 0:
+        return f"too high, +{math.ceil(extra)}nm", lowest, past
+    if altitude_ft > lowest + 100:
+        advice = f"descend to {lowest}, past ridge ({past:.0f}nm) expedite to {end_alt}"
+    else:
+        advice = f"maintain {lowest} until past ridge ({past:.0f}nm), then expedite to {end_alt}"
+    return advice, lowest, past
 
 
 # How far off the glide path counts as on it, and as well off it, ft
