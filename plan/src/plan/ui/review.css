@@ -1,0 +1,42 @@
+/* Header with the review sections, the current one underlined */
+.review-header {
+    background: #1d1d1d;
+    border-bottom: 1px solid #333;
+}
+.review-section-current {
+    box-shadow: inset 0 -2px 0 var(--q-secondary);
+    border-radius: 0;
+}
+
+/* Review pages on narrow screens: side-by-side cards stack, and the
+   flight's tiles go two to a row */
+@media (max-width: 767px) {
+    .responsive .nicegui-row.no-wrap.items-stretch {
+        flex-wrap: wrap;
+    }
+    .responsive .nicegui-row.no-wrap.items-stretch > * {
+        flex: 1 1 100%;
+        max-width: none !important;
+    }
+    .responsive .flight-tiles {
+        flex-wrap: wrap;
+    }
+    .responsive .flight-tiles > * {
+        flex: 1 1 calc(50% - 8px);
+    }
+}
+
+/* Charts page: the chart fills the window below the page header and the
+   chart's own controls */
+.charts-page .pan-zoom {
+    width: 100%;
+    height: calc(100vh - 190px);
+}
+.charts-page .pan-zoom svg {
+    width: 100%;
+    height: 100%;
+}
+.charts-page .chart-split {
+    max-height: none;
+    min-width: 0;
+}

@@ -1,4 +1,5 @@
 import os
+import threading
 from typing import Callable
 
 from nicegui import run, ui
@@ -48,13 +49,25 @@ def _cached_svg(path: str, build: Callable[[], str]) -> tuple[str, bool]:
         pass
     svg = build()
     os.makedirs(CACHE_DIR, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    # Written aside then renamed, so a browser opening the same chart never
+    # reads a part-written file
+    partial = f"{path}.{os.getpid()}.{threading.get_ident()}"
+    with open(partial, "w", encoding="utf-8") as f:
         f.write(svg)
+    os.replace(partial, path)
     return svg, False
 
 
+# ICAO -> label of every airport with procedures, by X-Plane root, shared by
+# every panel and read on first use
+_airports: dict[str, dict[str, str]] = {}
+
+
 class ChartPanel:
-    """Approach, SID, STAR, VFR and airport charts popup"""
+    """Approach, SID, STAR, VFR and airport charts, in a popup or drawn
+    into a page. Without plan there's no aircraft or "Here" button; without
+    metar the starting runway is the traffic pattern's or the first; without
+    shown_arrival the charts open on no airport."""
 
     def __init__(
         self,
@@ -62,8 +75,8 @@ class ChartPanel:
         paths: XPlanePaths,
         generator: Generator,
         divert: Divert,
-        metar: Callable,
-        shown_arrival: Callable,
+        metar: Callable | None = None,
+        shown_arrival: Callable | None = None,
     ):
         self._plan = plan
         self._paths = paths
@@ -71,7 +84,7 @@ class ChartPanel:
         self._divert = divert
         self._metar = metar
         self._shown_arrival = shown_arrival
-        # ICAO -> label of every airport with procedures, read on first use
+        # ICAO -> label of every airport with procedures, once read
         self._airports: dict[str, str] | None = None
         # Airport chart element and its projection while it's shown, for
         # placing the aircraft on it
@@ -93,7 +106,7 @@ class ChartPanel:
     def update_aircraft(self):
         """Place the aircraft on the airport chart at its position and
         heading, hidden when the sim gives no position"""
-        if not self._aircraft or not self._dialog.value:
+        if not self._aircraft or not self._plan or not (self._dialog and self._dialog.value):
             return
         host, project = self._aircraft
         if project is None or host.is_deleted:
@@ -133,24 +146,54 @@ class ChartPanel:
         starting on the arrival in use, the diversion's while diverting; with
         choose any airport and approach can be picked at the top, else they
         stay the arrival's"""
-        plan = self._shown_arrival()
+        plan = self._shown_arrival() if self._shown_arrival else None
         if not choose and (not plan or not plan.APP):
             ui.notify("No approach in the plan", type="warning")
             return
-        start_airport = plan.ADES if plan else None
-        start_approach = plan.APP if plan else None
-        if self._airports is None:
-            self._airports = await run.io_bound(
-                chart_airports, self._paths, self._generator.airports
-            )
+        await self._load_airports()
         self._card.clear()
-        with self._card:
-            with ui.row().classes("w-full items-center no-wrap justify-between"):
+        start = self._fill(
+            self._card, plan, plan.ADES if plan else None, plan.APP if plan else None, choose, self._dialog.close
+        )
+        self._dialog.open()
+        await start()
+
+    async def fill(self, container, icao: str | None = None, approach: str | None = None):
+        """The charts drawn into container, filling it, starting on icao's
+        approach when given; the header wraps on narrow screens"""
+        await self._load_airports()
+        start = self._fill(container, None, icao, approach, True, None, wrap=True)
+        await start()
+
+    async def _load_airports(self):
+        if self._airports is None:
+            root = self._paths.root
+            if root not in _airports:
+                _airports[root] = await run.io_bound(chart_airports, self._paths, self._generator.airports)
+            self._airports = _airports[root]
+
+    def _fill(self, container, plan, start_airport, start_approach, choose, close=None, wrap=False):
+        """Builds the header and chart area in container; returns the
+        coroutine function that draws the first chart. plan is the shown
+        arrival, close a button's action when given, and wrap lets the header
+        wrap"""
+        options = self._airport_options(start_airport)
+        if start_airport and start_airport not in options:
+            # The diagram comes from apt.dat, so an airport without
+            # procedures is offered too
+            name = self._generator.airports.get(start_airport, {}).get("airport")
+            if name is None:
+                start_airport = None
+            else:
+                options[start_airport] = f"{start_airport} {name}".strip()
+        with container:
+            header = "flex-wrap gap-2" if wrap else "no-wrap justify-between"
+            with ui.row().classes(f"w-full items-center {header}"):
                 # Holds only the airports matching what's typed, as the full
                 # list is too big to send to the browser
                 airport_select = (
                     ui.select(
-                        self._airport_options(start_airport),
+                        options,
                         value=start_airport,
                         with_input=True,
                         label="Airport",
@@ -197,6 +240,9 @@ class ChartPanel:
                 airport_select.set_visibility(False)
                 here_button.set_visibility(False)
                 kind.set_options(["Approach", "Airport"], value="Approach")
+            # Nearest the aircraft, so only with a sim
+            if not self._plan:
+                here_button.set_visibility(False)
             image = ui.column().classes("w-full shrink-0 gap-0")
             with ui.row().classes("gap-1 items-center"):
                 # Shown while the chart is the saved drawing
@@ -205,7 +251,8 @@ class ChartPanel:
                 cached_icon.set_visibility(False)
                 redraw_button = ui.button("Redraw").props("flat dense")
                 redraw_button.tooltip("Clear this chart's saved drawing and draw it again")
-                ui.button("Close", on_click=self._dialog.close).props("flat dense")
+                if close:
+                    ui.button("Close", on_click=close).props("flat dense")
 
         # Draws can overlap while a chart builds; only the latest is shown.
         # paths are the shown chart's saved SVGs, cleared by Redraw
@@ -352,9 +399,8 @@ class ChartPanel:
             start = next((name for name in patterns if name in names), None)
             if start is None and names:
                 # From the CIFP alone, without loading the whole navdata
-                favoured, _, _ = self._generator.planned_approach(
-                    icao, metar_wind(self._metar(icao))
-                )
+                metar = self._metar(icao) if self._metar else None
+                favoured, _, _ = self._generator.planned_approach(icao, metar_wind(metar))
                 start = favoured.removeprefix("RW") if favoured else names[0]
                 start = start if start in names else names[0]
             return {name: name for name in names}, start
@@ -457,8 +503,7 @@ class ChartPanel:
         layout.on_value_change(draw)
         procedure_select.on_value_change(draw)
         runway_select.on_value_change(runway_changed)
-        self._dialog.open()
-        await airport_picked(start_approach)
+        return lambda: airport_picked(start_approach)
 
     def _airport_diagram(self, icao):
         """icao's airport diagram from apt.dat, named from airports-py"""

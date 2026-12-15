@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import threading
 import typing
 from dataclasses import astuple, dataclass, field, fields
 from pathlib import Path
@@ -193,6 +194,16 @@ class Landing:
 
 
 @dataclass
+class RouteFlown:
+    """A route and how many flights flew it; dest is where they landed,
+    the diversion airport for a diverted flight"""
+
+    dep: str
+    dest: str | None
+    flights: int
+
+
+@dataclass
 class FlightRow:
     """A flight as the log's list shows it: only the columns the list needs,
     the rest None, with its landing score, missed checklist items and
@@ -341,16 +352,35 @@ CREATE INDEX IF NOT EXISTS landing_samples_flight ON landing_samples(flight_id, 
 
 
 class FlightStore:
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, path: str | Path | None = None, read_only: bool = False):
+        """read_only: a read-only connection per thread, for review pages that
+        read from the event loop and the thread pool at once"""
         if path is None:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
             path = DATA_DIR / DB_FILE
+        self._path = path
+        self._local = None
         # Written from the dataref callbacks and the UI, all on the event loop
-        self._db = sqlite3.connect(path, check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(SCHEMA)
+        self._shared = sqlite3.connect(path, check_same_thread=False)
+        self._shared.row_factory = sqlite3.Row
+        self._shared.execute("PRAGMA foreign_keys = ON")
+        # Schema and scores are brought up to date before any read-only use
+        self._shared.executescript(SCHEMA)
         self._rescore()
+        if read_only:
+            self._shared.close()
+            self._local = threading.local()
+
+    @property
+    def _db(self) -> sqlite3.Connection:
+        if self._local is None:
+            return self._shared
+        db = getattr(self._local, "db", None)
+        if db is None:
+            db = sqlite3.connect(f"{Path(self._path).resolve().as_uri()}?mode=ro", uri=True)
+            db.row_factory = sqlite3.Row
+            self._local.db = db
+        return db
 
     def _rescore(self):
         """Keeps stored scores in step with the current scoring"""
@@ -514,6 +544,25 @@ class FlightStore:
 
     def totals(self) -> LogTotals:
         return LogTotals(**dict(self._db.execute(TOTALS_SQL).fetchone()))
+
+    def routes(self) -> list[RouteFlown]:
+        """Each distinct route flown with its number of flights, without
+        loading the flights"""
+        rows = self._db.execute("""
+            SELECT dep, COALESCE(diverted_to, arr) AS dest, COUNT(*) AS flights
+            FROM flights WHERE dep IS NOT NULL GROUP BY dep, dest
+        """).fetchall()
+        return [RouteFlown(**dict(row)) for row in rows]
+
+    def route_flights(self, dep: str, dest: str) -> list[Flight]:
+        """The flights from dep that landed at dest, as routes() groups
+        them, newest first, with only the columns the list shows"""
+        rows = self._db.execute(
+            f"SELECT {', '.join(ROW_COLUMNS)} FROM flights WHERE dep = ? AND COALESCE(diverted_to, arr) = ?"
+            " ORDER BY date DESC, COALESCE(out_z, off_z) DESC, id DESC",
+            (dep, dest),
+        ).fetchall()
+        return [Flight(**dict(row)) for row in rows]
 
     def landings(self) -> list[Landing]:
         """Scored landings, oldest first"""

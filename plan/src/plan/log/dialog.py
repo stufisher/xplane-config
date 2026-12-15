@@ -13,6 +13,7 @@ from ..map.route_map import RouteMap
 from ..touchdown.score import landing_detail_html
 from ..touchdown.touchdown import share_grade
 from ..ui.style import BETTER_COLOUR, ECAM_CYAN, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
+from .overview import overview_map
 from .recorder import MANUAL_APPROACH_FT
 from .store import DAY_S, Flight, FlightRow, FlightStore, Landing, TrackPoint
 
@@ -59,17 +60,19 @@ def _route(flight: Flight, board) -> str:
     return text
 
 
-def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select, replay=None):
-    """A select box, then two lines: flight and route with the landing score,
-    whether its last approach was stable and a replay button when it has one,
-    then when, how long, trip fuel and missed checklist items"""
+def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=None, replay=None):
+    """A select box when on_select is given, then two lines: flight and route
+    with the landing score, whether its last approach was stable and a replay
+    button when it has one, then when, how long, trip fuel and missed
+    checklist items"""
     flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         # Ticking the box doesn't open the flight
-        with ui.item_section().props("side").on("click.stop", js_handler="() => {}"):
-            ui.checkbox(
-                value=flight.id in selected, on_change=lambda e, i=flight.id: on_select(i, e.value)
-            ).props("dense")
+        if on_select:
+            with ui.item_section().props("side").on("click.stop", js_handler="() => {}"):
+                ui.checkbox(
+                    value=flight.id in selected, on_change=lambda e, i=flight.id: on_select(i, e.value)
+                ).props("dense")
         with ui.item_section():
             with ui.row().classes("w-full items-baseline no-wrap gap-2"):
                 ui.label(" ".join(filter(None, [flight.flight_no, _route(flight, board)]))).classes(
@@ -124,6 +127,145 @@ def _breakdown(touchdown, gates: list[Gate], replay=None):
 PAGE_SIZE = 20
 
 
+def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(), on_select=None,
+                 height: str | None = "70vh"):
+    """The flights a page at a time, newest first, in a scroll area height
+    high, or in the page itself without one; open_detail and replay take a
+    flight id. Returns a function that refreshes the list."""
+    pages = max(1, -(-store.count() // PAGE_SIZE))
+
+    @ui.refreshable
+    def rows(page=1):
+        with ui.list().props("separator").classes("w-full"):
+            for row in store.rows((page - 1) * PAGE_SIZE, PAGE_SIZE):
+                _list_row(
+                    row, board, lambda i=row.flight.id: open_detail(i), selected, on_select,
+                    (lambda i=row.flight.id: replay(i)) if replay and store.has_landing(row.flight.id) else None,
+                )
+
+    def turn(page):
+        rows.refresh(page)
+        if scroll:
+            scroll.scroll_to(percent=0)
+        else:
+            ui.run_javascript("window.scrollTo(0, 0)")
+
+    scroll = None
+    if height:
+        with ui.scroll_area().style(f"height: {height}").classes("w-full") as scroll:
+            rows()
+    else:
+        rows()
+    if pages > 1:
+        with ui.row().classes("w-full justify-center"):
+            ui.pagination(
+                1, pages, direction_links=True, on_change=lambda e: turn(e.value)
+            ).props("max-pages=7 boundary-numbers")
+    return rows.refresh
+
+
+async def flight_log_page(store: FlightStore, board, positions, open_detail, replay=None, open_landings=None):
+    """The flight log as a read-only page: totals, the map of routes flown,
+    then the flight list; positions gives airports' (lat, lon) as
+    Generator.positions does, open_detail and replay take a flight id, and
+    open_landings opens the landings from their tile"""
+    with ui.column().classes("w-full max-w-5xl mx-auto gap-3 text-sm"):
+        ui.label("Flight log").classes("text-h6")
+        if not store.count():
+            ui.label("No flights yet").classes("text-grey-6")
+            return
+        _totals(store, lambda flight_id, _chart: open_detail(flight_id), responsive=True, open_landings=open_landings)
+        await overview_map(store, positions, lambda icao: _place(icao, board), open_detail)
+        _flight_list(store, board, open_detail, replay, height=None)
+
+
+def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=None):
+    """A flight as a read-only page: a link back to the log, the flight's
+    header, tiles and tabs, then its replay and charts. replay takes a
+    flight id; charts takes an ICAO code and the approach flown there, or
+    None"""
+    has_replay = replay and store.has_landing(flight.id)
+    with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
+        with ui.row().classes("w-full items-center gap-1"):
+            ui.button("Flight log", icon="arrow_back", on_click=lambda: ui.navigate.to("/")).props(
+                "flat dense no-caps"
+            )
+            ui.space()
+            if has_replay:
+                ui.button("Replay", icon="3d_rotation", on_click=lambda: replay(flight.id)).props("flat dense no-caps")
+            if charts:
+                # The approach was flown where it landed, as the landing card
+                # shows; one button for a flight back to where it started
+                airports = {flight.dep: None, flight.diverted_to or flight.arr: flight.approach}
+                for icao, approach in airports.items():
+                    if icao:
+                        ui.button(f"{icao} charts", icon="map", on_click=lambda i=icao, a=approach: charts(i, a)).props(
+                            "flat dense no-caps"
+                        )
+        _flight_body(flight, store, board, (lambda: replay(flight.id)) if has_replay else None)
+
+
+async def _review_dialog(review, replay):
+    """Common Faults in a popup"""
+    with ui.dialog() as dialog, ui.card().classes("text-sm gap-2").style("width: 760px; max-width: 95vw"):
+        load = _faults(review, replay, dialog.close)
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+    await load()
+
+
+def _faults(review, replay, close=None):
+    """The faults that came up in more than one of the last landings, with
+    a choice of how many; review(count) finds them, in the thread pool,
+    replay(flight id, time) opens a landing's replay and close, when given,
+    gets a button. Returns the coroutine function that fills them in."""
+    with ui.row().classes("w-full items-center no-wrap"):
+        ui.label("Common Faults").classes("text-h6 flex-1")
+        count = ui.select(
+            {n: f"Last {n}" for n in REVIEW_COUNTS}, value=REVIEW_COUNTS[1]
+        ).props("dense outlined options-dense")
+        if close:
+            ui.button(icon="close", on_click=close).props("flat round dense")
+    body = ui.column().classes("w-full gap-2")
+    # Only the newest request fills the body
+    latest = [0]
+
+    async def load(_=None):
+        latest[0] += 1
+        mine = latest[0]
+        body.clear()
+        with body, ui.column().classes("w-full items-center py-8"):
+            ui.spinner(size="lg")
+            ui.label("Reading the landings…").classes("text-grey-6")
+        found = await run.io_bound(review, count.value)
+        if mine != latest[0] or body.is_deleted:
+            return
+        body.clear()
+        with body:
+            _common_faults(found, replay)
+
+    count.on_value_change(load)
+    return load
+
+
+def landings_page(store: FlightStore, open_detail, replay, review):
+    """Every scored landing on a chart, then the common faults of the last
+    ones; open_detail takes a flight id, replay a flight id and a time in its
+    replay, and review(count) finds the common faults"""
+    with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
+        ui.label("Landings").classes("text-h6")
+        landed = store.landings()
+        if not landed:
+            ui.label("No scored landings yet").classes("text-grey-6")
+            return
+        _landings_chart(landed, open_detail)
+        ui.separator()
+        load = _faults(review, replay)
+    # The faults read every replay, which can take longer than the page may
+    # take to build, so they follow once the browser is connected
+    ui.timer(0, load, once=True)
+
+
 class FlightLogDialog:
     def __init__(self, store: FlightStore, board, replay=None, review=None):
         self._store = store
@@ -136,7 +278,6 @@ class FlightLogDialog:
 
     def show(self):
         count = self._store.count()
-        pages = max(1, -(-count // PAGE_SIZE))
         with ui.dialog() as dialog, ui.card().classes("text-sm").style(
             "width: 720px; max-width: 95vw"
         ):
@@ -192,67 +333,18 @@ class FlightLogDialog:
                     )
                     delete_selected.set_enabled(False)
 
-            @ui.refreshable
-            def rows(page=1):
-                with ui.list().props("separator").classes("w-full"):
-                    for row in self._store.rows((page - 1) * PAGE_SIZE, PAGE_SIZE):
-                        _list_row(
-                            row, self._board,
-                            lambda i=row.flight.id: self._detail(self._store.flight(i), dialog),
-                            selected, select,
-                            (lambda i=row.flight.id: self._replay(i))
-                            if self._replay and self._store.has_landing(row.flight.id)
-                            else None,
-                        )
-
+            refresh_rows = _flight_list(
+                self._store, self._board,
+                lambda i: self._detail(self._store.flight(i), dialog),
+                self._replay, selected, select,
+            )
             # A delete here or from a flight's details refreshes the open log
-            self._refresh_log = lambda: (totals.refresh(), rows.refresh())
-
-            def turn(page):
-                rows.refresh(page)
-                scroll.scroll_to(percent=0)
-
-            with ui.scroll_area().style("height: 70vh").classes("w-full") as scroll:
-                rows()
-            if pages > 1:
-                with ui.row().classes("w-full justify-center"):
-                    ui.pagination(
-                        1, pages, direction_links=True, on_change=lambda e: turn(e.value)
-                    ).props("max-pages=7 boundary-numbers")
+            self._refresh_log = lambda: (totals.refresh(), refresh_rows())
         dialog.on("hide", dialog.delete)
         dialog.open()
 
     async def show_review(self):
-        """The faults that came up in more than one of the last landings"""
-        with ui.dialog() as dialog, ui.card().classes("text-sm gap-2").style("width: 760px; max-width: 95vw"):
-            with ui.row().classes("w-full items-center no-wrap"):
-                ui.label("Common Faults").classes("text-h6 flex-1")
-                count = ui.select(
-                    {n: f"Last {n}" for n in REVIEW_COUNTS}, value=REVIEW_COUNTS[1]
-                ).props("dense outlined options-dense")
-                ui.button(icon="close", on_click=dialog.close).props("flat round dense")
-            body = ui.column().classes("w-full gap-2")
-        # Only the newest request fills the body
-        latest = [0]
-
-        async def load(_=None):
-            latest[0] += 1
-            mine = latest[0]
-            body.clear()
-            with body, ui.column().classes("w-full items-center py-8"):
-                ui.spinner(size="lg")
-                ui.label("Reading the landings…").classes("text-grey-6")
-            found = await run.io_bound(self._review, count.value)
-            if mine != latest[0] or body.is_deleted:
-                return
-            body.clear()
-            with body:
-                _common_faults(found, self._replay)
-
-        count.on_value_change(load)
-        dialog.on("hide", dialog.delete)
-        dialog.open()
-        await load()
+        await _review_dialog(self._review, self._replay)
 
     def _detail(self, flight: Flight, log_dialog, chart_dialog=None):
         """chart_dialog, the landings chart it was opened from, closes with
@@ -260,42 +352,12 @@ class FlightLogDialog:
         with ui.dialog() as dialog, ui.card().classes("text-sm gap-3").style(
             "width: 960px; max-width: 95vw"
         ):
-            _header(flight, self._board, dialog)
             replay = (
                 (lambda: self._replay(flight.id))
                 if self._replay and self._store.has_landing(flight.id)
                 else None
             )
-            # Filled once the tabs the tiles turn to exist
-            tiles = ui.row().classes("w-full no-wrap gap-2")
-            found = flight.checklist
-            missed = flight.missed
-            with ui.tabs().classes("w-full").props("dense align=left no-caps") as tabs:
-                overview = ui.tab("Overview")
-                fuel = ui.tab("Fuel & load")
-                takeoff_landing = ui.tab("Takeoff & landing")
-                checklist = ui.tab("Checklist" if not missed else f"Checklist ({missed})")
-            with ui.tab_panels(tabs, value=overview).classes("w-full").style("min-height: 520px"):
-                with ui.tab_panel(overview).classes("p-0 gap-2"):
-                    _overview(flight, self._store.track(flight.id))
-                with ui.tab_panel(fuel).classes("p-0"):
-                    _fuel_and_load(flight)
-                with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
-                    _takeoff_and_landing(flight, self._board, self._store.gates(flight.id), replay)
-                with ui.tab_panel(checklist).classes("p-0"):
-                    _checklist(found)
-            with tiles:
-                tile_tabs = _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
-
-            def highlight(name):
-                for card, tab in tile_tabs:
-                    if tab.props["name"] == name:
-                        card.style(add=SELECTED_TILE_STYLE)
-                    else:
-                        card.style(remove=SELECTED_TILE_STYLE)
-
-            tabs.on_value_change(lambda e: highlight(e.value))
-            highlight(overview.props["name"])
+            _flight_body(flight, self._store, self._board, replay, dialog)
 
             def delete():
                 self._store.delete(flight.id)
@@ -315,6 +377,40 @@ class FlightLogDialog:
         dialog.on("hide", dialog.delete)
         dialog.open()
 
+
+def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=None):
+    """A flight's header, tiles and tabs; replay opens its landing replay,
+    None without one, and dialog, when given, gets a close button"""
+    _header(flight, board, dialog)
+    # Filled once the tabs the tiles turn to exist
+    tiles = ui.row().classes("flight-tiles w-full no-wrap gap-2")
+    missed = flight.missed
+    with ui.tabs().classes("w-full").props("dense align=left no-caps") as tabs:
+        overview = ui.tab("Overview")
+        fuel = ui.tab("Fuel & load")
+        takeoff_landing = ui.tab("Takeoff & landing")
+        checklist = ui.tab("Checklist" if not missed else f"Checklist ({missed})")
+    with ui.tab_panels(tabs, value=overview).classes("w-full").style("min-height: 520px"):
+        with ui.tab_panel(overview).classes("p-0 gap-2"):
+            _overview(flight, store.track(flight.id))
+        with ui.tab_panel(fuel).classes("p-0"):
+            _fuel_and_load(flight)
+        with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
+            _takeoff_and_landing(flight, board, store.gates(flight.id), replay)
+        with ui.tab_panel(checklist).classes("p-0"):
+            _checklist(flight.checklist)
+    with tiles:
+        tile_tabs = _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
+
+    def highlight(name):
+        for card, tab in tile_tabs:
+            if tab.props["name"] == name:
+                card.style(add=SELECTED_TILE_STYLE)
+            else:
+                card.style(remove=SELECTED_TILE_STYLE)
+
+    tabs.on_value_change(lambda e: highlight(e.value))
+    highlight(overview.props["name"])
 
 def _v(value, fmt="{}", none="-") -> str:
     return none if value is None else fmt.format(value)
@@ -341,8 +437,9 @@ def _join(*parts) -> str:
     return " ".join(p for p in parts if p) or "-"
 
 
-def _header(flight: Flight, board, dialog):
-    """Flight number and route, then the date, times and procedures flown"""
+def _header(flight: Flight, board, dialog=None):
+    """Flight number and route, then the date, times and procedures flown;
+    a close button when in a dialog"""
     with ui.row().classes("w-full items-start no-wrap"):
         with ui.column().classes("gap-0 flex-1"):
             title = " ".join(filter(None, [flight.flight_no, _route(flight, board)]))
@@ -352,16 +449,20 @@ def _header(flight: Flight, board, dialog):
             ui.label(
                 " · ".join([flight.date or "-", _times(flight), f"{departure} → {arrival}"])
             ).classes("text-grey-6")
-        ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+        if dialog:
+            ui.button(icon="close", on_click=dialog.close).props("flat round dense")
 
 
-def _totals(store: FlightStore, open_detail, open_review=None):
+def _totals(store: FlightStore, open_detail, open_review=None, responsive=False, open_landings=None):
     """The whole log at a glance: flights, time, distance, fuel, landings
     and checklists; open_detail(flight id, chart dialog) opens a flight from
-    the landings chart, open_review the common faults"""
+    the landings chart, open_review the common faults. open_landings, when
+    given, opens the landings in place of the chart popup. Responsive: two
+    columns on narrow screens, three on wider ones."""
     t = store.totals()
     diff, colour = _difference(t.trip_used_kg, t.trip_planned_kg)
-    with ui.grid(columns=3).classes("w-full gap-2"):
+    grid = ui.grid().classes("grid-cols-2 md:grid-cols-3") if responsive else ui.grid(columns=3)
+    with grid.classes("w-full gap-2"):
         _stat(
             "Flights", str(t.flights),
             f"{t.airports} airports · since {t.first_date}" if t.first_date else f"{t.airports} airports",
@@ -377,7 +478,8 @@ def _totals(store: FlightStore, open_detail, open_review=None):
                 f"{t.stable_approaches}/{t.approaches} stable" if t.approaches else "",
                 f"{t.go_arounds} go-around{'s' if t.go_arounds != 1 else ''}",
             ])),
-            on_click=(lambda: _landings_dialog(store.landings(), open_detail, open_review)) if t.landings else None,
+            on_click=(open_landings or (lambda: _landings_dialog(store.landings(), open_detail, open_review)))
+            if t.landings else None,
         )
         _stat(
             "Checklist",
@@ -412,11 +514,27 @@ SURFACE_COLOUR = "#1d1d1d"
 
 
 def _landings_dialog(landed: list[Landing], open_detail, open_review=None):
+    """The landings chart in a popup; open_detail(flight id, this dialog)
+    opens a landing's flight, open_review the common faults"""
+    with ui.dialog() as dialog, ui.card().classes("text-sm").style("width: 720px; max-width: 95vw"):
+        with ui.row().classes("w-full items-center"):
+            ui.label("Landings").classes("text-h6 flex-1")
+            if open_review:
+                ui.button("Common Faults", icon="fact_check", on_click=open_review).props(
+                    "flat dense no-caps"
+                ).tooltip("Faults that came up in more than one of the last landings")
+            ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+        _landings_chart(landed, lambda flight_id: open_detail(flight_id, dialog))
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def _landings_chart(landed: list[Landing], open_detail):
     """Every scored landing, oldest first: the mean score and stable
     approaches of the last RECENT, then a dot per landing for its score in
     its grade's colour, hollow for an unstable approach, with a rolling mean; the last LANDINGS_SHOWN at first, with a
-    slider over the rest. Clicking a landing opens its flight; open_review
-    opens the common faults."""
+    slider over the rest. Clicking a landing calls open_detail with its
+    flight's id."""
     recent, before = landed[-RECENT:], landed[-2 * RECENT:-RECENT]
     mean = sum(l.score for l in recent) / len(recent)
     trend, trend_colour = "", None
@@ -452,57 +570,47 @@ def _landings_dialog(landed: list[Landing], open_detail, open_review=None):
             "silent": True, "z": 2, "lineStyle": {"width": 2, "color": ECAM_CYAN},
         })
 
-    with ui.dialog() as dialog, ui.card().classes("text-sm").style("width: 720px; max-width: 95vw"):
-        with ui.row().classes("w-full items-center"):
-            ui.label("Landings").classes("text-h6 flex-1")
-            if open_review:
-                ui.button("Common Faults", icon="fact_check", on_click=open_review).props(
-                    "flat dense no-caps"
-                ).tooltip("Faults that came up in more than one of the last landings")
-            ui.button(icon="close", on_click=dialog.close).props("flat round dense")
-        with ui.grid(columns=2).classes("w-full gap-2"):
-            _stat(f"Score, last {len(recent)}", f"{mean:.0f}/100", trend, trend_colour)
-            _stat(
-                f"Stable approaches, last {len(recent)}",
-                f"{sum(1 for l in judged if l.stable)} of {len(judged)}" if judged else "-",
-            )
-        ui.echart({
-            "backgroundColor": "transparent",
-            "animation": False,
-            "grid": {"left": 40, "right": 16, "top": 12, "bottom": 32 + (40 if zoom else 0)},
-            "tooltip": {"trigger": "item", ":formatter": "p => p.data && p.data.tip"},
-            "dataZoom": zoom,
-            "xAxis": {
-                "type": "category",
-                "data": [(l.date or "")[5:] for l in landed],
-                "axisLabel": {"color": AXIS_COLOUR},
-                "axisTick": {"show": False},
-                "axisLine": {"lineStyle": {"color": GRID_COLOUR}},
-            },
-            "yAxis": {
-                "type": "value", "min": 0, "max": 100, "interval": 25,
-                "axisLabel": {"color": AXIS_COLOUR},
-                "splitLine": {"lineStyle": {"color": GRID_COLOUR}},
-            },
-            "series": series,
-        }).style("width: 100%; height: 300px; cursor: pointer").on_point_click(
-            lambda e: e.series_index == 0 and open_detail(landed[e.data_index].flight_id, dialog)
+    with ui.grid(columns=2).classes("w-full gap-2"):
+        _stat(f"Score, last {len(recent)}", f"{mean:.0f}/100", trend, trend_colour)
+        _stat(
+            f"Stable approaches, last {len(recent)}",
+            f"{sum(1 for l in judged if l.stable)} of {len(judged)}" if judged else "-",
         )
-        dot = "display: inline-block; width: 10px; height: 10px; border-radius: 50%;"
-        key = [
-            (f"{dot} background: {AXIS_COLOUR}", "Stable approach"),
-            (f"{dot} border: 2px solid {AXIS_COLOUR}", "Unstable approach"),
-        ]
-        if len(landed) >= ROLLING:
-            key.append((f"display: inline-block; width: 14px; height: 2px; background: {ECAM_CYAN}",
-                        f"Mean of the last {ROLLING}"))
-        with ui.row().classes("items-center gap-4 text-caption text-grey-6"):
-            for style, text in key:
-                with ui.row().classes("items-center gap-1 no-wrap"):
-                    ui.element("span").style(style)
-                    ui.label(text)
-    dialog.on("hide", dialog.delete)
-    dialog.open()
+    ui.echart({
+        "backgroundColor": "transparent",
+        "animation": False,
+        "grid": {"left": 40, "right": 16, "top": 12, "bottom": 32 + (40 if zoom else 0)},
+        "tooltip": {"trigger": "item", ":formatter": "p => p.data && p.data.tip"},
+        "dataZoom": zoom,
+        "xAxis": {
+            "type": "category",
+            "data": [(l.date or "")[5:] for l in landed],
+            "axisLabel": {"color": AXIS_COLOUR},
+            "axisTick": {"show": False},
+            "axisLine": {"lineStyle": {"color": GRID_COLOUR}},
+        },
+        "yAxis": {
+            "type": "value", "min": 0, "max": 100, "interval": 25,
+            "axisLabel": {"color": AXIS_COLOUR},
+            "splitLine": {"lineStyle": {"color": GRID_COLOUR}},
+        },
+        "series": series,
+    }).style("width: 100%; height: 300px; cursor: pointer").on_point_click(
+        lambda e: e.series_index == 0 and open_detail(landed[e.data_index].flight_id)
+    )
+    dot = "display: inline-block; width: 10px; height: 10px; border-radius: 50%;"
+    key = [
+        (f"{dot} background: {AXIS_COLOUR}", "Stable approach"),
+        (f"{dot} border: 2px solid {AXIS_COLOUR}", "Unstable approach"),
+    ]
+    if len(landed) >= ROLLING:
+        key.append((f"display: inline-block; width: 14px; height: 2px; background: {ECAM_CYAN}",
+                    f"Mean of the last {ROLLING}"))
+    with ui.row().classes("items-center gap-4 text-caption text-grey-6"):
+        for style, text in key:
+            with ui.row().classes("items-center gap-1 no-wrap"):
+                ui.element("span").style(style)
+                ui.label(text)
 
 
 # Landings the common faults can cover, the second shown at first
