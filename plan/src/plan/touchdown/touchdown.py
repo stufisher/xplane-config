@@ -350,10 +350,14 @@ def _float_points(seconds):
     return _clamp(15 - (seconds - FLOAT_MAX) * 2, 0, 15)
 
 
+# The least share of the points that is good, and fair
+GOOD_SHARE, FAIR_SHARE = 0.85, 0.65
+
+
 def share_grade(points, out_of) -> str:
     """"good", "fair" or "bad" for the share of the points scored"""
     share = points / out_of
-    return "good" if share >= 0.85 else "fair" if share >= 0.65 else "bad"
+    return "good" if share >= GOOD_SHARE else "fair" if share >= FAIR_SHARE else "bad"
 
 
 def _point_share(past_ft):

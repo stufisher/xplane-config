@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import threading
 import typing
 from dataclasses import astuple, dataclass, field, fields
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 from ..approach.gate import Gate
 from ..core.paths import DATA_DIR
 from ..touchdown.replay import LandingRecording, LandingSample
-from ..touchdown.touchdown import Touchdown
+from ..touchdown.touchdown import FAIR_SHARE, GOOD_SHARE, Touchdown
 
 DB_FILE = "flights.sqlite"
 DAY_S = 86400
@@ -158,6 +159,11 @@ class LogTotals:
     block_s: float | None
     air_s: float | None
     flown_nm: float | None
+    # Per flight, over the flights that recorded each
+    avg_block_s: float | None
+    avg_air_s: float | None
+    avg_flown_nm: float | None
+    avg_trip_used_kg: float | None
     planned_nm: float | None
     trip_used_kg: float | None
     # Planned trip fuel of the flights whose trip fuel used is known
@@ -193,6 +199,36 @@ class Landing:
 
 
 @dataclass
+class RouteFlown:
+    """A route and how many flights flew it; dest is where they landed,
+    the diversion airport for a diverted flight"""
+
+    dep: str
+    dest: str | None
+    flights: int
+
+
+@dataclass(frozen=True)
+class ListFilter:
+    """The flights the log's list shows; the default matches all of them"""
+
+    # (dep, where they landed), as routes() groups them
+    route: tuple[str, str] | None = None
+    # The start of an ICAO code or date, or part of a flight number
+    text: str = ""
+    # Airports text names otherwise, as by city or IATA code; flights to or
+    # from them match too
+    icaos: tuple[str, ...] = ()
+    replay: bool = False
+    # Last approach unstable at a gate
+    unstable: bool = False
+    # Checklist items missed
+    missed: bool = False
+    # Landing scored in this grade, as share_grade() gives it
+    grade: str | None = None
+
+
+@dataclass
 class FlightRow:
     """A flight as the log's list shows it: only the columns the list needs,
     the rest None, with its landing score, missed checklist items and
@@ -216,6 +252,29 @@ def _span_sql(start: str, end: str) -> str:
     return f"CASE WHEN {end} >= {start} THEN {end} - {start} ELSE {end} - {start} + {DAY_S} END"
 
 
+# A taxi-out longer than this means the off-block time came after takeoff,
+# as when a situation loaded in the air is read as leaving the stand; the
+# off-block then counts as the takeoff. Times are seconds of the day, so a
+# real taxi across midnight still has a short taxi-out.
+LATE_OFF_BLOCK_S = DAY_S // 2
+
+
+def _out_sql(table: str = "") -> str:
+    """SQL for the off-block time as fix_off_block() gives it; table is a
+    prefix such as "f." """
+    out, off = f"{table}out_z", f"{table}off_z"
+    return f"(CASE WHEN {_span_sql(out, off)} > {LATE_OFF_BLOCK_S} THEN {off} ELSE {out} END)"
+
+
+def fix_off_block(flight: "Flight") -> "Flight":
+    """The flight with its off-block time and fuel those of its takeoff when
+    off-block came after takeoff"""
+    taxi = _span(flight.out_z, flight.off_z)
+    if taxi is not None and taxi > LATE_OFF_BLOCK_S:
+        flight.out_z, flight.fob_out_kg = flight.off_z, flight.fob_off_kg
+    return flight
+
+
 # Missed checklist items of the flights row f
 MISSED_SQL = """(SELECT COUNT(*) FROM json_each(f.checklist_json)
     WHERE json_extract(json_each.value, '$.status') = 'missed')"""
@@ -230,14 +289,76 @@ STABLE_SQL = """(SELECT MIN(g.stable) FROM approach_gates g
 APPROACHES_SQL = """(SELECT MIN(stable) AS stable FROM approach_gates
     GROUP BY flight_id, approach)"""
 
+# The list's order, newest first
+LIST_ORDER = f"f.date DESC, COALESCE({_out_sql("f.")}, f.off_z) DESC, f.id DESC"
+
 ROWS_SQL = f"""
 SELECT {", ".join(f"f.{c}" for c in ROW_COLUMNS)}, t.score,
     CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END AS missed,
     {STABLE_SQL} AS stable
 FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
-ORDER BY f.date DESC, COALESCE(f.out_z, f.off_z) DESC, f.id DESC
+{{where}}
+ORDER BY {LIST_ORDER}
 LIMIT ? OFFSET ?
 """
+
+# A newer and an older flight than each, in the list's order
+NEIGHBOURS_SQL = f"""
+SELECT newer, older FROM (
+    SELECT f.id, LAG(f.id) OVER w AS newer, LEAD(f.id) OVER w AS older
+    FROM flights f {{where}} WINDOW w AS (ORDER BY {LIST_ORDER})
+) WHERE id = ?
+"""
+
+
+# A touchdown t's score in each grade, as share_grade() grades it out of
+# 100: the share is divided out as it is there, so a score on a bound grades the same
+GRADE_SQL = {
+    "good": f"t.score / 100.0 >= {GOOD_SHARE!r}",
+    "fair": f"t.score / 100.0 >= {FAIR_SHARE!r} AND t.score / 100.0 < {GOOD_SHARE!r}",
+    "bad": f"t.score / 100.0 < {FAIR_SHARE!r}",
+}
+
+
+def _like(text: str) -> str:
+    """text with LIKE's wildcards escaped by a backslash"""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _where(find: "ListFilter | None") -> tuple[str, tuple]:
+    """The WHERE clause, on flights row f, and its parameters for find"""
+    if find is None:
+        return "", ()
+    conditions, params = [], []
+    if find.route:
+        # Grouped as routes() groups them: where they landed
+        conditions.append("f.dep = ? AND COALESCE(f.diverted_to, f.arr) = ?")
+        params += find.route
+    text = _like(find.text.strip().upper())
+    if text:
+        conditions.append(
+            "(f.dep LIKE ? ESCAPE '\\' OR f.arr LIKE ? ESCAPE '\\' OR f.diverted_to LIKE ? ESCAPE '\\'"
+            " OR f.date LIKE ? ESCAPE '\\' OR UPPER(f.flight_no) LIKE ? ESCAPE '\\')"
+        )
+        params += [f"{text}%"] * 4 + [f"%{text}%"]
+        if find.icaos:
+            marks = ", ".join("?" * len(find.icaos))
+            # Joined to the text's conditions, inside their brackets
+            conditions[-1] = (
+                f"{conditions[-1][:-1]} OR f.dep IN ({marks}) OR f.arr IN ({marks}) OR f.diverted_to IN ({marks}))"
+            )
+            params += list(find.icaos) * 3
+    if find.replay:
+        conditions.append("EXISTS (SELECT 1 FROM landing_replays r WHERE r.flight_id = f.id)")
+    if find.unstable:
+        conditions.append(f"{STABLE_SQL} = 0")
+    if find.missed:
+        conditions.append(f"f.checklist_json IS NOT NULL AND {MISSED_SQL} > 0")
+    if find.grade in GRADE_SQL:
+        conditions.append(
+            f"EXISTS (SELECT 1 FROM touchdowns t WHERE t.flight_id = f.id AND {GRADE_SQL[find.grade]})"
+        )
+    return ("WHERE " + " AND ".join(conditions) if conditions else ""), tuple(params)
 
 TOTALS_SQL = f"""
 SELECT
@@ -247,9 +368,13 @@ SELECT
         UNION SELECT COALESCE(diverted_to, arr) FROM flights
     ) WHERE icao IS NOT NULL) AS airports,
     MIN(date) AS first_date,
-    SUM({_span_sql("out_z", "in_z")}) AS block_s,
+    SUM({_span_sql(_out_sql(), "in_z")}) AS block_s,
     SUM({_span_sql("off_z", "on_z")}) AS air_s,
     SUM(flown_nm) AS flown_nm,
+    AVG({_span_sql(_out_sql(), "in_z")}) AS avg_block_s,
+    AVG({_span_sql("off_z", "on_z")}) AS avg_air_s,
+    AVG(flown_nm) AS avg_flown_nm,
+    AVG(fob_off_kg - fob_on_kg) AS avg_trip_used_kg,
     SUM(planned_nm) AS planned_nm,
     SUM(fob_off_kg - fob_on_kg) AS trip_used_kg,
     SUM(CASE WHEN fob_off_kg - fob_on_kg IS NOT NULL THEN trip_planned_kg END) AS trip_planned_kg,
@@ -341,16 +466,35 @@ CREATE INDEX IF NOT EXISTS landing_samples_flight ON landing_samples(flight_id, 
 
 
 class FlightStore:
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, path: str | Path | None = None, read_only: bool = False):
+        """read_only: a read-only connection per thread, for review pages that
+        read from the event loop and the thread pool at once"""
         if path is None:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
             path = DATA_DIR / DB_FILE
+        self._path = path
+        self._local = None
         # Written from the dataref callbacks and the UI, all on the event loop
-        self._db = sqlite3.connect(path, check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(SCHEMA)
+        self._shared = sqlite3.connect(path, check_same_thread=False)
+        self._shared.row_factory = sqlite3.Row
+        self._shared.execute("PRAGMA foreign_keys = ON")
+        # Schema and scores are brought up to date before any read-only use
+        self._shared.executescript(SCHEMA)
         self._rescore()
+        if read_only:
+            self._shared.close()
+            self._local = threading.local()
+
+    @property
+    def _db(self) -> sqlite3.Connection:
+        if self._local is None:
+            return self._shared
+        db = getattr(self._local, "db", None)
+        if db is None:
+            db = sqlite3.connect(f"{Path(self._path).resolve().as_uri()}?mode=ro", uri=True)
+            db.row_factory = sqlite3.Row
+            self._local.db = db
+        return db
 
     def _rescore(self):
         """Keeps stored scores in step with the current scoring"""
@@ -488,19 +632,30 @@ class FlightStore:
         ).fetchall()
         return [TrackPoint(*row) for row in rows]
 
-    def count(self) -> int:
-        return self._db.execute("SELECT COUNT(*) FROM flights").fetchone()[0]
+    def count(self, find: ListFilter | None = None) -> int:
+        """Flights, or those find matches"""
+        where, params = _where(find)
+        return self._db.execute(f"SELECT COUNT(*) FROM flights f {where}", params).fetchone()[0]
 
-    def rows(self, offset: int, limit: int) -> list[FlightRow]:
-        """A page of the list, newest first"""
-        rows = self._db.execute(ROWS_SQL, (limit, offset)).fetchall()
+    def rows(self, offset: int, limit: int, find: ListFilter | None = None) -> list[FlightRow]:
+        """A page of the list, newest first; only the flights find matches,
+        when given"""
+        where, params = _where(find)
+        rows = self._db.execute(ROWS_SQL.format(where=where), (*params, limit, offset)).fetchall()
         return [
             FlightRow(
-                Flight(**{c: row[c] for c in ROW_COLUMNS}), row["score"], row["missed"],
+                fix_off_block(Flight(**{c: row[c] for c in ROW_COLUMNS})), row["score"], row["missed"],
                 _bool(row["stable"]),
             )
             for row in rows
         ]
+
+    def neighbours(self, flight_id: int, find: ListFilter | None = None) -> tuple[int | None, int | None]:
+        """The ids of the flights listed just before and after this one, the
+        newer and the older, among those find matches; None at either end"""
+        where, params = _where(find)
+        row = self._db.execute(NEIGHBOURS_SQL.format(where=where), (*params, flight_id)).fetchone()
+        return (row["newer"], row["older"]) if row else (None, None)
 
     def flight(self, flight_id: int) -> Flight | None:
         """One flight with its touchdown"""
@@ -510,10 +665,45 @@ class FlightStore:
         touchdown = self._db.execute(
             "SELECT * FROM touchdowns WHERE flight_id = ?", (flight_id,)
         ).fetchone()
-        return Flight(**dict(row), touchdown=_touchdown(touchdown) if touchdown else None)
+        return fix_off_block(Flight(**dict(row), touchdown=_touchdown(touchdown) if touchdown else None))
 
     def totals(self) -> LogTotals:
         return LogTotals(**dict(self._db.execute(TOTALS_SQL).fetchone()))
+
+    def airports(self) -> list[str]:
+        """Every airport a flight left from, was planned to or landed at"""
+        rows = self._db.execute("""
+            SELECT dep FROM flights UNION SELECT arr FROM flights UNION SELECT diverted_to FROM flights
+        """).fetchall()
+        return [row[0] for row in rows if row[0]]
+
+    def routes(self) -> list[RouteFlown]:
+        """Each distinct route flown with its number of flights, without
+        loading the flights"""
+        rows = self._db.execute("""
+            SELECT dep, COALESCE(diverted_to, arr) AS dest, COUNT(*) AS flights
+            FROM flights WHERE dep IS NOT NULL GROUP BY dep, dest
+        """).fetchall()
+        return [RouteFlown(**dict(row)) for row in rows]
+
+    def route_flights(self, dep: str, dest: str) -> list[Flight]:
+        """The flights from dep that landed at dest, as routes() groups
+        them, newest first, with only the columns the list shows"""
+        rows = self._db.execute(
+            f"SELECT {', '.join(ROW_COLUMNS)} FROM flights WHERE dep = ? AND COALESCE(diverted_to, arr) = ?"
+            f" ORDER BY date DESC, COALESCE({_out_sql()}, off_z) DESC, id DESC",
+            (dep, dest),
+        ).fetchall()
+        return [fix_off_block(Flight(**dict(row))) for row in rows]
+
+    def recent_missed(self, limit: int) -> list[int]:
+        """Checklist items missed on the last flights with a checklist
+        record, oldest first"""
+        rows = self._db.execute(
+            f"SELECT {MISSED_SQL} FROM flights f WHERE f.checklist_json IS NOT NULL ORDER BY {LIST_ORDER} LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [row[0] for row in reversed(rows)]
 
     def landings(self) -> list[Landing]:
         """Scored landings, oldest first"""
@@ -521,7 +711,7 @@ class FlightStore:
             SELECT f.id AS flight_id, f.date, f.dep, COALESCE(f.diverted_to, f.arr) AS arr,
                 t.score, t.vs_fpm, t.g, {STABLE_SQL} AS stable
             FROM flights f JOIN touchdowns t ON t.flight_id = f.id
-            ORDER BY f.date, COALESCE(f.out_z, f.off_z)
+            ORDER BY f.date, COALESCE({_out_sql("f.")}, f.off_z)
         """).fetchall()
         return [Landing(**{**dict(row), "stable": _bool(row["stable"])}) for row in rows]
 
