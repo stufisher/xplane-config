@@ -20,7 +20,7 @@ from ..takeoff.airframe import a20n
 from ..touchdown.replay import LandingRecording
 from ..touchdown.synthetic import recording_on
 from ..touchdown.touchdown import Touchdown
-from .store import DAY_S, Flight, FlightStore, TrackPoint
+from .store import DAY_S, Flight, FlightStore, TrackPoint, fix_off_block
 
 logger = logging.getLogger(__name__)
 
@@ -420,6 +420,8 @@ class FlightRecorder(BaseFeature):
         flight = self._flight
         flight.off_z = self._plan.time
         flight.fob_off_kg = self._fob()
+        # An off-block stamped after takeoff counts as the takeoff
+        fix_off_block(flight)
         flight.go_arounds = 0
         if joined:
             self._stage = OFF

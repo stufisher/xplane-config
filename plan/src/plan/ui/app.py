@@ -7,7 +7,6 @@ from pathlib import Path
 import uuid
 import webbrowser
 
-from fastapi.responses import HTMLResponse, JSONResponse
 from nicegui import Client, background_tasks, ui, app, run
 
 from ..core.plan import Plan
@@ -32,15 +31,14 @@ from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
 from ..landing.dialog import LandingDialog
 from ..touchdown.popup import LandingScore
-from ..touchdown.replay_view import render_page, replay_data
-from ..touchdown.review import review
+from ..touchdown.replays import Replays, replay_frame
 from ..fuel.panel import FuelPanel
 from ..checklist.dialog import ChecklistDialog
 from ..log.dialog import FlightLogDialog
 from ..log.recorder import FlightRecorder
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 from .layout import Controls, build_page
-from .style import PART_COLOURS
+from .review import run as run_review
 from .widgets import disable
 
 
@@ -209,8 +207,10 @@ class UI:
             departed_elsewhere=self._departed_elsewhere,
             on_gate=self._landing_score.on_gate,
         )
+        # Landing replays as pages, read from the flight log
+        self.replays = Replays(self._flight_log.store, self._generator, paths)
         self._flight_log_dialog = FlightLogDialog(
-            self._flight_log.store, self._generator.board, self.open_replay, self.landing_review
+            self._flight_log.store, self._generator.board, self.open_replay, self.replays.review
         )
         # Widgets UI reads, set once the page is built
         self._controls: Controls | None = None
@@ -235,8 +235,7 @@ class UI:
 
     def open_replay(self, flight_id: int | None, at: float | None = None):
         """The flight's landing replay in a full-window popup, at a time in
-        the replay when given; the page sits in an iframe so its keys and
-        render loop stay its own"""
+        the replay when given"""
         if flight_id is None or not self._flight_log.store.has_landing(flight_id):
             ui.notify("The replay is saved once the rollout ends")
             return
@@ -248,86 +247,9 @@ class UI:
             with ui.row().classes("w-full items-center px-3 py-1"):
                 ui.label("Landing replay").classes("text-h6 flex-1")
                 ui.button(icon="close", on_click=dialog.close).props("flat round dense")
-            # A loader until the page arrives: the first replay at an airport
-            # waits for its terrain tiles
-            with ui.element("div").classes("w-full flex-1 relative"):
-                with ui.column().classes("absolute-center items-center gap-2") as loader:
-                    ui.spinner(size="lg")
-                    ui.label("Loading replay…").classes("text-grey-6")
-                    ui.label("The first replay at an airport fetches its terrain").classes("text-caption text-grey-6")
-                frame = ui.element("iframe").props(f'src="/replay/{flight_id}{f"?at={at:.2f}" if at is not None else ""}"').classes("absolute-full")
-                frame.style("border: 0; width: 100%; height: 100%")
-                frame.on("load", lambda: loader.set_visibility(False))
+            replay_frame(flight_id, at)
         dialog.on("hide", dialog.delete)
         dialog.open()
-
-    def replay_page(self, flight_id: int, approach: int | None = None, at: float | None = None):
-        """The landing replay page; the flight's last approach by default,
-        starting at the time at when given"""
-        data = self._replay_data(flight_id, approach)
-        if isinstance(data, str):
-            return HTMLResponse(data, status_code=404)
-        data["start_t"] = at
-        # Other landings on the same runway the ghost can fly, newest first
-        data["others"] = [
-            {"id": other, "label": self._landing_label(other)}
-            for other in self._flight_log.store.landing_flights(data["icao"], data["runway"]["name"])
-            if other != flight_id
-        ]
-        return HTMLResponse(render_page(data))
-
-    def replay_json(self, flight_id: int, approach: int | None = None):
-        """A landing's replay data, for flying it as another replay's ghost"""
-        # Flown as a ghost, it needs no terrain of its own
-        data = self._replay_data(flight_id, approach, terrain=False)
-        if isinstance(data, str):
-            return JSONResponse({"error": data}, status_code=404)
-        return JSONResponse(data)
-
-    def landing_review(self, count: int) -> dict:
-        """The common faults of the last count landings with a replay"""
-        landings = []
-        for flight_id in self._flight_log.store.replay_flights(count):
-            data = self._replay_data(flight_id, None, terrain=False)
-            if not isinstance(data, str):
-                landings.append({"id": flight_id, "label": self._landing_label(flight_id), "debrief": data["debrief"]})
-        return review(landings)
-
-    def _landing_label(self, flight_id: int) -> str:
-        """e.g. "2026-12-13 1432Z · A123 · 338 fpm"; the runway is the replay's own"""
-        flight = self._flight_log.store.flight(flight_id)
-        if flight is None:
-            return f"Flight {flight_id}"
-        # Several landings can share a date and flight number; the landing time tells them apart
-        on = flight.on_z
-        landed = f"{int(on // 3600) % 24:02d}{int(on % 3600 // 60):02d}Z" if on is not None else None
-        parts = [" ".join(filter(None, [flight.date, landed])), flight.flight_no]
-        touchdown = flight.touchdown
-        if touchdown and touchdown.vs_fpm is not None:
-            parts.append(f"{abs(touchdown.vs_fpm):.0f} fpm")
-        return " · ".join(filter(None, parts))
-
-    def _replay_data(self, flight_id: int, approach: int | None, terrain: bool = True) -> dict | str:
-        """The viewer's data for a flight's landing, or why there is none"""
-        store = self._flight_log.store
-        flight, found = store.flight(flight_id), store.landing(flight_id, approach)
-        if flight is None or found is None:
-            return "No landing replay for this flight"
-        touchdown = flight.touchdown
-        icaos = [touchdown.icao if touchdown else None, flight.diverted_to, flight.arr]
-        if touchdown:
-            icaos.append(self._generator.nearest_airport(touchdown.lat, touchdown.lon, scheduled_only=False))
-        wind = None
-        if touchdown and touchdown.wind_head_kt is not None:
-            wind = (touchdown.wind_head_kt, touchdown.wind_cross_kt)
-        data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind, terrain)
-        if data is None:
-            return "This landing was on no runway the app knows"
-        if touchdown:
-            data["score"] = {
-                "value": touchdown.score, "rating": touchdown.rating, "colour": PART_COLOURS[touchdown.score_grade]
-            }
-        return data
 
     def open_flight_log(self):
         self._flight_log_dialog.show()
@@ -698,7 +620,34 @@ def main(reload=False, show=True):
         action="store_true",
         help="Mock the sim: aircraft at the departure gate, or set PLAN_OFFLINE_AT=descent for 40 NM before the arrival",
     )
+    parser.add_argument(
+        "--review",
+        action="store_true",
+        help="Serve the flight log read-only to other browsers, with no sim connection",
+    )
+    parser.add_argument(
+        "--listen",
+        default="0.0.0.0",
+        help="Address --review listens on (default: 0.0.0.0)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8080,
+        help="Port --review listens on (default: 8080)",
+    )
     args = parser.parse_args()
+    if args.review:
+        sim_options = [
+            option for option, dest in (
+                ("--host", "host"), ("--rest", "rest"), ("--rest-port", "rest_port"), ("--offline", "offline")
+            )
+            if getattr(args, dest) != parser.get_default(dest)
+        ]
+        if sim_options:
+            parser.error(f"--review has no sim connection, so {', '.join(sim_options)} can't be used with it")
+        run_review(XPlanePaths(os.path.expanduser(args.xplane_dir)), args.listen, args.port)
+        return
     download_missing()
     ui_inst = UI(
         XPlanePaths(os.path.expanduser(args.xplane_dir)),
@@ -723,8 +672,8 @@ def main(reload=False, show=True):
         "kiosk", None, webbrowser.BackgroundBrowser(cmd), preferred=True
     )
     app.add_static_files("/assets", Path(__file__).parent.parent / "assets")
-    app.get("/replay/{flight_id}")(ui_inst.replay_page)
-    app.get("/replay/{flight_id}/data")(ui_inst.replay_json)
+    app.get("/replay/{flight_id}")(ui_inst.replays.page)
+    app.get("/replay/{flight_id}/data")(ui_inst.replays.json)
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally

@@ -29,3 +29,13 @@
 .leaflet-tooltip-right:before {
     border: none !important;
 }
+
+/* Flight log list tags: missed items, stable and score */
+.log-chip {
+    padding: 0 6px;
+    border: 1px solid #555;
+    border-radius: 9px;
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+}

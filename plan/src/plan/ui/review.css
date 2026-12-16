@@ -1,0 +1,90 @@
+/* Header with the review sections, the current one underlined; padded
+   at the sides as the page is */
+.review-header {
+    background: #1d1d1d;
+    border-bottom: 1px solid #333;
+    flex-direction: row;
+    padding-left: var(--nicegui-default-padding);
+    padding-right: var(--nicegui-default-padding);
+}
+/* The first section's icon starts where the content does, past the
+   button's own side padding */
+.review-header-sections > .q-btn:first-child {
+    margin-left: -16px;
+}
+.review-section-current {
+    box-shadow: inset 0 -2px 0 var(--q-secondary);
+    border-radius: 0;
+}
+
+/* A flight's track map with its altitude, speed and fuel traces below it,
+   each the full width */
+.responsive .flight-overview {
+    flex-wrap: wrap;
+}
+.responsive .flight-overview > * {
+    flex: 1 1 100%;
+}
+/* Lower than the popup's, as it spans the width under the map */
+.responsive .flight-overview .nicegui-echart {
+    height: 260px !important;
+}
+
+/* Review pages on narrow screens: side-by-side cards stack, and the
+   flight's tiles go two to a row */
+@media (max-width: 767px) {
+    .responsive .nicegui-row.no-wrap.items-stretch {
+        flex-wrap: wrap;
+    }
+    .responsive .nicegui-row.no-wrap.items-stretch > * {
+        flex: 1 1 100%;
+        max-width: none !important;
+    }
+    .responsive .flight-tiles {
+        flex-wrap: wrap;
+    }
+    .responsive .flight-tiles > * {
+        flex: 1 1 calc(50% - 8px);
+    }
+}
+
+/* Charts page: the chart fills the window below the page header and the
+   chart's own controls */
+.charts-page .pan-zoom {
+    width: 100%;
+    height: calc(100vh - 190px);
+}
+.charts-page .pan-zoom svg {
+    width: 100%;
+    height: 100%;
+}
+/* The chart's controls line up with the other pages' content, while the
+   chart spans the window so zooming in can fill it */
+.charts-page .chart-controls {
+    width: 100%;
+    max-width: 64rem;
+    margin-left: auto;
+    margin-right: auto;
+}
+/* Messages and the drawing spinner sit in the middle of the chart area */
+.charts-page .chart-image > .chart-message,
+.charts-page .chart-image > .nicegui-row {
+    align-self: center;
+}
+/* The split approach chart reads as text, so it keeps to the column */
+.charts-page .chart-split {
+    max-height: none;
+    min-width: 0;
+    max-width: 64rem;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* Month headings stay in view under the page header while their flights scroll */
+.review-month {
+    position: sticky;
+    top: 48px;
+    z-index: 1;
+    background: var(--q-dark-page);
+    border-bottom: 1px solid #333;
+}
