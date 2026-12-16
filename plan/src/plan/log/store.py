@@ -227,6 +227,29 @@ def _span_sql(start: str, end: str) -> str:
     return f"CASE WHEN {end} >= {start} THEN {end} - {start} ELSE {end} - {start} + {DAY_S} END"
 
 
+# A taxi-out longer than this means the off-block time came after takeoff,
+# as when a situation loaded in the air is read as leaving the stand; the
+# off-block then counts as the takeoff. Times are seconds of the day, so a
+# real taxi across midnight still has a short taxi-out.
+LATE_OFF_BLOCK_S = DAY_S // 2
+
+
+def _out_sql(table: str = "") -> str:
+    """SQL for the off-block time as fix_off_block() gives it; table is a
+    prefix such as "f." """
+    out, off = f"{table}out_z", f"{table}off_z"
+    return f"(CASE WHEN {_span_sql(out, off)} > {LATE_OFF_BLOCK_S} THEN {off} ELSE {out} END)"
+
+
+def fix_off_block(flight: "Flight") -> "Flight":
+    """The flight with its off-block time and fuel those of its takeoff when
+    off-block came after takeoff"""
+    taxi = _span(flight.out_z, flight.off_z)
+    if taxi is not None and taxi > LATE_OFF_BLOCK_S:
+        flight.out_z, flight.fob_out_kg = flight.off_z, flight.fob_off_kg
+    return flight
+
+
 # Missed checklist items of the flights row f
 MISSED_SQL = """(SELECT COUNT(*) FROM json_each(f.checklist_json)
     WHERE json_extract(json_each.value, '$.status') = 'missed')"""
@@ -247,7 +270,7 @@ SELECT {", ".join(f"f.{c}" for c in ROW_COLUMNS)}, t.score,
     {STABLE_SQL} AS stable
 FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
 {{where}}
-ORDER BY f.date DESC, COALESCE(f.out_z, f.off_z) DESC, f.id DESC
+ORDER BY f.date DESC, COALESCE({_out_sql("f.")}, f.off_z) DESC, f.id DESC
 LIMIT ? OFFSET ?
 """
 
@@ -262,7 +285,7 @@ SELECT
         UNION SELECT COALESCE(diverted_to, arr) FROM flights
     ) WHERE icao IS NOT NULL) AS airports,
     MIN(date) AS first_date,
-    SUM({_span_sql("out_z", "in_z")}) AS block_s,
+    SUM({_span_sql(_out_sql(), "in_z")}) AS block_s,
     SUM({_span_sql("off_z", "on_z")}) AS air_s,
     SUM(flown_nm) AS flown_nm,
     SUM(planned_nm) AS planned_nm,
@@ -535,7 +558,7 @@ class FlightStore:
         rows = self._db.execute(sql, (*(route or ()), limit, offset)).fetchall()
         return [
             FlightRow(
-                Flight(**{c: row[c] for c in ROW_COLUMNS}), row["score"], row["missed"],
+                fix_off_block(Flight(**{c: row[c] for c in ROW_COLUMNS})), row["score"], row["missed"],
                 _bool(row["stable"]),
             )
             for row in rows
@@ -549,7 +572,7 @@ class FlightStore:
         touchdown = self._db.execute(
             "SELECT * FROM touchdowns WHERE flight_id = ?", (flight_id,)
         ).fetchone()
-        return Flight(**dict(row), touchdown=_touchdown(touchdown) if touchdown else None)
+        return fix_off_block(Flight(**dict(row), touchdown=_touchdown(touchdown) if touchdown else None))
 
     def totals(self) -> LogTotals:
         return LogTotals(**dict(self._db.execute(TOTALS_SQL).fetchone()))
@@ -568,10 +591,10 @@ class FlightStore:
         them, newest first, with only the columns the list shows"""
         rows = self._db.execute(
             f"SELECT {', '.join(ROW_COLUMNS)} FROM flights WHERE dep = ? AND COALESCE(diverted_to, arr) = ?"
-            " ORDER BY date DESC, COALESCE(out_z, off_z) DESC, id DESC",
+            f" ORDER BY date DESC, COALESCE({_out_sql()}, off_z) DESC, id DESC",
             (dep, dest),
         ).fetchall()
-        return [Flight(**dict(row)) for row in rows]
+        return [fix_off_block(Flight(**dict(row))) for row in rows]
 
     def landings(self) -> list[Landing]:
         """Scored landings, oldest first"""
@@ -579,7 +602,7 @@ class FlightStore:
             SELECT f.id AS flight_id, f.date, f.dep, COALESCE(f.diverted_to, f.arr) AS arr,
                 t.score, t.vs_fpm, t.g, {STABLE_SQL} AS stable
             FROM flights f JOIN touchdowns t ON t.flight_id = f.id
-            ORDER BY f.date, COALESCE(f.out_z, f.off_z)
+            ORDER BY f.date, COALESCE({_out_sql("f.")}, f.off_z)
         """).fetchall()
         return [Landing(**{**dict(row), "stable": _bool(row["stable"])}) for row in rows]
 
