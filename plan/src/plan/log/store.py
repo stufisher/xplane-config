@@ -246,9 +246,13 @@ SELECT {", ".join(f"f.{c}" for c in ROW_COLUMNS)}, t.score,
     CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END AS missed,
     {STABLE_SQL} AS stable
 FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
+{{where}}
 ORDER BY f.date DESC, COALESCE(f.out_z, f.off_z) DESC, f.id DESC
 LIMIT ? OFFSET ?
 """
+
+# Flights on one route, grouped as routes() groups them: where they landed
+ROUTE_WHERE = "WHERE f.dep = ? AND COALESCE(f.diverted_to, f.arr) = ?"
 
 TOTALS_SQL = f"""
 SELECT
@@ -518,12 +522,17 @@ class FlightStore:
         ).fetchall()
         return [TrackPoint(*row) for row in rows]
 
-    def count(self) -> int:
-        return self._db.execute("SELECT COUNT(*) FROM flights").fetchone()[0]
+    def count(self, route: tuple[str, str] | None = None) -> int:
+        """Flights, or those on route, (dep, where they landed)"""
+        if route is None:
+            return self._db.execute("SELECT COUNT(*) FROM flights").fetchone()[0]
+        return self._db.execute(f"SELECT COUNT(*) FROM flights f {ROUTE_WHERE}", route).fetchone()[0]
 
-    def rows(self, offset: int, limit: int) -> list[FlightRow]:
-        """A page of the list, newest first"""
-        rows = self._db.execute(ROWS_SQL, (limit, offset)).fetchall()
+    def rows(self, offset: int, limit: int, route: tuple[str, str] | None = None) -> list[FlightRow]:
+        """A page of the list, newest first; only route's flights, (dep,
+        where they landed), when given"""
+        sql = ROWS_SQL.format(where=ROUTE_WHERE if route else "")
+        rows = self._db.execute(sql, (*(route or ()), limit, offset)).fetchall()
         return [
             FlightRow(
                 Flight(**{c: row[c] for c in ROW_COLUMNS}), row["score"], row["missed"],

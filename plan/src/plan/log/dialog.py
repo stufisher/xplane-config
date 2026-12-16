@@ -131,20 +131,33 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
                  height: str | None = "70vh"):
     """The flights a page at a time, newest first, in a scroll area height
     high, or in the page itself without one; open_detail and replay take a
-    flight id. Returns a function that refreshes the list."""
-    pages = max(1, -(-store.count() // PAGE_SIZE))
+    flight id. Returns a function that refreshes the list: given a route,
+    (dep, where they landed) or None for every flight, it shows only that
+    route's flights from their first page, else it keeps the page."""
+    shown = {"route": None, "page": 1}
 
     @ui.refreshable
-    def rows(page=1):
+    def rows():
         with ui.list().props("separator").classes("w-full"):
-            for row in store.rows((page - 1) * PAGE_SIZE, PAGE_SIZE):
+            for row in store.rows((shown["page"] - 1) * PAGE_SIZE, PAGE_SIZE, shown["route"]):
                 _list_row(
                     row, board, lambda i=row.flight.id: open_detail(i), selected, on_select,
                     (lambda i=row.flight.id: replay(i)) if replay and store.has_landing(row.flight.id) else None,
                 )
 
+    @ui.refreshable
+    def pager():
+        pages = max(1, -(-store.count(shown["route"]) // PAGE_SIZE))
+        shown["page"] = min(shown["page"], pages)
+        if pages > 1:
+            with ui.row().classes("w-full justify-center"):
+                ui.pagination(
+                    1, pages, value=shown["page"], direction_links=True, on_change=lambda e: turn(e.value)
+                ).props("max-pages=7 boundary-numbers")
+
     def turn(page):
-        rows.refresh(page)
+        shown["page"] = page
+        rows.refresh()
         if scroll:
             scroll.scroll_to(percent=0)
         else:
@@ -156,12 +169,15 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
             rows()
     else:
         rows()
-    if pages > 1:
-        with ui.row().classes("w-full justify-center"):
-            ui.pagination(
-                1, pages, direction_links=True, on_change=lambda e: turn(e.value)
-            ).props("max-pages=7 boundary-numbers")
-    return rows.refresh
+    pager()
+
+    def refresh(*route):
+        if route:
+            shown["route"], shown["page"] = route[0], 1
+        pager.refresh()
+        rows.refresh()
+
+    return refresh
 
 
 async def flight_log_page(store: FlightStore, board, positions, open_detail, replay=None, open_landings=None):
@@ -175,8 +191,23 @@ async def flight_log_page(store: FlightStore, board, positions, open_detail, rep
             ui.label("No flights yet").classes("text-grey-6")
             return
         _totals(store, lambda flight_id, _chart: open_detail(flight_id), responsive=True, open_landings=open_landings)
-        await overview_map(store, positions, lambda icao: _place(icao, board), open_detail)
-        _flight_list(store, board, open_detail, replay, height=None)
+        overview = await overview_map(store, positions, lambda icao: _place(icao, board), open_detail)
+
+        # The list follows the route picked on the map
+        @ui.refreshable
+        def heading(route=None):
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
+                if route is None:
+                    ui.label("Flights").classes("text-subtitle2 flex-1")
+                    return
+                dep, dest = route
+                where = f"{_place(dep, board)} local" if dep == dest else f"{_place(dep, board)} → {_place(dest, board)}"
+                ui.label(f"Flights {where}").classes("text-subtitle2 flex-1")
+                ui.button("All flights", icon="close", on_click=overview.show_routes).props("flat dense no-caps")
+
+        heading()
+        show_route = _flight_list(store, board, open_detail, replay, height=None)
+        overview.on_route = lambda route: (heading.refresh(route), show_route(route))
 
 
 def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=None):

@@ -119,6 +119,9 @@ class OverviewMap:
         self._lines: list[RouteLine] = []
         # (route, its flights with their tracks) while one route is shown
         self._shown: tuple[RouteLine, list] | None = None
+        # Called with the route shown, (dep, where its flights landed), or
+        # None for all of them
+        self.on_route = None
         self._layers = []
         with ui.row().classes("w-full items-center no-wrap gap-2"):
             self._title = ui.label().classes("text-subtitle2 flex-1")
@@ -145,12 +148,16 @@ class OverviewMap:
     def show_routes(self):
         self._shown = None
         self._draw()
+        if self.on_route:
+            self.on_route(None)
 
     async def _route_clicked(self, e):
         line = self._lines[e.args]
         tracks = await run.io_bound(route_tracks, self._store, line.dep, line.dest)
         self._shown = (line, tracks)
         self._draw()
+        if self.on_route:
+            self.on_route((line.dep, line.dest))
 
     def _draw(self):
         remove_layers(self.leaflet, self._layers)
