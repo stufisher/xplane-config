@@ -48,12 +48,14 @@ def _page_setup(title: str, section: str):
     # The app's styles, which darken the map tiles
     ui.add_css(Path(__file__).parent / "style.css")
     ui.add_css(Path(__file__).parent / "review.css")
-    with ui.header().classes("review-header items-center gap-1 px-2 py-0").style(f"height: {HEADER_PX}px"):
-        for key, (label, icon, url) in SECTIONS.items():
-            # Links, so a section can open in a new tab
-            ui.button(label, icon=icon).props(
-                f'flat no-caps href="{url}" color={"secondary" if key == section else "grey-5"}'
-            ).classes("review-section-current" if key == section else "")
+    with ui.header().classes("review-header justify-center py-0").style(f"height: {HEADER_PX}px"):
+        # The same column as the pages' content, so the sections line up with it
+        with ui.row().classes("review-header-sections w-full max-w-5xl h-full items-center no-wrap gap-1"):
+            for key, (label, icon, url) in SECTIONS.items():
+                # Links, so a section can open in a new tab
+                ui.button(label, icon=icon).props(
+                    f'flat no-caps href="{url}" color={"secondary" if key == section else "grey-5"}'
+                ).classes("review-section-current" if key == section else "")
 
 
 def _open_flight(flight_id: int):

@@ -1,7 +1,16 @@
-/* Header with the review sections, the current one underlined */
+/* Header with the review sections, the current one underlined; padded
+   at the sides as the page is */
 .review-header {
     background: #1d1d1d;
     border-bottom: 1px solid #333;
+    flex-direction: row;
+    padding-left: var(--nicegui-default-padding);
+    padding-right: var(--nicegui-default-padding);
+}
+/* The first section's icon starts where the content does, past the
+   button's own side padding */
+.review-header-sections > .q-btn:first-child {
+    margin-left: -16px;
 }
 .review-section-current {
     box-shadow: inset 0 -2px 0 var(--q-secondary);
