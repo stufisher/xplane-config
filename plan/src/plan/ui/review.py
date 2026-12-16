@@ -58,8 +58,20 @@ def _page_setup(title: str, section: str):
                 ).classes("review-section-current" if key == section else "")
 
 
-def _open_flight(flight_id: int):
-    ui.navigate.to(f"/flight/{flight_id}")
+def _route_param(route: tuple[str, str] | None) -> str:
+    """The query string for route, (dep, where its flights landed), as
+    DEP-DEST; empty for all routes"""
+    return f"?{urlencode({'route': '-'.join(route)})}" if route else ""
+
+
+def _parse_route(route: str | None) -> tuple[str, str] | None:
+    parts = (route or "").upper().split("-")
+    return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
+
+
+def _open_flight(flight_id: int, route: tuple[str, str] | None = None):
+    """The flight's page; its link back to the log shows route when given"""
+    ui.navigate.to(f"/flight/{flight_id}{_route_param(route)}")
 
 
 def _open_replay(flight_id: int, at: float | None = None):
@@ -76,11 +88,20 @@ def register(review: Review):
     """The review pages and routes"""
 
     @ui.page("/")
-    async def log_page():
+    async def log_page(route: str | None = None):
+        """The log, on the route in the URL when given, which follows the
+        route picked so a reload or the way back from a flight keeps it"""
         _page_setup("Flight log", "log")
+        shown = {"route": _parse_route(route)}
+
+        def picked(new):
+            shown["route"] = new
+            ui.navigate.history.replace(f"/{_route_param(new)}")
+
         await flight_log_page(
-            review.store, review.generator.board, review.generator.positions, _open_flight,
-            _open_replay, lambda: ui.navigate.to("/landings"),
+            review.store, review.generator.board, review.generator.positions,
+            lambda flight_id: _open_flight(flight_id, shown["route"]),
+            _open_replay, lambda: ui.navigate.to("/landings"), shown["route"], picked,
         )
 
     @ui.page("/landings")
@@ -89,12 +110,15 @@ def register(review: Review):
         landings_page(review.store, _open_flight, _open_replay, review.replays.review)
 
     @ui.page("/flight/{flight_id}")
-    def detail_page(flight_id: int):
+    def detail_page(flight_id: int, route: str | None = None):
         flight = review.store.flight(flight_id)
         if flight is None:
             return HTMLResponse("No such flight", status_code=404)
         _page_setup(" ".join(filter(None, [flight.flight_no, flight.dep, "→", flight.diverted_to or flight.arr])), "log")
-        flight_page(review.store, review.generator.board, flight, _open_replay, _open_charts)
+        flight_page(
+            review.store, review.generator.board, flight, _open_replay, _open_charts,
+            f"/{_route_param(_parse_route(route))}",
+        )
 
     @ui.page("/flight/{flight_id}/replay")
     def replay_page(flight_id: int, at: float | None = None):

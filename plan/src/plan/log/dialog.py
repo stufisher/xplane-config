@@ -180,11 +180,14 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
     return refresh
 
 
-async def flight_log_page(store: FlightStore, board, positions, open_detail, replay=None, open_landings=None):
+async def flight_log_page(store: FlightStore, board, positions, open_detail, replay=None, open_landings=None,
+                          route=None, on_route=None):
     """The flight log as a read-only page: totals, the map of routes flown,
     then the flight list; positions gives airports' (lat, lon) as
     Generator.positions does, open_detail and replay take a flight id, and
-    open_landings opens the landings from their tile"""
+    open_landings opens the landings from their tile. route, (dep, where
+    its flights landed), is shown first when the map has it; on_route is
+    called with each route picked after that, or None for all of them"""
     with ui.column().classes("w-full max-w-5xl mx-auto gap-3 text-sm"):
         if not store.count():
             ui.label("No flights yet").classes("text-grey-6")
@@ -195,29 +198,36 @@ async def flight_log_page(store: FlightStore, board, positions, open_detail, rep
         # The list follows the route picked on the map
         @ui.refreshable
         def heading(route=None):
-            with ui.row().classes("w-full items-center no-wrap gap-2"):
-                if route is None:
-                    ui.label("Flights").classes("text-subtitle2 flex-1")
-                    return
-                dep, dest = route
-                where = f"{_place(dep, board)} local" if dep == dest else f"{_place(dep, board)} → {_place(dest, board)}"
-                ui.label(f"Flights {where}").classes("text-subtitle2 flex-1")
-                ui.button("All flights", icon="close", on_click=overview.show_routes).props("flat dense no-caps")
+            if route is None:
+                ui.label("Flights").classes("text-subtitle2")
+                return
+            dep, dest = route
+            where = f"{_place(dep, board)} local" if dep == dest else f"{_place(dep, board)} → {_place(dest, board)}"
+            ui.label(f"Flights {where}").classes("text-subtitle2")
 
         heading()
         show_route = _flight_list(store, board, open_detail, replay, height=None)
-        overview.on_route = lambda route: (heading.refresh(route), show_route(route))
+
+        def follow(picked):
+            heading.refresh(picked)
+            show_route(picked)
+
+        overview.on_route = follow
+        if route:
+            await overview.show_route(*route)
+        if on_route:
+            overview.on_route = lambda picked: (follow(picked), on_route(picked))
 
 
-def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=None):
-    """A flight as a read-only page: a link back to the log, the flight's
-    header, tiles and tabs, then its replay and charts. replay takes a
-    flight id; charts takes an ICAO code and the approach flown there, or
-    None"""
+def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=None, back: str = "/"):
+    """A flight as a read-only page: a link back to the log at URL back, the
+    flight's header, tiles and tabs, then its replay and charts. replay
+    takes a flight id; charts takes an ICAO code and the approach flown
+    there, or None"""
     has_replay = replay and store.has_landing(flight.id)
     with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
         with ui.row().classes("w-full items-center gap-1"):
-            ui.button("Flight log", icon="arrow_back", on_click=lambda: ui.navigate.to("/")).props(
+            ui.button("Flight log", icon="arrow_back", on_click=lambda: ui.navigate.to(back)).props(
                 "flat dense no-caps"
             )
             ui.space()

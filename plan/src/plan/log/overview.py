@@ -151,8 +151,20 @@ class OverviewMap:
         if self.on_route:
             self.on_route(None)
 
+    async def show_route(self, dep: str, dest: str) -> bool:
+        """The flights from dep that landed at dest, as a click on their
+        route shows them; False when the map has no such route"""
+        for i, line in enumerate(self._lines):
+            if (line.dep, line.dest) == (dep, dest):
+                await self._show(i)
+                return True
+        return False
+
     async def _route_clicked(self, e):
-        line = self._lines[e.args]
+        await self._show(e.args)
+
+    async def _show(self, index: int):
+        line = self._lines[index]
         tracks = await run.io_bound(route_tracks, self._store, line.dep, line.dest)
         self._shown = (line, tracks)
         self._draw()
