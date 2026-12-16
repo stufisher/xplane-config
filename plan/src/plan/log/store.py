@@ -478,9 +478,8 @@ class FlightStore:
         self._shared = sqlite3.connect(path, check_same_thread=False)
         self._shared.row_factory = sqlite3.Row
         self._shared.execute("PRAGMA foreign_keys = ON")
-        # Schema and scores are brought up to date before any read-only use
+        # The schema is brought up to date before any read-only use
         self._shared.executescript(SCHEMA)
-        self._rescore()
         if read_only:
             self._shared.close()
             self._local = threading.local()
@@ -495,16 +494,6 @@ class FlightStore:
             db.row_factory = sqlite3.Row
             self._local.db = db
         return db
-
-    def _rescore(self):
-        """Keeps stored scores in step with the current scoring"""
-        for row in self._db.execute("SELECT * FROM touchdowns").fetchall():
-            score = _touchdown(row).score
-            if score != row["score"]:
-                self._db.execute(
-                    "UPDATE touchdowns SET score = ? WHERE flight_id = ?", (score, row["flight_id"])
-                )
-        self._db.commit()
 
     def save(self, flight: Flight) -> Flight:
         """Insert a new flight, or update it once it has an id"""
