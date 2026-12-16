@@ -11,8 +11,8 @@ from nicegui import app, ui
 from ..charts.panel import ChartPanel
 from ..core.places import download_missing
 from ..core.xplane import XPlanePaths
-from ..log.dialog import flight_log_page, flight_page, landings_page
-from ..log.store import FlightStore
+from ..log.dialog import flight_log_page, flight_page, landings_page, named_airports
+from ..log.store import FlightStore, ListFilter
 from ..planner.generate import Generator
 from ..route.divert import Divert
 from ..touchdown.replays import Replays, replay_frame
@@ -58,20 +58,35 @@ def _page_setup(title: str, section: str):
                 ).classes("review-section-current" if key == section else "")
 
 
-def _route_param(route: tuple[str, str] | None) -> str:
-    """The query string for route, (dep, where its flights landed), as
-    DEP-DEST; empty for all routes"""
-    return f"?{urlencode({'route': '-'.join(route)})}" if route else ""
+def _query(find: ListFilter | None, **more) -> str:
+    """The query string for the log's filter, its route as DEP-DEST, with
+    more parameters that have a value; empty for none"""
+    find = find or ListFilter()
+    params = {
+        "route": "-".join(find.route) if find.route else None,
+        "q": find.text.strip() or None,
+        **{key: "1" for key in ("replay", "unstable", "missed") if getattr(find, key)},
+        **more,
+    }
+    params = {key: value for key, value in params.items() if value}
+    return f"?{urlencode(params)}" if params else ""
 
 
-def _parse_route(route: str | None) -> tuple[str, str] | None:
+def _parse_find(review: "Review", route: str | None, q: str | None, replay: bool, unstable: bool,
+                missed: bool) -> ListFilter:
+    """The filter in a URL, with the airports its text names by city or IATA code"""
     parts = (route or "").upper().split("-")
-    return (parts[0], parts[1]) if len(parts) == 2 and all(parts) else None
+    return ListFilter(
+        route=(parts[0], parts[1]) if len(parts) == 2 and all(parts) else None,
+        text=q or "", icaos=named_airports(review.store, review.generator.board, q or ""),
+        replay=replay, unstable=unstable, missed=missed,
+    )
 
 
-def _open_flight(flight_id: int, route: tuple[str, str] | None = None):
-    """The flight's page; its link back to the log shows route when given"""
-    ui.navigate.to(f"/flight/{flight_id}{_route_param(route)}")
+def _open_flight(flight_id: int, find: ListFilter | None = None, tab: str | None = None):
+    """The flight's page, on tab when given; its link back to the log and
+    its earlier and later flights follow find"""
+    ui.navigate.to(f"/flight/{flight_id}{_query(find, tab=tab)}")
 
 
 def _open_replay(flight_id: int, at: float | None = None):
@@ -88,20 +103,21 @@ def register(review: Review):
     """The review pages and routes"""
 
     @ui.page("/")
-    async def log_page(route: str | None = None):
-        """The log, on the route in the URL when given, which follows the
-        route picked so a reload or the way back from a flight keeps it"""
+    async def log_page(route: str | None = None, q: str | None = None, replay: bool = False,
+                       unstable: bool = False, missed: bool = False):
+        """The log, filtered as the URL gives, which follows each change to
+        the filter so a reload or the way back from a flight keeps it"""
         _page_setup("Flight log", "log")
-        shown = {"route": _parse_route(route)}
+        shown = {"find": _parse_find(review, route, q, replay, unstable, missed)}
 
         def picked(new):
-            shown["route"] = new
-            ui.navigate.history.replace(f"/{_route_param(new)}")
+            shown["find"] = new
+            ui.navigate.history.replace(f"/{_query(new)}")
 
         await flight_log_page(
             review.store, review.generator.board, review.generator.positions,
-            lambda flight_id: _open_flight(flight_id, shown["route"]),
-            _open_replay, lambda: ui.navigate.to("/landings"), shown["route"], picked,
+            lambda flight_id: _open_flight(flight_id, shown["find"]),
+            _open_replay, lambda: ui.navigate.to("/landings"), shown["find"], picked,
         )
 
     @ui.page("/landings")
@@ -110,14 +126,25 @@ def register(review: Review):
         landings_page(review.store, _open_flight, _open_replay, review.replays.review)
 
     @ui.page("/flight/{flight_id}")
-    def detail_page(flight_id: int, route: str | None = None):
+    def detail_page(flight_id: int, route: str | None = None, q: str | None = None, replay: bool = False,
+                    unstable: bool = False, missed: bool = False, tab: str | None = None):
+        """A flight, on the tab in the URL, which follows the tab picked;
+        its earlier and later flights are those of the log's filter"""
         flight = review.store.flight(flight_id)
         if flight is None:
             return HTMLResponse("No such flight", status_code=404)
+        find = _parse_find(review, route, q, replay, unstable, missed)
+        shown = {"tab": tab}
+
+        def tab_picked(name):
+            shown["tab"] = name
+            ui.navigate.history.replace(f"/flight/{flight_id}{_query(find, tab=name)}")
+
         _page_setup(" ".join(filter(None, [flight.flight_no, flight.dep, "→", flight.diverted_to or flight.arr])), "log")
         flight_page(
-            review.store, review.generator.board, flight, _open_replay, _open_charts,
-            f"/{_route_param(_parse_route(route))}",
+            review.store, review.generator.board, flight, _open_replay, _open_charts, f"/{_query(find)}",
+            review.store.neighbours(flight_id, find), lambda other: _open_flight(other, find, shown["tab"]),
+            tab, tab_picked,
         )
 
     @ui.page("/flight/{flight_id}/replay")

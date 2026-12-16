@@ -208,6 +208,24 @@ class RouteFlown:
     flights: int
 
 
+@dataclass(frozen=True)
+class ListFilter:
+    """The flights the log's list shows; the default matches all of them"""
+
+    # (dep, where they landed), as routes() groups them
+    route: tuple[str, str] | None = None
+    # The start of an ICAO code or date, or part of a flight number
+    text: str = ""
+    # Airports text names otherwise, as by city or IATA code; flights to or
+    # from them match too
+    icaos: tuple[str, ...] = ()
+    replay: bool = False
+    # Last approach unstable at a gate
+    unstable: bool = False
+    # Checklist items missed
+    missed: bool = False
+
+
 @dataclass
 class FlightRow:
     """A flight as the log's list shows it: only the columns the list needs,
@@ -269,18 +287,63 @@ STABLE_SQL = """(SELECT MIN(g.stable) FROM approach_gates g
 APPROACHES_SQL = """(SELECT MIN(stable) AS stable FROM approach_gates
     GROUP BY flight_id, approach)"""
 
+# The list's order, newest first
+LIST_ORDER = f"f.date DESC, COALESCE({_out_sql("f.")}, f.off_z) DESC, f.id DESC"
+
 ROWS_SQL = f"""
 SELECT {", ".join(f"f.{c}" for c in ROW_COLUMNS)}, t.score,
     CASE WHEN f.checklist_json IS NOT NULL THEN {MISSED_SQL} END AS missed,
     {STABLE_SQL} AS stable
 FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
 {{where}}
-ORDER BY f.date DESC, COALESCE({_out_sql("f.")}, f.off_z) DESC, f.id DESC
+ORDER BY {LIST_ORDER}
 LIMIT ? OFFSET ?
 """
 
-# Flights on one route, grouped as routes() groups them: where they landed
-ROUTE_WHERE = "WHERE f.dep = ? AND COALESCE(f.diverted_to, f.arr) = ?"
+# A newer and an older flight than each, in the list's order
+NEIGHBOURS_SQL = f"""
+SELECT newer, older FROM (
+    SELECT f.id, LAG(f.id) OVER w AS newer, LEAD(f.id) OVER w AS older
+    FROM flights f {{where}} WINDOW w AS (ORDER BY {LIST_ORDER})
+) WHERE id = ?
+"""
+
+
+def _like(text: str) -> str:
+    """text with LIKE's wildcards escaped by a backslash"""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _where(find: "ListFilter | None") -> tuple[str, tuple]:
+    """The WHERE clause, on flights row f, and its parameters for find"""
+    if find is None:
+        return "", ()
+    conditions, params = [], []
+    if find.route:
+        # Grouped as routes() groups them: where they landed
+        conditions.append("f.dep = ? AND COALESCE(f.diverted_to, f.arr) = ?")
+        params += find.route
+    text = _like(find.text.strip().upper())
+    if text:
+        conditions.append(
+            "(f.dep LIKE ? ESCAPE '\\' OR f.arr LIKE ? ESCAPE '\\' OR f.diverted_to LIKE ? ESCAPE '\\'"
+            " OR f.date LIKE ? ESCAPE '\\' OR UPPER(f.flight_no) LIKE ? ESCAPE '\\')"
+        )
+        params += [f"{text}%"] * 4 + [f"%{text}%"]
+        if find.icaos:
+            marks = ", ".join("?" * len(find.icaos))
+            # Joined to the text's conditions, inside their brackets
+            conditions[-1] = (
+                f"{conditions[-1][:-1]} OR f.dep IN ({marks}) OR f.arr IN ({marks}) OR f.diverted_to IN ({marks}))"
+            )
+            params += list(find.icaos) * 3
+    if find.replay:
+        conditions.append("EXISTS (SELECT 1 FROM landing_replays r WHERE r.flight_id = f.id)")
+    if find.unstable:
+        conditions.append(f"{STABLE_SQL} = 0")
+    if find.missed:
+        conditions.append(f"f.checklist_json IS NOT NULL AND {MISSED_SQL} > 0")
+    return ("WHERE " + " AND ".join(conditions) if conditions else ""), tuple(params)
 
 TOTALS_SQL = f"""
 SELECT
@@ -554,17 +617,16 @@ class FlightStore:
         ).fetchall()
         return [TrackPoint(*row) for row in rows]
 
-    def count(self, route: tuple[str, str] | None = None) -> int:
-        """Flights, or those on route, (dep, where they landed)"""
-        if route is None:
-            return self._db.execute("SELECT COUNT(*) FROM flights").fetchone()[0]
-        return self._db.execute(f"SELECT COUNT(*) FROM flights f {ROUTE_WHERE}", route).fetchone()[0]
+    def count(self, find: ListFilter | None = None) -> int:
+        """Flights, or those find matches"""
+        where, params = _where(find)
+        return self._db.execute(f"SELECT COUNT(*) FROM flights f {where}", params).fetchone()[0]
 
-    def rows(self, offset: int, limit: int, route: tuple[str, str] | None = None) -> list[FlightRow]:
-        """A page of the list, newest first; only route's flights, (dep,
-        where they landed), when given"""
-        sql = ROWS_SQL.format(where=ROUTE_WHERE if route else "")
-        rows = self._db.execute(sql, (*(route or ()), limit, offset)).fetchall()
+    def rows(self, offset: int, limit: int, find: ListFilter | None = None) -> list[FlightRow]:
+        """A page of the list, newest first; only the flights find matches,
+        when given"""
+        where, params = _where(find)
+        rows = self._db.execute(ROWS_SQL.format(where=where), (*params, limit, offset)).fetchall()
         return [
             FlightRow(
                 fix_off_block(Flight(**{c: row[c] for c in ROW_COLUMNS})), row["score"], row["missed"],
@@ -572,6 +634,13 @@ class FlightStore:
             )
             for row in rows
         ]
+
+    def neighbours(self, flight_id: int, find: ListFilter | None = None) -> tuple[int | None, int | None]:
+        """The ids of the flights listed just before and after this one, the
+        newer and the older, among those find matches; None at either end"""
+        where, params = _where(find)
+        row = self._db.execute(NEIGHBOURS_SQL.format(where=where), (*params, flight_id)).fetchone()
+        return (row["newer"], row["older"]) if row else (None, None)
 
     def flight(self, flight_id: int) -> Flight | None:
         """One flight with its touchdown"""
@@ -585,6 +654,13 @@ class FlightStore:
 
     def totals(self) -> LogTotals:
         return LogTotals(**dict(self._db.execute(TOTALS_SQL).fetchone()))
+
+    def airports(self) -> list[str]:
+        """Every airport a flight left from, was planned to or landed at"""
+        rows = self._db.execute("""
+            SELECT dep FROM flights UNION SELECT arr FROM flights UNION SELECT diverted_to FROM flights
+        """).fetchall()
+        return [row[0] for row in rows if row[0]]
 
     def routes(self) -> list[RouteFlown]:
         """Each distinct route flown with its number of flights, without
@@ -604,6 +680,15 @@ class FlightStore:
             (dep, dest),
         ).fetchall()
         return [fix_off_block(Flight(**dict(row))) for row in rows]
+
+    def recent_missed(self, limit: int) -> list[int]:
+        """Checklist items missed on the last flights with a checklist
+        record, oldest first"""
+        rows = self._db.execute(
+            f"SELECT {MISSED_SQL} FROM flights f WHERE f.checklist_json IS NOT NULL ORDER BY {LIST_ORDER} LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [row[0] for row in reversed(rows)]
 
     def landings(self) -> list[Landing]:
         """Scored landings, oldest first"""

@@ -1,6 +1,8 @@
 """Flight log popup: past flights, each opening its details"""
 
 import json
+from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace as NS
 
 from metar import Metar
@@ -15,7 +17,7 @@ from ..touchdown.touchdown import share_grade
 from ..ui.style import BETTER_COLOUR, ECAM_CYAN, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
 from .overview import overview_map
 from .recorder import MANUAL_APPROACH_FT
-from .store import DAY_S, Flight, FlightRow, FlightStore, Landing, TrackPoint
+from .store import DAY_S, Flight, FlightRow, FlightStore, Landing, ListFilter, TrackPoint
 
 
 def _hm(seconds) -> str:
@@ -60,11 +62,20 @@ def _route(flight: Flight, board) -> str:
     return text
 
 
-def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=None, replay=None):
+def _chip(text: str, colour: str | None = None):
+    """A small outlined tag, tinted with colour, a #rrggbb colour, when given"""
+    chip = ui.label(text).classes("review-chip")
+    if colour:
+        chip.style(f"color: {colour}; border-color: {colour}; background: {colour}22")
+    return chip
+
+
+def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=None, replay=None,
+              chips=False):
     """A select box when on_select is given, then two lines: flight and route
     with the landing score, whether its last approach was stable and a replay
     button when it has one, then when, how long, trip fuel and missed
-    checklist items"""
+    checklist items. chips: the score, stable and missed as tags."""
     flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         # Ticking the box doesn't open the flight
@@ -80,13 +91,17 @@ def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=
                 )
                 ui.space()
                 if row.stable is not None:
-                    ui.label("Stable" if row.stable else "Unstable").style(
-                        f"color: {PART_COLOURS['good' if row.stable else 'fair']}"
-                    )
+                    stable_colour = PART_COLOURS["good" if row.stable else "fair"]
+                    if chips:
+                        _chip("Stable" if row.stable else "Unstable", stable_colour)
+                    else:
+                        ui.label("Stable" if row.stable else "Unstable").style(f"color: {stable_colour}")
                 if row.score is not None:
-                    ui.label(f"{row.score}/100").style(
-                        f"color: {PART_COLOURS.get(share_grade(row.score, 100), 'inherit')}"
-                    )
+                    score_colour = PART_COLOURS.get(share_grade(row.score, 100))
+                    if chips:
+                        _chip(f"{row.score}/100", score_colour)
+                    else:
+                        ui.label(f"{row.score}/100").style(f"color: {score_colour or 'inherit'}")
                 if replay:
                     # Opens the replay without opening the flight
                     ui.button(icon="3d_rotation").props("flat round dense size=sm").on(
@@ -104,7 +119,10 @@ def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=
                 )
                 ui.space()
                 if missed:
-                    ui.label(f"{missed} missed").style(f"color: {NOTE_COLOUR}")
+                    if chips:
+                        _chip(f"{missed} missed", NOTE_COLOUR)
+                    else:
+                        ui.label(f"{missed} missed").style(f"color: {NOTE_COLOUR}")
 
 
 def _breakdown(touchdown, gates: list[Gate], replay=None):
@@ -125,29 +143,50 @@ def _breakdown(touchdown, gates: list[Gate], replay=None):
 
 # Flights listed per page
 PAGE_SIZE = 20
+# On the review page, which groups them by month
+REVIEW_PAGE_SIZE = 40
+
+
+def _month(date: str | None) -> str:
+    """e.g. "December 2026" for a YYYY-MM-DD date"""
+    try:
+        return datetime.strptime((date or "")[:7], "%Y-%m").strftime("%B %Y")
+    except ValueError:
+        return "Undated"
 
 
 def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(), on_select=None,
-                 height: str | None = "70vh"):
+                 height: str | None = "70vh", review=False):
     """The flights a page at a time, newest first, in a scroll area height
     high, or in the page itself without one; open_detail and replay take a
-    flight id. Returns a function that refreshes the list: given a route,
-    (dep, where they landed) or None for every flight, it shows only that
-    route's flights from their first page, else it keeps the page."""
-    shown = {"route": None, "page": 1}
+    flight id. review: longer pages under a heading per month, with tags.
+    Returns a function that refreshes the list: given a ListFilter, or None
+    for every flight, it shows only the flights it matches from their first
+    page, else it keeps the page."""
+    shown = {"find": None, "page": 1}
+    size = REVIEW_PAGE_SIZE if review else PAGE_SIZE
 
     @ui.refreshable
     def rows():
+        listed = store.rows((shown["page"] - 1) * size, size, shown["find"])
+        if not listed and shown["find"]:
+            ui.label("No flights match").classes("text-grey-6 q-pa-md")
+            return
         with ui.list().props("separator").classes("w-full"):
-            for row in store.rows((shown["page"] - 1) * PAGE_SIZE, PAGE_SIZE, shown["route"]):
+            month = None
+            for row in listed:
+                if review and _month(row.flight.date) != month:
+                    month = _month(row.flight.date)
+                    ui.item_label(month).props("header").classes("review-month")
                 _list_row(
                     row, board, lambda i=row.flight.id: open_detail(i), selected, on_select,
                     (lambda i=row.flight.id: replay(i)) if replay and store.has_landing(row.flight.id) else None,
+                    chips=review,
                 )
 
     @ui.refreshable
     def pager():
-        pages = max(1, -(-store.count(shown["route"]) // PAGE_SIZE))
+        pages = max(1, -(-store.count(shown["find"]) // size))
         shown["page"] = min(shown["page"], pages)
         if pages > 1:
             with ui.row().classes("w-full justify-center"):
@@ -171,9 +210,9 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
         rows()
     pager()
 
-    def refresh(*route):
-        if route:
-            shown["route"], shown["page"] = route[0], 1
+    def refresh(*find):
+        if find:
+            shown["find"], shown["page"] = find[0], 1
         pager.refresh()
         rows.refresh()
 
@@ -181,55 +220,122 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
 
 
 async def flight_log_page(store: FlightStore, board, positions, open_detail, replay=None, open_landings=None,
-                          route=None, on_route=None):
+                          find: ListFilter | None = None, on_find=None):
     """The flight log as a read-only page: totals, the map of routes flown,
-    then the flight list; positions gives airports' (lat, lon) as
-    Generator.positions does, open_detail and replay take a flight id, and
-    open_landings opens the landings from their tile. route, (dep, where
-    its flights landed), is shown first when the map has it; on_route is
-    called with each route picked after that, or None for all of them"""
+    then the flight list with a search and filters; positions gives
+    airports' (lat, lon) as Generator.positions does, open_detail and replay
+    take a flight id, and open_landings opens the landings from their tile.
+    find is the list's filter at first, its route shown only when the map
+    has it and its icaos from named_airports(); on_find is called with each
+    filter after that"""
     with ui.column().classes("w-full max-w-5xl mx-auto gap-3 text-sm"):
         if not store.count():
             ui.label("No flights yet").classes("text-grey-6")
             return
         _totals(store, lambda flight_id, _chart: open_detail(flight_id), responsive=True, open_landings=open_landings)
         overview = await overview_map(store, positions, lambda icao: _place(icao, board), open_detail)
+        current = {"find": find or ListFilter()}
 
-        # The list follows the route picked on the map
         @ui.refreshable
-        def heading(route=None):
-            if route is None:
+        def heading():
+            route = current["find"].route
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
                 ui.label("Flights").classes("text-subtitle2")
-                return
-            dep, dest = route
-            where = f"{_place(dep, board)} local" if dep == dest else f"{_place(dep, board)} → {_place(dest, board)}"
-            ui.label(f"Flights {where}").classes("text-subtitle2")
+                if route:
+                    dep, dest = route
+                    where = f"{_place(dep, board)} local" if dep == dest else f"{_place(dep, board)} → {_place(dest, board)}"
+                    # Removing it shows every route again, on the map too
+                    ui.chip(
+                        where, icon="route", color="grey-9", removable=True,
+                        on_value_change=lambda e: e.value or overview.show_routes(),
+                    ).props("dense")
+                ui.space()
+                n = store.count(current["find"])
+                ui.label(f"{n} flight{'s' if n != 1 else ''}").classes("text-grey-6")
 
         heading()
-        show_route = _flight_list(store, board, open_detail, replay, height=None)
+        with ui.row().classes("w-full items-center gap-2"):
+            ui.input(
+                placeholder="City, IATA, ICAO, flight number or date", value=current["find"].text,
+                on_change=lambda e: change(text=e.value or "", icaos=named_airports(store, board, e.value or "")),
+            ).props("dense outlined clearable debounce=300").classes("flex-1").style("min-width: 200px").add_slot(
+                "prepend", '<q-icon name="search" />'
+            )
+            for label, icon, key in FILTERS:
+                ui.chip(
+                    label, icon=icon, color="grey-9", selectable=True, selected=getattr(current["find"], key),
+                    on_selection_change=lambda e, k=key: change(**{k: e.value}),
+                )
+        show = _flight_list(store, board, open_detail, replay, height=None, review=True)
 
-        def follow(picked):
-            heading.refresh(picked)
-            show_route(picked)
+        def change(**changes):
+            current["find"] = replace(current["find"], **changes)
+            heading.refresh()
+            show(current["find"])
+            if on_find:
+                on_find(current["find"])
 
-        overview.on_route = follow
-        if route:
-            await overview.show_route(*route)
-        if on_route:
-            overview.on_route = lambda picked: (follow(picked), on_route(picked))
+        overview.on_route = lambda picked: change(route=picked)
+        # Showing the route on the map applies the filter; without it, the
+        # route is dropped
+        route = current["find"].route
+        if not (route and await overview.show_route(*route)):
+            change(route=None)
 
 
-def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=None, back: str = "/"):
+def named_airports(store: FlightStore, board, text: str) -> tuple[str, ...]:
+    """The log's airports whose city contains text or whose IATA code
+    starts with it, for ListFilter.icaos"""
+    text = text.strip().casefold()
+    if not text:
+        return ()
+    found = []
+    for icao in store.airports():
+        iata, city = board(icao)
+        if iata.casefold().startswith(text) or text in city.casefold():
+            found.append(icao)
+    return tuple(found)
+
+
+# The review list's filters: (label, icon, ListFilter field)
+FILTERS = (
+    ("Replay", "3d_rotation", "replay"),
+    ("Unstable", "warning", "unstable"),
+    ("Missed items", "checklist", "missed"),
+)
+
+
+def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=None, back: str = "/",
+                neighbours=(None, None), open_flight=None, tab: str | None = None, on_tab=None):
     """A flight as a read-only page: a link back to the log at URL back, the
     flight's header, tiles and tabs, then its replay and charts. replay
     takes a flight id; charts takes an ICAO code and the approach flown
-    there, or None"""
+    there, or None. neighbours, the (newer, older) flight ids in the log,
+    get buttons and the arrow keys calling open_flight with them. tab is
+    the tab shown first, and on_tab gets each tab picked."""
     has_replay = replay and store.has_landing(flight.id)
+    newer, older = neighbours
     with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
         with ui.row().classes("w-full items-center gap-1"):
             ui.button("Flight log", icon="arrow_back", on_click=lambda: ui.navigate.to(back)).props(
                 "flat dense no-caps"
             )
+            if open_flight:
+                # Left is earlier, as on a timeline
+                for other, icon, tip in ((older, "chevron_left", "Earlier flight (←)"),
+                                         (newer, "chevron_right", "Later flight (→)")):
+                    button = ui.button(icon=icon, on_click=lambda i=other: open_flight(i)).props("flat dense round")
+                    button.tooltip(tip)
+                    button.set_enabled(other is not None)
+
+                def key(e):
+                    if not e.action.keydown:
+                        return
+                    other = older if e.key.arrow_left else newer if e.key.arrow_right else None
+                    if other is not None:
+                        open_flight(other)
+
+                ui.keyboard(on_key=key, repeating=False)
             ui.space()
             if has_replay:
                 ui.button("Replay", icon="3d_rotation", on_click=lambda: replay(flight.id)).props("flat dense no-caps")
@@ -242,7 +348,7 @@ def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=N
                         ui.button(f"{icao} charts", icon="map", on_click=lambda i=icao, a=approach: charts(i, a)).props(
                             "flat dense no-caps"
                         )
-        _flight_body(flight, store, board, (lambda: replay(flight.id)) if has_replay else None)
+        _flight_body(flight, store, board, (lambda: replay(flight.id)) if has_replay else None, tab=tab, on_tab=on_tab)
 
 
 async def _review_dialog(review, replay):
@@ -417,19 +523,25 @@ class FlightLogDialog:
         dialog.open()
 
 
-def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=None):
+# The flight's tabs by name, as a URL can give them
+TABS = ("overview", "fuel", "landing", "checklist")
+
+
+def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=None, tab=None, on_tab=None):
     """A flight's header, tiles and tabs; replay opens its landing replay,
-    None without one, and dialog, when given, gets a close button"""
+    None without one, and dialog, when given, gets a close button. tab, one
+    of TABS, is shown first, and on_tab gets the name of each tab picked."""
     _header(flight, board, dialog)
     # Filled once the tabs the tiles turn to exist
     tiles = ui.row().classes("flight-tiles w-full no-wrap gap-2")
     missed = flight.missed
     with ui.tabs().classes("w-full").props("dense align=left no-caps") as tabs:
-        overview = ui.tab("Overview")
-        fuel = ui.tab("Fuel & load")
-        takeoff_landing = ui.tab("Takeoff & landing")
-        checklist = ui.tab("Checklist" if not missed else f"Checklist ({missed})")
-    with ui.tab_panels(tabs, value=overview).classes("w-full").style("min-height: 520px"):
+        overview = ui.tab("overview", "Overview")
+        fuel = ui.tab("fuel", "Fuel & load")
+        takeoff_landing = ui.tab("landing", "Takeoff & landing")
+        checklist = ui.tab("checklist", "Checklist" if not missed else f"Checklist ({missed})")
+    first = tab if tab in TABS else "overview"
+    with ui.tab_panels(tabs, value=first).classes("w-full").style("min-height: 520px"):
         with ui.tab_panel(overview).classes("p-0 gap-2"):
             _overview(flight, store.track(flight.id))
         with ui.tab_panel(fuel).classes("p-0"):
@@ -448,8 +560,13 @@ def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=
             else:
                 card.style(remove=SELECTED_TILE_STYLE)
 
-    tabs.on_value_change(lambda e: highlight(e.value))
-    highlight(overview.props["name"])
+    def picked(name):
+        highlight(name)
+        if on_tab:
+            on_tab(name)
+
+    tabs.on_value_change(lambda e: picked(e.value))
+    highlight(first)
 
 def _v(value, fmt="{}", none="-") -> str:
     return none if value is None else fmt.format(value)
@@ -524,23 +641,64 @@ def _totals(store: FlightStore, open_detail, open_review=None, responsive=False,
             ])),
             on_click=(open_landings or (lambda: _landings_dialog(store.landings(), open_detail, open_review)))
             if t.landings else None,
+            spark=_score_spark([l.score for l in store.landings()[-RECENT:]])
+            if responsive and t.landings > 1 else None,
         )
         _stat(
             "Checklist",
             f"{round(t.missed / t.checked)} missed avg" if t.checked else "-",
             f"{t.clean} of {t.checked} clean" if t.checked else "",
             NOTE_COLOUR if t.missed else None,
+            spark=_missed_spark(store.recent_missed(RECENT)) if responsive and t.checked > 1 else None,
         )
 
 
-def _stat(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
-    """A compact figure: caption and value on one line, a detail under it"""
+# The sparkline's size in px
+SPARK_W, SPARK_H = 64, 20
+
+
+def _sparkline(values: list[float], top: float, dot: str, title: str):
+    """values from 0 to top, oldest first, as a small line ending in a dot
+    of colour dot"""
+    pad = 2
+    step = (SPARK_W - 2 * pad) / (len(values) - 1)
+    points = [(pad + i * step, pad + (top - v) / top * (SPARK_H - 2 * pad)) for i, v in enumerate(values)]
+    x, y = points[-1]
+    ui.html(
+        f'<svg width="{SPARK_W}" height="{SPARK_H}" viewBox="0 0 {SPARK_W} {SPARK_H}">'
+        f"<title>{title}</title>"
+        f'<polyline points="{" ".join(f"{px:.1f},{py:.1f}" for px, py in points)}" fill="none"'
+        f' stroke="{ECAM_CYAN}" stroke-width="1.5" stroke-linejoin="round" opacity="0.8"/>'
+        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.5" fill="{dot}"/></svg>',
+        sanitize=False,
+    ).classes("self-center leading-none")
+
+
+def _score_spark(scores: list[int]):
+    """The scores' sparkline, its dot in the last one's grade colour"""
+    dot = PART_COLOURS.get(share_grade(scores[-1], 100), ECAM_CYAN)
+    return lambda: _sparkline(scores, 100, dot, f"Last {len(scores)} landings")
+
+
+def _missed_spark(missed: list[int]):
+    """The missed items' sparkline, higher for more, its dot good when the
+    last flight missed none"""
+    dot = NOTE_COLOUR if missed[-1] else PART_COLOURS["good"]
+    return lambda: _sparkline(missed, max(max(missed), 1), dot, f"Missed items, last {len(missed)} flights")
+
+
+def _stat(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None,
+          spark=None):
+    """A compact figure: caption and value on one line, a detail under it;
+    spark, a function drawing a sparkline, puts it before the value"""
     card = ui.card().props("flat bordered").classes("gap-0 px-3 py-2 min-w-0")
     if on_click:
         card.classes("cursor-pointer").on("click", on_click)
     with card:
         with ui.row().classes("w-full items-baseline no-wrap gap-2"):
             ui.label(caption).classes("text-caption text-grey-6 flex-1")
+            if spark:
+                spark()
             label = ui.label(value).classes("text-subtitle1 text-weight-medium")
             if colour:
                 label.style(f"color: {colour}")
