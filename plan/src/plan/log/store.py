@@ -159,6 +159,11 @@ class LogTotals:
     block_s: float | None
     air_s: float | None
     flown_nm: float | None
+    # Per flight, over the flights that recorded each
+    avg_block_s: float | None
+    avg_air_s: float | None
+    avg_flown_nm: float | None
+    avg_trip_used_kg: float | None
     planned_nm: float | None
     trip_used_kg: float | None
     # Planned trip fuel of the flights whose trip fuel used is known
@@ -288,6 +293,10 @@ SELECT
     SUM({_span_sql(_out_sql(), "in_z")}) AS block_s,
     SUM({_span_sql("off_z", "on_z")}) AS air_s,
     SUM(flown_nm) AS flown_nm,
+    AVG({_span_sql(_out_sql(), "in_z")}) AS avg_block_s,
+    AVG({_span_sql("off_z", "on_z")}) AS avg_air_s,
+    AVG(flown_nm) AS avg_flown_nm,
+    AVG(fob_off_kg - fob_on_kg) AS avg_trip_used_kg,
     SUM(planned_nm) AS planned_nm,
     SUM(fob_off_kg - fob_on_kg) AS trip_used_kg,
     SUM(CASE WHEN fob_off_kg - fob_on_kg IS NOT NULL THEN trip_planned_kg END) AS trip_planned_kg,

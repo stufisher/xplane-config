@@ -498,9 +498,14 @@ def _totals(store: FlightStore, open_detail, open_review=None, responsive=False,
             "Flights", str(t.flights),
             f"{t.airports} airports · since {t.first_date}" if t.first_date else f"{t.airports} airports",
         )
-        _stat("Block", _hm(t.block_s), f"air {_hm(t.air_s)}")
-        _stat("Flown", _v(t.flown_nm, "{:,.0f} nm"), _v(t.planned_nm, "{:,.0f} nm planned", none=""))
-        _stat("Trip fuel", _t(t.trip_used_kg), f"{diff} on plan", colour)
+        _stat("Block", _hm(t.block_s), f"avg {_hm(t.avg_block_s)} · air {_hm(t.air_s)}, avg {_hm(t.avg_air_s)}")
+        _stat(
+            "Flown", _v(t.flown_nm, "{:,.0f} nm"),
+            " · ".join(filter(None, [
+                _v(t.avg_flown_nm, "avg {:,.0f} nm", none=""), _v(t.planned_nm, "{:,.0f} nm planned", none=""),
+            ])),
+        )
+        _stat("Trip fuel", _t(t.trip_used_kg), f"avg {_t(t.avg_trip_used_kg)} · {diff} on plan", colour)
         _stat(
             "Landings",
             _v(t.mean_score, "{:.0f}/100"),
