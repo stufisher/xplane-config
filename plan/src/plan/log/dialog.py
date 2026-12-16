@@ -64,18 +64,17 @@ def _route(flight: Flight, board) -> str:
 
 def _chip(text: str, colour: str | None = None):
     """A small outlined tag, tinted with colour, a #rrggbb colour, when given"""
-    chip = ui.label(text).classes("review-chip")
+    chip = ui.label(text).classes("log-chip")
     if colour:
         chip.style(f"color: {colour}; border-color: {colour}; background: {colour}22")
     return chip
 
 
-def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=None, replay=None,
-              chips=False):
+def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=None, replay=None):
     """A select box when on_select is given, then two lines: flight and route
-    with the landing score, whether its last approach was stable and a replay
-    button when it has one, then when, how long, trip fuel and missed
-    checklist items. chips: the score, stable and missed as tags."""
+    with tags for missed checklist items, whether its last approach was
+    stable and the landing score, and a replay button when it has one; then
+    when, how long and trip fuel"""
     flight, missed = row.flight, row.missed
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         # Ticking the box doesn't open the flight
@@ -90,18 +89,12 @@ def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=
                     "text-subtitle2"
                 )
                 ui.space()
+                if missed:
+                    _chip(f"{missed} missed", NOTE_COLOUR)
                 if row.stable is not None:
-                    stable_colour = PART_COLOURS["good" if row.stable else "fair"]
-                    if chips:
-                        _chip("Stable" if row.stable else "Unstable", stable_colour)
-                    else:
-                        ui.label("Stable" if row.stable else "Unstable").style(f"color: {stable_colour}")
+                    _chip("Stable" if row.stable else "Unstable", PART_COLOURS["good" if row.stable else "fair"])
                 if row.score is not None:
-                    score_colour = PART_COLOURS.get(share_grade(row.score, 100))
-                    if chips:
-                        _chip(f"{row.score}/100", score_colour)
-                    else:
-                        ui.label(f"{row.score}/100").style(f"color: {score_colour or 'inherit'}")
+                    _chip(f"{row.score}/100", PART_COLOURS.get(share_grade(row.score, 100)))
                 if replay:
                     # Opens the replay without opening the flight
                     ui.button(icon="3d_rotation").props("flat round dense size=sm").on(
@@ -117,12 +110,6 @@ def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=
                         f"trip {_t(flight.trip_used_kg)} of {_t(flight.trip_planned_kg)}",
                     ])
                 )
-                ui.space()
-                if missed:
-                    if chips:
-                        _chip(f"{missed} missed", NOTE_COLOUR)
-                    else:
-                        ui.label(f"{missed} missed").style(f"color: {NOTE_COLOUR}")
 
 
 def _breakdown(touchdown, gates: list[Gate], replay=None):
@@ -159,7 +146,7 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
                  height: str | None = "70vh", review=False):
     """The flights a page at a time, newest first, in a scroll area height
     high, or in the page itself without one; open_detail and replay take a
-    flight id. review: longer pages under a heading per month, with tags.
+    flight id. review: longer pages under a heading per month.
     Returns a function that refreshes the list: given a ListFilter, or None
     for every flight, it shows only the flights it matches from their first
     page, else it keeps the page."""
@@ -181,7 +168,6 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
                 _list_row(
                     row, board, lambda i=row.flight.id: open_detail(i), selected, on_select,
                     (lambda i=row.flight.id: replay(i)) if replay and store.has_landing(row.flight.id) else None,
-                    chips=review,
                 )
 
     @ui.refreshable
@@ -261,11 +247,23 @@ async def flight_log_page(store: FlightStore, board, positions, open_detail, rep
             ).props("dense outlined clearable debounce=300").classes("flex-1").style("min-width: 200px").add_slot(
                 "prepend", '<q-icon name="search" />'
             )
-            for label, icon, key in FILTERS:
-                ui.chip(
-                    label, icon=icon, color="grey-9", selectable=True, selected=getattr(current["find"], key),
-                    on_selection_change=lambda e, k=key: change(**{k: e.value}),
-                )
+            with ui.row().classes("items-center gap-0"):
+                for label, icon, key in FILTERS:
+                    ui.chip(
+                        label, icon=icon, color="grey-9", selectable=True, selected=getattr(current["find"], key),
+                        on_selection_change=lambda e, k=key: change(**{k: e.value}),
+                    )
+                # One landing grade or any, each in its grade's colour
+                options = {"": "Any", **{
+                    grade: f'<span style="color: {PART_COLOURS[grade]}">{label}</span>'
+                    for grade, label in GRADES.items()
+                }}
+                ui.select(
+                    options, value=current["find"].grade or "",
+                    on_change=lambda e: change(grade=e.value or None),
+                ).props("dense outlined options-dense options-html display-value-html").classes(
+                    "q-ml-sm"
+                ).add_slot("prepend", '<q-icon name="flight_land" size="xs" />')
         show = _flight_list(store, board, open_detail, replay, height=None, review=True)
 
         def change(**changes):
@@ -296,6 +294,9 @@ def named_airports(store: FlightStore, board, text: str) -> tuple[str, ...]:
             found.append(icao)
     return tuple(found)
 
+
+# Landing grades as the list's filter names them
+GRADES = {"good": "Good", "fair": "Average", "bad": "Poor"}
 
 # The review list's filters: (label, icon, ListFilter field)
 FILTERS = (

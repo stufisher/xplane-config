@@ -11,7 +11,7 @@ from nicegui import app, ui
 from ..charts.panel import ChartPanel
 from ..core.places import download_missing
 from ..core.xplane import XPlanePaths
-from ..log.dialog import flight_log_page, flight_page, landings_page, named_airports
+from ..log.dialog import GRADES, flight_log_page, flight_page, landings_page, named_airports
 from ..log.store import FlightStore, ListFilter
 from ..planner.generate import Generator
 from ..route.divert import Divert
@@ -66,6 +66,7 @@ def _query(find: ListFilter | None, **more) -> str:
         "route": "-".join(find.route) if find.route else None,
         "q": find.text.strip() or None,
         **{key: "1" for key in ("replay", "unstable", "missed") if getattr(find, key)},
+        "landing": find.grade,
         **more,
     }
     params = {key: value for key, value in params.items() if value}
@@ -73,13 +74,14 @@ def _query(find: ListFilter | None, **more) -> str:
 
 
 def _parse_find(review: "Review", route: str | None, q: str | None, replay: bool, unstable: bool,
-                missed: bool) -> ListFilter:
+                missed: bool, landing: str | None) -> ListFilter:
     """The filter in a URL, with the airports its text names by city or IATA code"""
     parts = (route or "").upper().split("-")
     return ListFilter(
         route=(parts[0], parts[1]) if len(parts) == 2 and all(parts) else None,
         text=q or "", icaos=named_airports(review.store, review.generator.board, q or ""),
         replay=replay, unstable=unstable, missed=missed,
+        grade=landing if landing in GRADES else None,
     )
 
 
@@ -104,11 +106,11 @@ def register(review: Review):
 
     @ui.page("/")
     async def log_page(route: str | None = None, q: str | None = None, replay: bool = False,
-                       unstable: bool = False, missed: bool = False):
+                       unstable: bool = False, missed: bool = False, landing: str | None = None):
         """The log, filtered as the URL gives, which follows each change to
         the filter so a reload or the way back from a flight keeps it"""
         _page_setup("Flight log", "log")
-        shown = {"find": _parse_find(review, route, q, replay, unstable, missed)}
+        shown = {"find": _parse_find(review, route, q, replay, unstable, missed, landing)}
 
         def picked(new):
             shown["find"] = new
@@ -127,13 +129,14 @@ def register(review: Review):
 
     @ui.page("/flight/{flight_id}")
     def detail_page(flight_id: int, route: str | None = None, q: str | None = None, replay: bool = False,
-                    unstable: bool = False, missed: bool = False, tab: str | None = None):
+                    unstable: bool = False, missed: bool = False, landing: str | None = None,
+                    tab: str | None = None):
         """A flight, on the tab in the URL, which follows the tab picked;
         its earlier and later flights are those of the log's filter"""
         flight = review.store.flight(flight_id)
         if flight is None:
             return HTMLResponse("No such flight", status_code=404)
-        find = _parse_find(review, route, q, replay, unstable, missed)
+        find = _parse_find(review, route, q, replay, unstable, missed, landing)
         shown = {"tab": tab}
 
         def tab_picked(name):

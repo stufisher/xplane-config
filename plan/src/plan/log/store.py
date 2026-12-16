@@ -10,7 +10,7 @@ from pathlib import Path
 from ..approach.gate import Gate
 from ..core.paths import DATA_DIR
 from ..touchdown.replay import LandingRecording, LandingSample
-from ..touchdown.touchdown import Touchdown
+from ..touchdown.touchdown import FAIR_SHARE, GOOD_SHARE, Touchdown
 
 DB_FILE = "flights.sqlite"
 DAY_S = 86400
@@ -224,6 +224,8 @@ class ListFilter:
     unstable: bool = False
     # Checklist items missed
     missed: bool = False
+    # Landing scored in this grade, as share_grade() gives it
+    grade: str | None = None
 
 
 @dataclass
@@ -309,6 +311,15 @@ SELECT newer, older FROM (
 """
 
 
+# A touchdown t's score in each grade, as share_grade() grades it out of
+# 100: the share is divided out as it is there, so a score on a bound grades the same
+GRADE_SQL = {
+    "good": f"t.score / 100.0 >= {GOOD_SHARE!r}",
+    "fair": f"t.score / 100.0 >= {FAIR_SHARE!r} AND t.score / 100.0 < {GOOD_SHARE!r}",
+    "bad": f"t.score / 100.0 < {FAIR_SHARE!r}",
+}
+
+
 def _like(text: str) -> str:
     """text with LIKE's wildcards escaped by a backslash"""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -343,6 +354,10 @@ def _where(find: "ListFilter | None") -> tuple[str, tuple]:
         conditions.append(f"{STABLE_SQL} = 0")
     if find.missed:
         conditions.append(f"f.checklist_json IS NOT NULL AND {MISSED_SQL} > 0")
+    if find.grade in GRADE_SQL:
+        conditions.append(
+            f"EXISTS (SELECT 1 FROM touchdowns t WHERE t.flight_id = f.id AND {GRADE_SQL[find.grade]})"
+        )
     return ("WHERE " + " AND ".join(conditions) if conditions else ""), tuple(params)
 
 TOTALS_SQL = f"""

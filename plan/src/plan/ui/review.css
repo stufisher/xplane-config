@@ -80,15 +80,6 @@
     margin-right: auto;
 }
 
-/* Flight list tags: score, stable and missed items */
-.review-chip {
-    padding: 0 6px;
-    border: 1px solid #555;
-    border-radius: 9px;
-    font-size: 11px;
-    line-height: 16px;
-    white-space: nowrap;
-}
 /* Month headings stay in view under the page header while their flights scroll */
 .review-month {
     position: sticky;
