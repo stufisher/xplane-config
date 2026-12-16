@@ -186,7 +186,6 @@ async def flight_log_page(store: FlightStore, board, positions, open_detail, rep
     Generator.positions does, open_detail and replay take a flight id, and
     open_landings opens the landings from their tile"""
     with ui.column().classes("w-full max-w-5xl mx-auto gap-3 text-sm"):
-        ui.label("Flight log").classes("text-h6")
         if not store.count():
             ui.label("No flights yet").classes("text-grey-6")
             return
@@ -284,7 +283,6 @@ def landings_page(store: FlightStore, open_detail, replay, review):
     ones; open_detail takes a flight id, replay a flight id and a time in its
     replay, and review(count) finds the common faults"""
     with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
-        ui.label("Landings").classes("text-h6")
         landed = store.landings()
         if not landed:
             ui.label("No scored landings yet").classes("text-grey-6")
@@ -807,11 +805,12 @@ def _card(title: str):
 
 
 def _overview(flight: Flight, track: list[TrackPoint]):
-    """The track on a map beside its altitude, fuel and speed profile"""
+    """The track on a map beside its altitude, fuel and speed profile;
+    review pages stack them, by the flight-overview class"""
     if len(track) < 2:
         ui.label("No track recorded").classes("text-grey-6")
         return
-    with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
+    with ui.row().classes("flight-overview w-full no-wrap gap-2 items-stretch"):
         track_map = RouteMap()
         track_map.leaflet.classes("flex-1").style("min-height: 420px")
         track_map.show(_track_segments(flight, track))

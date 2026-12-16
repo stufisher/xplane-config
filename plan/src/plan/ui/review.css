@@ -8,6 +8,19 @@
     border-radius: 0;
 }
 
+/* A flight's track map with its altitude, speed and fuel traces below it,
+   each the full width */
+.responsive .flight-overview {
+    flex-wrap: wrap;
+}
+.responsive .flight-overview > * {
+    flex: 1 1 100%;
+}
+/* Lower than the popup's, as it spans the width under the map */
+.responsive .flight-overview .nicegui-echart {
+    height: 260px !important;
+}
+
 /* Review pages on narrow screens: side-by-side cards stack, and the
    flight's tiles go two to a row */
 @media (max-width: 767px) {
@@ -36,7 +49,24 @@
     width: 100%;
     height: 100%;
 }
+/* The chart's controls line up with the other pages' content, while the
+   chart spans the window so zooming in can fill it */
+.charts-page .chart-controls {
+    width: 100%;
+    max-width: 64rem;
+    margin-left: auto;
+    margin-right: auto;
+}
+/* Messages and the drawing spinner sit in the middle of the chart area */
+.charts-page .chart-image > .chart-message,
+.charts-page .chart-image > .nicegui-row {
+    align-self: center;
+}
+/* The split approach chart reads as text, so it keeps to the column */
 .charts-page .chart-split {
     max-height: none;
     min-width: 0;
+    max-width: 64rem;
+    margin-left: auto;
+    margin-right: auto;
 }

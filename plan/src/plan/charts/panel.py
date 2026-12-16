@@ -188,7 +188,8 @@ class ChartPanel:
                 options[start_airport] = f"{start_airport} {name}".strip()
         with container:
             header = "flex-wrap gap-2" if wrap else "no-wrap justify-between"
-            with ui.row().classes(f"w-full items-center {header}"):
+            # chart-controls lets a page style the control rows apart from the chart
+            with ui.row().classes(f"chart-controls w-full items-center {header}"):
                 # Holds only the airports matching what's typed, as the full
                 # list is too big to send to the browser
                 airport_select = (
@@ -243,8 +244,8 @@ class ChartPanel:
             # Nearest the aircraft, so only with a sim
             if not self._plan:
                 here_button.set_visibility(False)
-            image = ui.column().classes("w-full shrink-0 gap-0")
-            with ui.row().classes("gap-1 items-center"):
+            image = ui.column().classes("chart-image w-full shrink-0 gap-0")
+            with ui.row().classes("chart-controls gap-1 items-center"):
                 # Shown while the chart is the saved drawing
                 cached_icon = ui.icon("cached", size="xs").classes("text-grey")
                 cached_icon.tooltip("Saved drawing")
@@ -356,7 +357,7 @@ class ChartPanel:
             image.clear()
             with image:
                 if not icao:
-                    ui.label("Choose an airport")
+                    ui.label("Choose an airport").classes("chart-message")
                     return
                 if chart is None:
                     if vfr or diagram:
@@ -365,7 +366,7 @@ class ChartPanel:
                         missing = f"{procedure} at {icao}" if procedure else f"{which} at {icao}"
                     else:
                         missing = f"{approach} at {icao}"
-                    ui.label(f"No {missing} in the sim's navdata")
+                    ui.label(f"No {missing} in the sim's navdata").classes("chart-message")
                     return
                 if split:
                     # Images scale to the width and the column scrolls, so
