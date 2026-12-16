@@ -1,9 +1,10 @@
 import logging
 from typing import TYPE_CHECKING, Callable
 
-from nicegui import ui
+from nicegui import background_tasks, run, ui
 
 from ..core.plan import Plan
+from ..core.terrain import Ground
 from ..core.weather import metar_wind
 from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
 from ..planner.generate import Generator, nm
@@ -12,13 +13,17 @@ from ..ui.style import DIVERT_COLOUR
 from ..ui.text import track_text
 from .divert import (
     ON_PATH_FT,
+    TERRAIN_AREA_NM,
     WELL_OFF_PATH_FT,
     Divert,
+    direct_floor,
     glide_check,
     next_phase,
     plan_route,
+    published_final_nm,
     speeds,
     vectors,
+    via_passed,
 )
 from .divert_view import ils_text
 
@@ -27,6 +32,9 @@ if TYPE_CHECKING:
     from .progress import RouteProgress
 
 logger = logging.getLogger(__name__)
+
+# The safe altitude along the direct leg is worked out again after this, nm
+FLOOR_RECHECK_NM = 3
 
 
 class DivertTracker:
@@ -69,6 +77,15 @@ class DivertTracker:
         self._title = None
         self._legs = None
         self._path = None
+        # Terrain round the route, the safe altitude along the direct leg,
+        # and the shortest final the published approach allows
+        self._ground = None
+        self._floor = None
+        self._min_final = None
+        self._via_passed = False
+        self._terrain_busy = False
+        # Shown under the legs while the terrain isn't in the vectors
+        self._terrain_note = ""
 
     def build(self):
         # Vectors to a diversion runway, shown while diverting
@@ -101,14 +118,90 @@ class DivertTracker:
         self._total = None
         self._route = None
         self._phase = "direct"
+        self._ground = None
+        self._floor = None
+        self._via_passed = False
+        self._terrain_note = "checking terrain"
+        self._min_final = published_final_nm(
+            self._generator.paths.cifp, icao, approach, runway
+        )
         self._box.set_visibility(True)
         self.update()
         self._on_change()
+        background_tasks.create(self._plan_terrain(self.target))
+
+    async def _plan_terrain(self, target):
+        """Plan the route again with the terrain, once its tiles are loaded"""
+        loc = self._plan.location
+        if loc.latitude is None:
+            self._terrain_note = "terrain unknown"
+            return
+        runway = target[2]
+        lat, lon = loc.latitude, loc.longitude
+        self._terrain_busy = True
+        try:
+            ground = await run.io_bound(
+                Ground.load, [(lat, lon), (runway.lat, runway.lon)], TERRAIN_AREA_NM
+            )
+            if ground is None:
+                logger.warning("Divert: no terrain tiles, vectors ignore terrain")
+                self._terrain_note = "terrain unknown"
+                return
+            route = await run.io_bound(
+                plan_route, lat, lon, runway, ground, self._min_final
+            )
+            if self.target is not target or self._phase != "direct":
+                return
+            self._ground, self._route = ground, route
+            self._terrain_note = ""
+            self._via_passed = False
+            self._floor = await run.io_bound(
+                direct_floor, ground, lat, lon, route, False
+            )
+            logger.info(f"Divert terrain {runway.name}: {route.terrain} {route.notes}")
+        finally:
+            self._terrain_busy = False
+        if self.target is target:
+            self.update()
+
+    async def refresh_terrain(self):
+        """Safe altitude along the direct leg, again once the aircraft has
+        moved FLOOR_RECHECK_NM or passed the descent leg's start"""
+        if not self.target or self._terrain_busy or self._phase != "direct":
+            return
+        if self._ground is None or self._route is None:
+            return
+        loc = self._plan.location
+        if loc.latitude is None:
+            return
+        here = (loc.latitude, loc.longitude)
+        if self._floor and nm(here, self._floor.at) < FLOOR_RECHECK_NM:
+            return
+        target, route = self.target, self._route
+        self._terrain_busy = True
+        try:
+            if not self._ground.covers([here, route.join]):
+                ground = await run.io_bound(
+                    Ground.load, [here, route.threshold], TERRAIN_AREA_NM
+                )
+                if ground is None:
+                    self._floor = None
+                    return
+                self._ground = ground
+            floor = await run.io_bound(
+                direct_floor, self._ground, *here, route, self._via_passed
+            )
+        finally:
+            self._terrain_busy = False
+        if self.target is target and self._route is route:
+            self._floor = floor
 
     def clear(self):
         self.target = None
         self.approach = None
         self._total = None
+        self._ground = None
+        self._floor = None
         self._box.set_visibility(False)
         self._draw(None)
         self._on_change()
@@ -128,10 +221,16 @@ class DivertTracker:
         weight = self._plan.weight_kg or a20n.mlw
         wind = metar_wind(self._metar(icao))
         if self._route is None:
-            self._route = plan_route(loc.latitude, loc.longitude, runway)
+            self._route = plan_route(
+                loc.latitude, loc.longitude, runway, min_final_nm=self._min_final
+            )
         self._phase = next_phase(
             self._route, loc.latitude, loc.longitude, self._phase
         )
+        if not self._via_passed and via_passed(self._route, loc.latitude, loc.longitude):
+            self._via_passed = True
+            # Worked out again from here without the descent leg's start
+            self._floor = None
         # Landed: on the ground after final, within the runway's length
         if (
             self._phase == "final"
@@ -160,6 +259,8 @@ class DivertTracker:
             ),
             self._route,
             self._phase,
+            self._floor,
+            self._via_passed,
         )
         ils = ils_text(runway)
         direct, intercept, final = v.legs
@@ -186,9 +287,18 @@ class DivertTracker:
         # Only the legs still to fly
         parts = []
         if not direct.done:
+            minimum = ""
+            if direct.min_ft:
+                minimum = f", MIN {direct.min_ft}ft next {direct.min_nm:.0f}nm"
+            if v.via_nm:
+                to = (
+                    f"{trk(direct.heading_mag)} {v.via_nm:.0f}nm to DESC, then "
+                    f"{trk(v.via_heading_mag)} {direct.distance - v.via_nm:.0f}nm"
+                )
+            else:
+                to = f"{trk(direct.heading_mag)} {direct.distance:.0f}nm"
             parts.append(
-                f"{trk(direct.heading_mag)} {direct.distance:.0f}nm, to "
-                f"{v.intercept_alt_ft}ft{descent}{decel}"
+                f"{to}, to {v.intercept_alt_ft}ft{descent}{decel}{minimum}"
             )
         if not intercept.done:
             parts.append(
@@ -217,6 +327,10 @@ class DivertTracker:
             + (f" · {ils}" if ils else "")
             + f" · {v.total_nm:.0f}nm"
         )
+        if self._route.terrain == "conflict":
+            parts.extend(f"⛰ {note}" for note in self._route.notes)
+        elif self._terrain_note and self._phase == "direct":
+            parts.append(f"⛰ {self._terrain_note}")
         self._legs.set_text("\n".join(f"• {part}" for part in parts))
         self._draw(v)
         self._show_progress(v, eta)

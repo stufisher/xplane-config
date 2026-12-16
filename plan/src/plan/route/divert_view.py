@@ -3,7 +3,15 @@ from types import SimpleNamespace
 
 from nicegui import run, ui
 
-from .divert import Divert, RunwayEnd, autobrake
+from .divert import (
+    TERRAIN_AREA_NM,
+    Divert,
+    RunwayEnd,
+    autobrake,
+    plan_route,
+    published_final_nm,
+)
+from ..core.terrain import Ground
 from ..planner.generate_view import (
     BRAKE_COLOURS,
     approach_colour,
@@ -21,6 +29,22 @@ M_TO_FT = 3.28084
 MS_TO_KT = 1.943844
 # Minutes added to the direct flight time for joining final and flying it
 APPROACH_MINUTES = 3
+# Terrain cell colours: the route is shaped by terrain, or has no safe vectors
+TERRAIN_COLOURS = {"ridge": "#ffc107", "conflict": "#f44336"}
+
+
+def terrain_cell(route) -> dict:
+    """Terrain icon, colour and tooltip for a runway's planned route; no icon
+    when terrain changed nothing"""
+    if route is None:
+        return {"terrain": "?", "terrain_colour": "", "terrain_tip": "terrain unknown"}
+    if route.terrain == "ok" and not route.notes:
+        return {"terrain": "", "terrain_tip": ""}
+    return {
+        "terrain": "⛰",
+        "terrain_colour": TERRAIN_COLOURS.get(route.terrain, "#ffc107"),
+        "terrain_tip": "\n".join(route.notes) or "terrain checked",
+    }
 
 
 def ils_text(runway: RunwayEnd) -> str:
@@ -111,6 +135,11 @@ class DivertDialog:
                 self._map = RouteMap()
                 self._map.leaflet.style(f"width: {MAP_WIDTH}; height: 200px")
 
+            # Shown while the sim's airport positions are read the first time
+            with ui.row().classes("items-center gap-2") as self._loading:
+                ui.spinner(size="sm")
+                ui.label("Reading the sim's airport positions…").classes("text-sm")
+            self._loading.set_visibility(False)
             self._airport_label = ui.label("").classes("text-sm")
             self._runways_table = ui.table(
                 columns=[
@@ -124,13 +153,14 @@ class DivertDialog:
                     {"name": "ils", "label": "ILS", "field": "ils", "align": "left"},
                     {"name": "app", "label": "Approaches", "field": "app",
                      "align": "left"},
+                    {"name": "terrain", "label": "Terrain", "field": "terrain"},
                 ],
                 rows=[],
                 row_key="rwy",
                 selection="single",
                 on_select=self._select_runway,
             ).props("dense").classes("w-full")
-            colour_weather_cells(self._runways_table, "app", "brake")
+            colour_weather_cells(self._runways_table, "app", "brake", "terrain")
 
     async def open(self):
         self._dialog.open()
@@ -164,7 +194,7 @@ class DivertDialog:
                 )
             )
         if icao:
-            position = self._generator.positions([icao]).get(icao)
+            position = self._divert.position(icao)
             if position:
                 points.append(
                     SimpleNamespace(
@@ -225,8 +255,12 @@ class DivertDialog:
                 )
             ]
 
-        with busy(self._airports_table, self._refresh):
-            self._airports_table.rows = await run.io_bound(rows)
+        self._loading.set_visibility(not self._divert.positions_loaded)
+        try:
+            with busy(self._airports_table, self._refresh):
+                self._airports_table.rows = await run.io_bound(rows)
+        finally:
+            self._loading.set_visibility(False)
         self._airports_table.selected = []
         self._airports_table.update()
         self._show_route()
@@ -236,9 +270,13 @@ class DivertDialog:
             return
         aircraft = self._aircraft()
         lat, lon, altitude, variation = aircraft if aircraft else (0, 0, 0, 0)
-        airport = self._divert.airport(
-            e.value, lat, lon, altitude, self._speed() or None
-        )
+        self._loading.set_visibility(not self._divert.positions_loaded)
+        try:
+            airport = await run.io_bound(
+                self._divert.airport, e.value, lat, lon, altitude, self._speed() or None
+            )
+        finally:
+            self._loading.set_visibility(False)
         if airport is None:
             return
         row = await run.io_bound(self._row, airport, variation)
@@ -290,6 +328,39 @@ class DivertDialog:
             )
         self._runways_table.rows = rows
         self._runways_table.selected = []
+        self._runways_table.update()
+        await self._check_terrain(row, approaches)
+
+    async def _check_terrain(self, row, approaches):
+        """Plan each runway's vectors with the terrain and mark those it
+        changes"""
+        aircraft = self._aircraft()
+        runways = self._runways
+        if aircraft is None or not runways:
+            return
+        lat, lon = aircraft[:2]
+        icao = row["icao"]
+        cifp = self._generator.paths.cifp
+
+        def plan():
+            points = [(lat, lon)] + [(r.lat, r.lon) for r in runways]
+            ground = Ground.load(points, TERRAIN_AREA_NM)
+            routes = {}
+            for runway in runways:
+                if ground is None:
+                    routes[runway.name] = None
+                    continue
+                apps = approaches.get(runway.name, [])
+                approach = next((name for name, _ in apps if name), None)
+                min_final = published_final_nm(cifp, icao, approach, runway)
+                routes[runway.name] = plan_route(lat, lon, runway, ground, min_final)
+            return routes
+
+        routes = await run.io_bound(plan)
+        if self._airport is not row:
+            return
+        for table_row in self._runways_table.rows:
+            table_row.update(terrain_cell(routes.get(table_row["rwy"])))
         self._runways_table.update()
 
     def _select_runway(self, e):

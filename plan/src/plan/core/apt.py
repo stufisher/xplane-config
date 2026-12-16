@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import json
 import logging
 import math
 import mmap
@@ -230,3 +231,96 @@ if __name__ == "__main__":
 
     ramps = apt.get_gates("LFLL")
     print(len(ramps), ramps)
+
+
+# Airport header (1 land, 16 seaplane base, 17 heliport), its ICAO code, city
+# and datum rows, and runway rows of apt.dat
+_INDEX_ROWS = re.compile(
+    rb"^(1|16|17) +(-?\d+) +\S+ +\S+ +(\S+) *([^\r\n]*)"
+    rb"|^1302 icao_code +(\S+)"
+    rb"|^1302 city +([^\r\n]+)"
+    rb"|^1302 datum_lat +(\S+)"
+    rb"|^1302 datum_lon +(\S+)"
+    rb"|^100 +(?:\S+ +){8}(\S+) +(\S+)",
+    re.M,
+)
+# Bumped when the cached index's fields change
+_INDEX_VERSION = 4
+
+
+def _scan_positions(apt_path: str) -> dict:
+    """ICAO -> (lat, lon, elevation ft, name, city) of every land airport: its
+    datum, else its first runway end; city "" when not given"""
+    found = {}
+    airport = None
+
+    def store():
+        if not airport:
+            return
+        lat, lon = airport["lat"], airport["lon"]
+        if (lat is None or lon is None) and airport["runway"]:
+            lat, lon = airport["runway"]
+        if lat is not None and lon is not None:
+            found.setdefault(
+                airport["icao"] or airport["ident"],
+                (lat, lon, airport["elev"], airport["name"], airport["city"]),
+            )
+
+    with open(apt_path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        for match in _INDEX_ROWS.finditer(m):
+            kind, elev, ident, name, code, city, dlat, dlon, rlat, rlon = match.groups()
+            if ident is not None:
+                store()
+                # Seaplane bases and heliports only end the airport before
+                if kind != b"1":
+                    airport = None
+                    continue
+                airport = {
+                    "ident": ident.decode(),
+                    "icao": None,
+                    "elev": int(elev),
+                    "name": name.decode("utf-8", "replace").strip(),
+                    "city": "",
+                    "lat": None,
+                    "lon": None,
+                    "runway": None,
+                }
+            elif airport is None:
+                continue
+            elif code is not None:
+                airport["icao"] = code.decode()
+            elif city is not None:
+                airport["city"] = city.decode("utf-8", "replace").strip()
+            elif dlat is not None:
+                airport["lat"] = float(dlat)
+            elif dlon is not None:
+                airport["lon"] = float(dlon)
+            elif airport["runway"] is None:
+                airport["runway"] = (float(rlat), float(rlon))
+    store()
+    return found
+
+
+def airport_positions(apt_path: str, cache_dir) -> dict:
+    """ICAO -> (lat, lon, elevation ft, name, city) from the sim's apt.dat,
+    cached on disk until apt.dat changes; empty when apt.dat can't be read"""
+    try:
+        stat = os.stat(apt_path)
+    except OSError:
+        return {}
+    stamp = f"{_INDEX_VERSION}-{stat.st_size}-{int(stat.st_mtime)}"
+    cache = os.path.join(cache_dir, "apt_positions.json")
+    try:
+        with open(cache) as f:
+            data = json.load(f)
+        if data.get("stamp") == stamp:
+            return {icao: tuple(p) for icao, p in data["airports"].items()}
+    except (OSError, ValueError, KeyError):
+        pass
+    found = _scan_positions(apt_path)
+    os.makedirs(cache_dir, exist_ok=True)
+    partial = f"{cache}.{os.getpid()}"
+    with open(partial, "w") as f:
+        json.dump({"stamp": stamp, "airports": found}, f)
+    os.replace(partial, cache)
+    return found
