@@ -202,12 +202,15 @@ class ChartPanel:
                     .props("dense")
                     .style("min-width: 260px")
                 )
-                airport_select.on(
-                    "input-value",
-                    lambda e: airport_select.set_options(
-                        self._airport_options(airport_select.value, e.args)
-                    ),
-                )
+                def airport_typed(e):
+                    # Picking clears the input before sending the pick's
+                    # index, so the options stay put for that index to resolve
+                    if e.args:
+                        airport_select.set_options(
+                            self._airport_options(airport_select.value, e.args)
+                        )
+
+                airport_select.on("input-value", airport_typed)
                 here_button = ui.button(icon="my_location").props("flat round dense")
                 here_button.tooltip("Airport chart of the airport nearest the aircraft")
                 kind = (
