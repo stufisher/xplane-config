@@ -16,6 +16,7 @@ logger:
   level: DEBUG
 
 api:
+  reboot_timeout: 0s
   encryption:
     key: !secret nti_api_key
 

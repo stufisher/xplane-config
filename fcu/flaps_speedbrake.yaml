@@ -29,6 +29,7 @@ wifi:
 logger:
   level: DEBUG
 api:
+  reboot_timeout: 0s
 
 ota:
   platform: esphome
@@ -56,21 +57,7 @@ xplane_client:
         effect: none
     # Backlight on, at the flight deck brightness last received
     - script.execute: backlight_apply
-    - if:
-        condition:
-          lambda: "return !isnan(id(flap_detent).state);"
-        then:
-          - xplane_client.set_dataref:
-              id: xp
-              dataref: "AirbusFBW/FlapLeverRatio"
-              value: !lambda "return id(flap_detent).state / 4.0f;"
-    - xplane_client.set_dataref:
-        id: xp
-        dataref: "sim/cockpit2/controls/speedbrake_ratio"
-        value: !lambda |-
-          if (id(spdbrk_arm_btn).state) return -0.5f;
-          float r = id(spdbrk_ratio).state;
-          return isnan(r) ? 0.0f : r;  // no reading yet -> RET
+    - script.execute: push_levers
   on_websocket_disconnect:
     - light.turn_off: led_strip
     - if:
@@ -102,6 +89,25 @@ xplane_client:
 # =============================================================================================
 
 script:
+  # Push the current lever positions to the sim (hardware is authoritative)
+  - id: push_levers
+    then:
+      - if:
+          condition:
+            lambda: "return !isnan(id(flap_detent).state);"
+          then:
+            - xplane_client.set_dataref:
+                id: xp
+                dataref: "AirbusFBW/FlapLeverRatio"
+                value: !lambda "return id(flap_detent).state / 4.0f;"
+      - xplane_client.set_dataref:
+          id: xp
+          dataref: "sim/cockpit2/controls/speedbrake_ratio"
+          value: !lambda |-
+            if (id(spdbrk_arm_btn).state) return -0.5f;
+            float r = id(spdbrk_ratio).state;
+            return isnan(r) ? 0.0f : r;  // no reading yet -> RET
+
   # Backlight follows the flight deck panel brightness; off while it reads 0 or hasn't arrived
   - id: backlight_apply
     then:
@@ -130,6 +136,21 @@ sensor:
       - throttle: 100ms
     on_value:
       - script.execute: backlight_apply
+
+  # --- ToLiss reinit: seconds since the aircraft was (re)loaded, as loading a situation does ---
+  # Entering the low range means a reload reset the aircraft's levers; push ours back once
+  # ToLiss has finished initialising
+  - platform: xplane_client
+    dataref: "AirbusFBW/TimeSinceReinit_s"
+    id: reinit_s
+    internal: true
+    filters:
+      - throttle: 500ms
+    on_value_range:
+      - below: 5
+        then:
+          - delay: 2s
+          - script.execute: push_levers
 
   # --- FLAPS: Hall rotary, 5 detents 0/1/2/3/FULL -> AirbusFBW/FlapLeverRatio (0..1) -------
   # Raw volts, for calibration (watch this in the logs while moving through the detents).
