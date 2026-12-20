@@ -35,6 +35,10 @@ class ShakerNumber : public number::Number, public Parented<ShakerComponent> {
   static constexpr int MASTER = -1;
   static constexpr int RESONANCE = -2;
   static constexpr int SETTING = -3;
+  // The next test tone's frequency and sweep's length: live only, not kept in flash
+  static constexpr int TEST_TONE_HZ = -4;
+  static constexpr int TEST_SWEEP_S = -5;
+  bool live_only() const { return what_ == TEST_TONE_HZ || what_ == TEST_SWEEP_S; }
 
   void set_what(int what) { what_ = what; }
   int what() const { return what_; }
@@ -78,6 +82,19 @@ class ShakerQuietSelect : public select::Select, public Parented<ShakerComponent
   ESPPreferenceObject pref_;
 };
 
+// One effect alone, or "none"; not kept in flash
+class ShakerSoloSelect : public select::Select, public Parented<ShakerComponent> {
+ protected:
+  void control(size_t index) override;
+};
+
+// Calibration signal: off / tone / sweep / thump (Engine's TestMode order);
+// not kept in flash
+class ShakerTestSelect : public select::Select, public Parented<ShakerComponent> {
+ protected:
+  void control(size_t index) override;
+};
+
 class ShakerComponent : public Component, public Parented<xplane_client::XPlaneClient> {
  public:
   void set_pins(int bclk, int lrclk, int dout) {
@@ -101,6 +118,8 @@ class ShakerComponent : public Component, public Parented<xplane_client::XPlaneC
   // Entities for --remote
   void add_number(ShakerNumber *n) { numbers_.push_back(n); }
   void set_quiet_select(ShakerQuietSelect *s) { quiet_select_ = s; }
+  void set_solo_select(ShakerSoloSelect *s) { solo_select_ = s; }
+  void set_test_select(ShakerTestSelect *s) { test_select_ = s; }
   void set_status_sensors(text_sensor::TextSensor *status, sensor::Sensor *level, sensor::Sensor *gain_reduction,
                           sensor::Sensor *clips, sensor::Sensor *load) {
     status_ = status;
@@ -109,9 +128,12 @@ class ShakerComponent : public Component, public Parented<xplane_client::XPlaneC
     clips_ = clips;
     load_ = load;
   }
+  void set_test_hz_sensor(sensor::Sensor *s) { test_hz_sensor_ = s; }
   // From the entities: apply live, store, publish
   void apply_number(ShakerNumber *n, float value);
   void apply_quiet(size_t index);
+  void apply_solo(size_t index);
+  void apply_test(size_t index);
 
   void setup() override;
   void loop() override;
@@ -144,6 +166,15 @@ class ShakerComponent : public Component, public Parented<xplane_client::XPlaneC
 
   std::vector<ShakerNumber *> numbers_;
   ShakerQuietSelect *quiet_select_{nullptr};
+  ShakerSoloSelect *solo_select_{nullptr};
+  ShakerTestSelect *test_select_{nullptr};
+
+  // Calibration: what the next tone / sweep plays, the mode last published,
+  // and the playing frequency's sensor
+  float test_tone_hz_{0}, test_sweep_s_{30};
+  int test_shown_{::shaker::TEST_OFF};
+  sensor::Sensor *test_hz_sensor_{nullptr};
+  uint32_t test_hz_ms_{0};
   text_sensor::TextSensor *status_{nullptr};
   sensor::Sensor *level_{nullptr}, *gain_reduction_{nullptr}, *clips_{nullptr}, *load_{nullptr};
   uint32_t status_ticks_{0};

@@ -12,6 +12,10 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+#ifdef USE_API
+#include "esphome/components/api/api_server.h"
+#endif
+
 namespace esphome {
 namespace shaker_device {
 
@@ -23,6 +27,8 @@ static constexpr uint32_t AUDIO_STACK = 4096;
 static constexpr uint32_t STATUS_INTERVAL_MS = 1000;
 static constexpr uint32_t LOG_TICKS = 10;
 static const char *const QUIET_NAMES[] = {"off", "on", "auto"};
+// The playing test frequency publishes this often, for marks during a sweep
+static constexpr uint32_t TEST_HZ_INTERVAL_MS = 200;
 
 void ShakerComponent::set_setting(const char *key, float value) {
   using EngineConfig = ::shaker::Config;
@@ -107,9 +113,17 @@ void ShakerNumber::control(float value) { this->parent_->apply_number(this, valu
 
 void ShakerQuietSelect::control(size_t index) { this->parent_->apply_quiet(index); }
 
+void ShakerSoloSelect::control(size_t index) { this->parent_->apply_solo(index); }
+
+void ShakerTestSelect::control(size_t index) { this->parent_->apply_test(index); }
+
 void ShakerComponent::set_value_(ShakerNumber *n, float value) {
   int what = n->what();
-  if (what == ShakerNumber::SETTING) {
+  if (what == ShakerNumber::TEST_TONE_HZ) {
+    test_tone_hz_ = value;
+  } else if (what == ShakerNumber::TEST_SWEEP_S) {
+    test_sweep_s_ = value;
+  } else if (what == ShakerNumber::SETTING) {
     // Only settings in the YAML have a number, so the key is always present
     if (engine_)
       engine_->set_setting(n->effect(), n->key(), value);
@@ -133,6 +147,10 @@ void ShakerComponent::set_value_(ShakerNumber *n, float value) {
 float ShakerComponent::get_value_(ShakerNumber *n) const {
   const ::shaker::Config &c = engine_ ? engine_->config() : config_;
   int what = n->what();
+  if (what == ShakerNumber::TEST_TONE_HZ)
+    return test_tone_hz_;
+  if (what == ShakerNumber::TEST_SWEEP_S)
+    return test_sweep_s_;
   if (what == ShakerNumber::SETTING)
     return c.get(n->effect(), n->key(), 0.0f);
   if (what == ShakerNumber::MASTER)
@@ -145,7 +163,8 @@ float ShakerComponent::get_value_(ShakerNumber *n) const {
 void ShakerComponent::apply_number(ShakerNumber *n, float value) {
   ESP_LOGI(TAG, "%s: %g -> %g", n->get_name().c_str(), this->get_value_(n), value);
   this->set_value_(n, value);
-  n->save(value);
+  if (!n->live_only())
+    n->save(value);
   n->publish_state(value);
 }
 
@@ -164,11 +183,35 @@ void ShakerComponent::apply_quiet(size_t index) {
   }
 }
 
+void ShakerComponent::apply_solo(size_t index) {
+  // Option 0 is "none", then the effects in index order
+  int effect = (int) index - 1;
+  if (effect >= ::shaker::EFFECT_COUNT)
+    return;
+  ESP_LOGI(TAG, "Solo: %s", effect < 0 ? "none" : ::shaker::EFFECT_NAMES[effect]);
+  if (engine_)
+    engine_->set_solo(effect);
+  if (solo_select_ != nullptr)
+    solo_select_->publish_state(index);
+}
+
+void ShakerComponent::apply_test(size_t index) {
+  if (index >= ::shaker::TEST_COUNT || !engine_)
+    return;
+  ESP_LOGI(TAG, "Test: %s", ::shaker::TEST_NAMES[index]);
+  engine_->set_test((int) index, test_tone_hz_, test_sweep_s_);
+  test_shown_ = (int) index;
+  test_hz_ms_ = 0;
+  if (test_select_ != nullptr)
+    test_select_->publish_state(index);
+}
+
 void ShakerComponent::setup() {
+  test_tone_hz_ = config_.resonance_hz;
   // Values changed from --remote override the YAML
   for (auto *n : numbers_) {
     float value;
-    if (n->restore(value))
+    if (!n->live_only() && n->restore(value))
       this->set_value_(n, value);
   }
   if (quiet_select_ != nullptr) {
@@ -185,6 +228,10 @@ void ShakerComponent::setup() {
     n->publish_state(this->get_value_(n));
   if (quiet_select_ != nullptr)
     quiet_select_->publish_state((size_t) quiet_);
+  if (solo_select_ != nullptr)
+    solo_select_->publish_state((size_t) 0);
+  if (test_select_ != nullptr)
+    test_select_->publish_state((size_t) ::shaker::TEST_OFF);
 
   i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   // Small DMA buffers: one block each, so latency stays a few blocks
@@ -247,6 +294,25 @@ void ShakerComponent::audio_task_(void *arg) {
 void ShakerComponent::loop() {
   if (!sim_)
     return;
+  int test = engine_->test();
+#ifdef USE_API
+  // A calibration signal needs someone listening: stop it when the panel goes
+  if (test != ::shaker::TEST_OFF && !api::global_api_server->is_connected()) {
+    this->apply_test(::shaker::TEST_OFF);
+    test = ::shaker::TEST_OFF;
+  }
+#endif
+  // A sweep ends by itself
+  if (test != test_shown_) {
+    test_shown_ = test;
+    if (test_select_ != nullptr)
+      test_select_->publish_state((size_t) test);
+  }
+  if ((test == ::shaker::TEST_TONE || test == ::shaker::TEST_SWEEP) && test_hz_sensor_ != nullptr &&
+      millis() - test_hz_ms_ >= TEST_HZ_INTERVAL_MS) {
+    test_hz_ms_ = millis();
+    test_hz_sensor_->publish_state(engine_->test_hz());
+  }
   bool changed = false;
   if (online_changed_) {
     online_changed_ = false;

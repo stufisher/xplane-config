@@ -17,6 +17,13 @@
 
 namespace shaker {
 
+// Calibration signals. Tone and sweep play at the ceiling with the limiters
+// bypassed; thump is a touchdown thump every 2 s through the limiters. All
+// play through a sim mute, with the effects off
+enum TestMode : int { TEST_OFF, TEST_TONE, TEST_SWEEP, TEST_THUMP, TEST_COUNT };
+extern const char *const TEST_NAMES[TEST_COUNT];
+int test_index(const char *name);
+
 class Engine {
  public:
   Engine(const Config &config, float fs);
@@ -31,6 +38,12 @@ class Engine {
   // Play one effect alone (its continuous sound and its thumps); -1 all
   void set_solo(int effect) { solo_.store(effect); }
   int solo() const { return solo_.load(); }
+  // Start a calibration signal, or stop with TEST_OFF. hz: the tone's
+  // frequency (0: the resonance); duration_s: the sweep's length
+  void set_test(int mode, float hz = 0.0f, float duration_s = 30.0f);
+  // The signal playing (a finished sweep reads TEST_OFF), and its frequency
+  int test() const;
+  float test_hz() const;
 
   // Live tuning
   void set_gain(int effect, float gain) { config_.gain[effect] = gain; }
@@ -41,11 +54,8 @@ class Engine {
   bool set_setting(int effect, const char *key, float value);
   const Config &config() const { return config_; }
 
-  // Audio side. ext_thump / ext_cont (may be null) are added to the buses,
-  // for calibration signals; effects=false skips the effects, bypass skips
-  // the resonance cut, master gain and limiters
-  void render(float *out, int n, const float *ext_thump = nullptr,
-              const float *ext_cont = nullptr, bool effects = true, bool bypass = false);
+  // Audio side
+  void render(float *out, int n);
 
   // Status
   float fs() const { return fs_; }
@@ -68,6 +78,11 @@ class Engine {
   static constexpr int QUEUE = 32;
   static constexpr float START_FADE_S = 0.5f;
   static constexpr float MUTE_FADE_S = 0.2f;
+  static constexpr float SWEEP_F0_HZ = 15.0f;
+  static constexpr float SWEEP_F1_HZ = 120.0f;
+  static constexpr float TEST_THUMP_TAU_S = 0.12f;
+  static constexpr float TEST_THUMP_PERIOD_S = 2.0f;
+  static constexpr float TEST_THUMP_DELAY_S = 0.5f;
 
  private:
   struct ThumpEvent {
@@ -75,8 +90,9 @@ class Engine {
     int effect;
   };
 
-  void render_block(float *out, int n, const float *ext_thump, const float *ext_cont,
-                    bool effects, bool bypass);
+  void render_block(float *out, int n);
+  // The calibration signal into the buses; returns the mode playing
+  int render_test(float *thump, float *cont, int n);
   void read_params();
   void handle_events(bool silenced, int solo);
   void chain(float *x, int n, bool bypass);
@@ -97,6 +113,18 @@ class Engine {
 
   std::atomic<bool> muted_{false}, stopping_{false};
   std::atomic<int> solo_{-1};
+
+  // Test request (network side): fields, then the sequence number;
+  // test_req_hz_ is the starting frequency
+  std::atomic<int> test_req_{TEST_OFF};
+  std::atomic<float> test_req_hz_{0}, test_req_s_{30};
+  std::atomic<unsigned> test_seq_{0};
+  // Audio side; test_mode_, test_hz_ and test_seen_ also read by test()
+  std::atomic<int> test_mode_{TEST_OFF};
+  std::atomic<float> test_hz_{0};
+  std::atomic<unsigned> test_seen_{0};
+  float test_level_ = 0, test_phase_ = 0, test_t_s_ = 0, test_dur_s_ = 30;
+  int test_countdown_ = 0;
   // Effects to reconfigure, one bit per effect index
   std::atomic<uint32_t> reconfigure_{0};
 

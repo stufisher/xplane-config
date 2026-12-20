@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace shaker {
 
@@ -14,6 +15,15 @@ static constexpr float RESONANCE_Q = 2.0f;
 // and stops below SOUNDING_OFF (-80 dBFS), so fading noise doesn't flicker
 static constexpr float SOUNDING_ON = 1e-3f;
 static constexpr float SOUNDING_OFF = 1e-4f;
+static constexpr float TWO_PI_F = 6.28318530718f;
+
+const char *const TEST_NAMES[TEST_COUNT] = {"off", "tone", "sweep", "thump"};
+
+int test_index(const char *name) {
+  for (int i = 0; i < TEST_COUNT; i++)
+    if (std::strcmp(TEST_NAMES[i], name) == 0) return i;
+  return -1;
+}
 
 Engine::Engine(const Config &config, float fs) : config_(config), fs_(fs) {
   effects_ = build_effects(config_, fs);
@@ -76,6 +86,79 @@ void Engine::handle_events(bool silenced, int solo) {
   tail_.store(t, std::memory_order_release);
 }
 
+void Engine::set_test(int mode, float hz, float duration_s) {
+  if (mode < TEST_OFF || mode >= TEST_COUNT) return;
+  float start = mode == TEST_SWEEP ? SWEEP_F0_HZ : hz > 0 ? hz : config_.resonance_hz;
+  test_req_.store(mode, std::memory_order_relaxed);
+  test_req_hz_.store(start, std::memory_order_relaxed);
+  test_req_s_.store(duration_s, std::memory_order_relaxed);
+  test_seq_.fetch_add(1, std::memory_order_release);
+}
+
+// A request the audio side hasn't picked up yet reads as playing
+int Engine::test() const {
+  if (test_seq_.load(std::memory_order_acquire) != test_seen_.load(std::memory_order_acquire))
+    return test_req_.load(std::memory_order_relaxed);
+  return test_mode_.load();
+}
+
+float Engine::test_hz() const {
+  if (test_seq_.load(std::memory_order_acquire) != test_seen_.load(std::memory_order_acquire))
+    return test_req_hz_.load(std::memory_order_relaxed);
+  return test_hz_.load();
+}
+
+int Engine::render_test(float *thump, float *cont, int n) {
+  unsigned seq = test_seq_.load(std::memory_order_acquire);
+  if (seq != test_seen_.load(std::memory_order_relaxed)) {
+    int mode = test_req_.load(std::memory_order_relaxed);
+    test_dur_s_ = std::max(test_req_s_.load(std::memory_order_relaxed), 1.0f);
+    test_t_s_ = 0;
+    test_countdown_ = (int)(TEST_THUMP_DELAY_S * fs_);
+    // Tone and sweep start at full level
+    test_level_ = config_.ceiling;
+    test_hz_.store(test_req_hz_.load(std::memory_order_relaxed));
+    test_mode_.store(mode);
+    test_seen_.store(seq, std::memory_order_release);
+  }
+  int mode = test_mode_.load();
+  if (mode == TEST_THUMP) {
+    test_countdown_ -= n;
+    if (test_countdown_ <= 0) {
+      test_countdown_ += (int)(TEST_THUMP_PERIOD_S * fs_);
+      float amp = config_.gain[TOUCHDOWN];
+      thumps_.trigger(amp, config_.resonance_hz, TEST_THUMP_TAU_S);
+      thumps_played_++;
+      last_thump_effect_ = -1;
+      last_thump_amp_ = amp;
+    }
+  } else if (mode == TEST_TONE || mode == TEST_SWEEP) {
+    // Frequency and level ramp linearly over the block, phase continuous
+    float hz0 = test_hz_.load(), hz1 = hz0, level1 = config_.ceiling;
+    bool done = false;
+    if (mode == TEST_SWEEP) {
+      float frac = std::min(test_t_s_ / test_dur_s_, 1.0f);
+      hz1 = SWEEP_F0_HZ * std::pow(SWEEP_F1_HZ / SWEEP_F0_HZ, frac);
+      done = frac >= 1.0f;
+      if (done) level1 = 0;
+      test_t_s_ += (float)n / fs_;
+    }
+    float level0 = test_level_;
+    float dhz = n > 1 ? (hz1 - hz0) / (float)(n - 1) : 0.0f;
+    float dlv = n > 1 ? (level1 - level0) / (float)(n - 1) : 0.0f;
+    for (int i = 0; i < n; i++) {
+      test_phase_ += TWO_PI_F * (hz0 + dhz * (float)i) / fs_;
+      if (test_phase_ >= TWO_PI_F) test_phase_ -= TWO_PI_F;
+      cont[i] += (level0 + dlv * (float)i) * std::sin(test_phase_);
+    }
+    test_level_ = level1;
+    test_hz_.store(hz1);
+    // Faded out over this block; the effects come back from the next one
+    if (done) test_mode_.store(TEST_OFF);
+  }
+  return mode;
+}
+
 void Engine::set_resonance(float hz) {
   config_.resonance_hz = hz;
   resonance_cut_.peaking(hz, config_.resonance_cut_db, RESONANCE_Q, fs_);
@@ -101,21 +184,18 @@ void Engine::chain(float *x, int n, bool bypass) {
   }
 }
 
-void Engine::render(float *out, int n, const float *ext_thump, const float *ext_cont,
-                    bool effects, bool bypass) {
+void Engine::render(float *out, int n) {
   double sumsq = 0;
   for (int done = 0; done < n;) {
     int m = std::min(MAX_BLOCK, n - done);
-    render_block(out + done, m, ext_thump ? ext_thump + done : nullptr,
-                 ext_cont ? ext_cont + done : nullptr, effects, bypass);
+    render_block(out + done, m);
     for (int i = 0; i < m; i++) sumsq += (double)out[done + i] * out[done + i];
     done += m;
   }
   out_rms_ = n > 0 ? (float)std::sqrt(sumsq / n) : 0.0f;
 }
 
-void Engine::render_block(float *out, int n, const float *ext_thump, const float *ext_cont,
-                          bool effects, bool bypass) {
+void Engine::render_block(float *out, int n) {
   read_params();
   if (uint32_t changed = reconfigure_.exchange(0)) {
     for (auto &e : effects_)
@@ -124,10 +204,9 @@ void Engine::render_block(float *out, int n, const float *ext_thump, const float
   float *thump = thump_buf_.data(), *cont = cont_buf_.data();
   std::fill(thump, thump + n, 0.0f);
   std::fill(cont, cont + n, 0.0f);
-  if (ext_thump)
-    for (int i = 0; i < n; i++) thump[i] += ext_thump[i];
-  if (ext_cont)
-    for (int i = 0; i < n; i++) cont[i] += ext_cont[i];
+  int test = render_test(thump, cont, n);
+  bool effects = test == TEST_OFF;
+  bool bypass = test == TEST_TONE || test == TEST_SWEEP;
   int solo = effects ? solo_.load() : -1;  // calibration thumps play through a solo
   // Each effect renders alone first, so the block knows which ones sound
   uint32_t sounding = 0, was = sounding_.load();

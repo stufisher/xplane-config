@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import config as config_mod
 from . import drefs
-from .engine import DeviceError, Output, SweepTest, ThumpTest, ToneTest, list_output_devices
+from .engine import DeviceError, Output, list_output_devices
 from .log import CsvSource, replay, write_status, run_log, summarize, timeline
 from .params import Params
 from .udp import UDP
@@ -31,24 +31,22 @@ def status_line(output: Output, extra: str = "") -> str:
 
 def run_test(config, kind: str, hz: float | None):
     output = Output(config)
-    fs, ceiling = output.fs, config.limiter.ceiling
+    engine = output.engine
     if kind == "tone":
         hz = hz or config.resonance_hz
-        source = ToneTest(fs, hz, ceiling)
         print(f"Tone {hz:.1f} Hz at the ceiling. Ctrl-C to stop.")
     elif kind == "sweep":
-        source = SweepTest(fs, ceiling)
         print("Sweep 15 → 120 Hz over 30 s. Ctrl-C to stop.")
     else:
-        source = ThumpTest(fs, config.effect("touchdown")["gain"])
         print("Touchdown thump every 2 s. Ctrl-C to stop.")
-    output.engine.source = source
-    print(f"Device: {output.device['name']}  channel {config.channel}  {fs:.0f} Hz")
+    engine.start_test(kind, hz)
+    print(f"Device: {output.device['name']}  channel {config.channel}  {output.fs:.0f} Hz")
     output.start()
     try:
-        while not getattr(source, "done", False):
+        # A sweep ends by itself
+        while engine.test is not None:
             time.sleep(1)
-            extra = f"{source.hz:6.1f} Hz  " if kind == "sweep" else ""
+            extra = f"{engine.test_hz:6.1f} Hz  " if kind == "sweep" else ""
             write_status(status_line(output, extra))
     except KeyboardInterrupt:
         pass

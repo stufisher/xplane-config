@@ -20,6 +20,14 @@ KEY_ENV = "SHAKER_API_KEY"
 
 STATUS = "Status"
 QUIET = "Quiet"
+SOLO = "Solo"
+TEST = "Test"
+# What the next tone or sweep plays; the frequency playing
+TEST_TONE_HZ = "Test tone Hz"
+TEST_SWEEP_S = "Test sweep s"
+TEST_HZ = "Test Hz"
+# engine.h Engine::SWEEP_F0_HZ
+SWEEP_F0_HZ = 15.0
 MASTER = "Master gain"
 RESONANCE = "Resonance"
 GAIN_PREFIX = "Gain "
@@ -45,6 +53,11 @@ class Remote:
         self.names: dict[int, str] = {}
         self.status = ""
         self.quiet_mode = config.quiet
+        # Effect playing alone, or None; calibration signal off / tone /
+        # sweep / thump and its frequency
+        self.solo: str | None = None
+        self.test = "off"
+        self.test_hz = 0.0
         self.values = {"out_db": -math.inf, "gr_db": 0.0, "clips": 0.0, "load": 0.0}
         # As the device last reported: "master", "resonance_hz", effect gains
         # and "effect.key" settings
@@ -100,12 +113,40 @@ class Remote:
         self.config.resonance_hz = hz
         self._send_number(RESONANCE, hz)
 
-    def set_quiet(self, mode: str):
-        key = self.keys.get(QUIET)
+    def _send_select(self, name: str, option: str) -> bool:
+        key = self.keys.get(name)
         if self.client is None or not self.connected or key is None:
-            logger.warning("Not connected; quiet not sent")
-            return
-        self.client.select_command(key, mode)
+            logger.warning(f"Not connected; {name} not sent")
+            return False
+        self.client.select_command(key, option)
+        return True
+
+    def set_quiet(self, mode: str):
+        self._send_select(QUIET, mode)
+
+    def set_solo(self, effect: str | None):
+        """One effect alone, None for all; the device doesn't store it"""
+        if self._send_select(SOLO, effect or "none"):
+            # Shown at once; the device's state confirms it
+            self.solo = effect
+
+    def start_test(self, kind: str, hz: float | None = None, duration_s: float = 30.0):
+        """tone (at hz, default resonance_hz), sweep (over duration_s) or
+        thump; the device stops it when no API client is left"""
+        if kind == "tone":
+            hz = hz or self.config.resonance_hz
+            self._send_number(TEST_TONE_HZ, hz)
+        elif kind == "sweep":
+            hz = SWEEP_F0_HZ
+            self._send_number(TEST_SWEEP_S, duration_s)
+        if self._send_select(TEST, kind):
+            # Shown at once; the device's states follow
+            self.test = kind
+            self.test_hz = hz or 0.0
+
+    def stop_test(self):
+        if self._send_select(TEST, "off"):
+            self.test = "off"
 
     def read_into(self, config: Config) -> int:
         """Copy the device's gains, settings, master gain and resonance into
@@ -148,6 +189,12 @@ class Remote:
             self.status = value
         elif name == QUIET:
             self.quiet_mode = value
+        elif name == SOLO:
+            self.solo = None if value == "none" else value
+        elif name == TEST:
+            self.test = value
+        elif name == TEST_HZ:
+            self.test_hz = float(value)
         elif name == MASTER:
             self.device["master"] = float(value)
         elif name == RESONANCE:
@@ -219,8 +266,8 @@ class _RemoteChain:
 
 
 class RemoteEngine:
-    """Gains and status of the device in engine.Engine's shape; no
-    calibration signals"""
+    """Gains, solo, calibration signals and status of the device in
+    engine.Engine's shape"""
 
     source = None
     last_thump = None
@@ -247,6 +294,28 @@ class RemoteEngine:
 
     def set_params(self, params: dict):
         pass
+
+    @property
+    def solo(self) -> str | None:
+        return self.remote.solo
+
+    @solo.setter
+    def solo(self, effect: str | None):
+        self.remote.set_solo(effect)
+
+    def start_test(self, kind: str, hz: float | None = None, duration_s: float = 30.0):
+        self.remote.start_test(kind, hz, duration_s)
+
+    def stop_test(self):
+        self.remote.stop_test()
+
+    @property
+    def test(self) -> str | None:
+        return None if self.remote.test == "off" else self.remote.test
+
+    @property
+    def test_hz(self) -> float:
+        return self.remote.test_hz
 
     @property
     def out_rms(self) -> float:

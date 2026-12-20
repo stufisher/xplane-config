@@ -10,7 +10,6 @@ from nicegui import app, ui
 
 from . import config as config_mod
 from .config import Config
-from .engine import SweepTest, ThumpTest, ToneTest
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +32,10 @@ class Panel:
     def __init__(self, config: Config, config_path: Path | None, remote: bool = False):
         self.config = config
         self.config_path = config_path
-        # Tuning an ESP32 shaker over its API: no calibration signals
+        # Tuning an ESP32 shaker over its API
         self.remote = remote
         # Sliders moved by a read or load, not by hand: nothing to send
         self._syncing = False
-        # Effect playing alone, or None; not saved
-        self.solo: str | None = None
         # The last sound to start, once it stopped: (effect, monotonic time seen stopped)
         self._sound_stopped: tuple[str, float] | None = None
         self.output = None
@@ -99,9 +96,13 @@ class Panel:
         else:
             ui.notify("Saved to the config")
 
+    @property
+    def solo(self) -> str | None:
+        """Effect playing alone, or None; not saved"""
+        return self.engine.solo if self.engine is not None else None
+
     def set_solo(self, name: str | None):
         """Play one effect alone, None for all; gains are left as they are"""
-        self.solo = name
         if self.engine is not None:
             self.engine.solo = name
 
@@ -170,36 +171,27 @@ class Panel:
         return self.output.engine if self.output is not None else None
 
     def start_test(self, kind: str, hz: float | None = None, duration_s: float = 30.0):
-        engine = self.engine
-        if engine is None:
+        if self.engine is None:
             return
-        ceiling = self.config.limiter.ceiling
-        if kind == "tone":
-            engine.source = ToneTest(engine.fs, hz or self.config.resonance_hz, ceiling)
-        elif kind == "sweep":
+        if kind == "sweep":
             self.marks = []
-            engine.source = SweepTest(engine.fs, ceiling, duration_s=duration_s)
-        else:
-            engine.source = ThumpTest(engine.fs, self.config.effect("touchdown")["gain"])
+        self.engine.start_test(kind, hz, duration_s)
 
     def stop_test(self):
         if self.engine is not None:
-            self.engine.source = None
+            self.engine.stop_test()
 
     def test_text(self) -> str | None:
-        source = self.engine.source if self.engine is not None else None
-        if isinstance(source, SweepTest):
-            return None if source.done else f"sweep {source.hz:.1f} Hz"
-        if isinstance(source, ToneTest):
-            return f"tone {source.hz:.1f} Hz"
-        if isinstance(source, ThumpTest):
+        test = self.engine.test if self.engine is not None else None
+        if test in ("tone", "sweep"):
+            return f"{test} {self.engine.test_hz:.1f} Hz"
+        if test == "thump":
             return "thump every 2 s"
         return None
 
     def mark(self):
-        source = self.engine.source if self.engine is not None else None
-        if isinstance(source, SweepTest) and not source.done:
-            self.marks.append(round(source.hz, 1))
+        if self.engine is not None and self.engine.test == "sweep":
+            self.marks.append(round(self.engine.test_hz, 1))
 
     def use_resonance(self, hz: float):
         self.engine.set_resonance(hz)
@@ -254,9 +246,8 @@ class Panel:
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label("Bass shaker").classes("text-h6")
                 with ui.row().classes("gap-1"):
-                    if not self.remote:
-                        ui.button("Calibrate", icon="graphic_eq",
-                                  on_click=lambda: self.calibrate_dialog().open()).props("dense")
+                    ui.button("Calibrate", icon="graphic_eq",
+                              on_click=lambda: self.calibrate_dialog().open()).props("dense")
                     ui.button("Gains", icon="tune", on_click=lambda: self.gains_dialog().open()).props("dense")
                     ui.button("Settings", icon="settings",
                               on_click=lambda: self.settings_dialog().open()).props("dense")
@@ -351,11 +342,10 @@ class Panel:
             ui.label("Gains").classes("text-h6")
             ui.label("Changes apply live; Save writes them to the config." + (
                 " Read device takes the device's values; Send config.yaml loads the config "
-                "and stores it on the device." if self.remote else
-                " The ear button plays one effect alone.")).classes("text-caption")
+                "and stores it on the device." if self.remote else "") +
+                " The ear button plays one effect alone.").classes("text-caption")
             with ui.scroll_area().classes("h-96 w-full"):
-                columns = "9rem 1fr 3rem" if self.remote else "9rem 1fr 3rem 2rem"
-                with ui.grid(columns=columns).classes("w-full items-center gap-x-2 gap-y-0"):
+                with ui.grid(columns="9rem 1fr 3rem 2rem").classes("w-full items-center gap-x-2 gap-y-0"):
                     for name, value in self._gains().items():
                         ui.label(name.replace("_", " ")).classes("font-bold" if name == "master" else "")
                         top = 1.0 if name == "master" else config_mod.EFFECT_GAIN_MAX
@@ -363,9 +353,7 @@ class Panel:
                                            on_change=lambda e, n=name: self.set_gain(n, float(e.value)))
                         ui.label().bind_text_from(slider, "value", lambda v: f"{v:.2f}")
                         sliders[name] = slider
-                        # Solo: play just this effect (local engines only)
-                        if self.remote:
-                            continue
+                        # Solo: play just this effect
                         if name == "master":
                             ui.label()
                         else:
@@ -420,8 +408,10 @@ class Panel:
     def calibrate_dialog(self) -> ui.dialog:
         with ui.dialog() as dialog, ui.card().classes("w-[28rem]"):
             ui.label("Calibrate").classes("text-h6")
-            ui.label("Tone and sweep play at the ceiling with the limiters "
-                     "bypassed, even while the sim is muted. Start with the amp low.").classes("text-caption")
+            ui.label("Tone and sweep play at the ceiling with the limiters bypassed, even while "
+                     "the sim is muted." + (" The device stops them when the panel disconnects; "
+                     "marks lag the sweep by a fraction of a second." if self.remote else "") +
+                     " Start with the amp low.").classes("text-caption")
             with ui.row().classes("w-full items-center"):
                 hz = ui.number("Tone Hz", value=self.config.resonance_hz, min=10, max=120,
                                step=0.1, format="%.1f").classes("w-28")

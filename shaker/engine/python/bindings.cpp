@@ -16,7 +16,6 @@ namespace nb = nanobind;
 using namespace shaker;
 
 using Block = nb::ndarray<float, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
-using ConstBlock = nb::ndarray<const float, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
 static int effect_or_throw(const std::string &name) {
   int e = effect_index(name.c_str());
@@ -81,6 +80,16 @@ NB_MODULE(shaker_engine, m) {
              e.set_solo(effect.empty() ? -1 : effect_or_throw(effect));
            },
            "Play one effect alone; \"\" for all")
+      .def("set_test",
+           [](Engine &e, const std::string &mode, float hz, float duration_s) {
+             int m = test_index(mode.c_str());
+             if (m < 0) throw nb::value_error(("unknown test " + mode).c_str());
+             e.set_test(m, hz, duration_s);
+           },
+           nb::arg("mode"), nb::arg("hz") = 0.0f, nb::arg("duration_s") = 30.0f,
+           "Calibration signal: off, tone (at hz, 0 the resonance), sweep (over duration_s) or thump")
+      .def_prop_ro("test", [](const Engine &e) -> std::string { return TEST_NAMES[e.test()]; })
+      .def_prop_ro("test_hz", &Engine::test_hz)
       .def("set_setting",
            [](Engine &e, const std::string &effect, const std::string &key, float value) {
              return e.set_setting(effect_or_throw(effect), key.c_str(), value);
@@ -90,24 +99,8 @@ NB_MODULE(shaker_engine, m) {
       .def("set_resonance", &Engine::set_resonance)
       .def(
           "render",
-          [](Engine &e, Block out, nb::object thump, nb::object cont, bool effects, bool bypass) {
-            int n = (int)out.shape(0);
-            const float *t = nullptr, *c = nullptr;
-            if (!thump.is_none()) {
-              auto a = nb::cast<ConstBlock>(thump);
-              if ((int)a.shape(0) != n) throw nb::value_error("thump length");
-              t = a.data();
-            }
-            if (!cont.is_none()) {
-              auto a = nb::cast<ConstBlock>(cont);
-              if ((int)a.shape(0) != n) throw nb::value_error("cont length");
-              c = a.data();
-            }
-            e.render(out.data(), n, t, c, effects, bypass);
-          },
-          nb::arg("out"), nb::arg("thump") = nb::none(), nb::arg("cont") = nb::none(),
-          nb::arg("effects") = true, nb::arg("bypass") = false,
-          "Render len(out) samples into out (float32)")
+          [](Engine &e, Block out) { e.render(out.data(), (int)out.shape(0)); },
+          nb::arg("out"), "Render len(out) samples into out (float32)")
       .def_prop_ro("fs", &Engine::fs)
       .def_prop_ro("out_rms", &Engine::out_rms)
       .def_prop_ro("silent", &Engine::silent)

@@ -19,6 +19,8 @@ shaker_ns = cg.esphome_ns.namespace("shaker_device")
 ShakerComponent = shaker_ns.class_("ShakerComponent", cg.Component)
 ShakerNumber = shaker_ns.class_("ShakerNumber", number.Number)
 ShakerQuietSelect = shaker_ns.class_("ShakerQuietSelect", select.Select)
+ShakerSoloSelect = shaker_ns.class_("ShakerSoloSelect", select.Select)
+ShakerTestSelect = shaker_ns.class_("ShakerTestSelect", select.Select)
 
 CONF_BCLK_PIN = "bclk_pin"
 CONF_LRCLK_PIN = "lrclk_pin"
@@ -38,15 +40,22 @@ CONF_GAIN_REDUCTION = "gain_reduction"
 CONF_CLIPS = "clips"
 CONF_RENDER_LOAD = "render_load"
 CONF_QUIET_SELECT = "quiet_select"
+CONF_SOLO_SELECT = "solo_select"
+CONF_TEST_SELECT = "test_select"
+CONF_TEST_HZ = "test_hz"
 CONF_NUMBERS = "numbers"
-# ShakerNumber::MASTER, RESONANCE, SETTING
+# ShakerNumber::MASTER, RESONANCE, SETTING, TEST_TONE_HZ, TEST_SWEEP_S
 NUMBER_MASTER = -1
 NUMBER_RESONANCE = -2
 NUMBER_SETTING = -3
+NUMBER_TEST_TONE_HZ = -4
+NUMBER_TEST_SWEEP_S = -5
 # Range of the effect setting numbers
 SETTING_MAX = 10000.0
 
 QUIET_MODES = {"off": 0, "on": 1, "auto": 2}
+# engine/src/engine.cpp TEST_NAMES
+TEST_MODES = ["off", "tone", "sweep", "thump"]
 
 # engine/src/config.cpp EFFECT_NAMES
 EFFECTS = [
@@ -91,10 +100,16 @@ def _effect(value):
 
 
 def _add_numbers(config):
-    """A number per gain (object id gain_<effect>), master_gain, resonance and
-    effect setting in the YAML ("Setting <effect> <key>", keyed effect.key)"""
+    """A number per gain (object id gain_<effect>), master_gain, resonance, the
+    test tone's frequency, the test sweep's length and effect setting in the
+    YAML ("Setting <effect> <key>", keyed effect.key)"""
     schema = number.number_schema(ShakerNumber)
-    numbers = {"master_gain": schema({"name": "Master gain"}), "resonance": schema({"name": "Resonance"})}
+    numbers = {
+        "master_gain": schema({"name": "Master gain"}),
+        "resonance": schema({"name": "Resonance"}),
+        "test_tone_hz": schema({"name": "Test tone Hz"}),
+        "test_sweep_s": schema({"name": "Test sweep s"}),
+    }
     for name in EFFECTS:
         numbers[name] = schema({"name": f"Gain {name}"})
     for name, settings in config[CONF_EFFECTS].items():
@@ -123,6 +138,8 @@ _SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_EFFECTS, default={}): cv.Schema({cv.Optional(name): _effect for name in EFFECTS}),
         cv.Optional(CONF_QUIET_SELECT, default={"name": "Quiet"}): select.select_schema(ShakerQuietSelect),
+        cv.Optional(CONF_SOLO_SELECT, default={"name": "Solo"}): select.select_schema(ShakerSoloSelect),
+        cv.Optional(CONF_TEST_SELECT, default={"name": "Test"}): select.select_schema(ShakerTestSelect),
         cv.Optional(CONF_STATUS, default={"name": "Status"}): text_sensor.text_sensor_schema(),
         cv.Optional(CONF_OUTPUT_LEVEL, default={"name": "Output level"}): sensor.sensor_schema(
             unit_of_measurement="dBFS", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT
@@ -133,6 +150,9 @@ _SCHEMA = cv.Schema(
         cv.Optional(CONF_CLIPS, default={"name": "Clips"}): sensor.sensor_schema(accuracy_decimals=0),
         cv.Optional(CONF_RENDER_LOAD, default={"name": "Render load"}): sensor.sensor_schema(
             unit_of_measurement="%", accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT
+        ),
+        cv.Optional(CONF_TEST_HZ, default={"name": "Test Hz"}): sensor.sensor_schema(
+            unit_of_measurement="Hz", accuracy_decimals=1
         ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
@@ -171,6 +191,10 @@ async def to_code(config):
             what, lo, hi, step = NUMBER_SETTING, 0.0, SETTING_MAX, 0.001
         elif key == "resonance":
             what, lo, hi, step = NUMBER_RESONANCE, 10.0, 60.0, 0.1
+        elif key == "test_tone_hz":
+            what, lo, hi, step = NUMBER_TEST_TONE_HZ, 10.0, 120.0, 0.1
+        elif key == "test_sweep_s":
+            what, lo, hi, step = NUMBER_TEST_SWEEP_S, 10.0, 300.0, 1.0
         elif key == "master_gain":
             what, lo, hi, step = NUMBER_MASTER, 0.0, 1.0, 0.01
         else:
@@ -186,9 +210,19 @@ async def to_code(config):
     await cg.register_parented(quiet, var)
     cg.add(var.set_quiet_select(quiet))
 
+    solo = await select.new_select(config[CONF_SOLO_SELECT], options=["none", *EFFECTS])
+    await cg.register_parented(solo, var)
+    cg.add(var.set_solo_select(solo))
+
+    test = await select.new_select(config[CONF_TEST_SELECT], options=TEST_MODES)
+    await cg.register_parented(test, var)
+    cg.add(var.set_test_select(test))
+
     status = await text_sensor.new_text_sensor(config[CONF_STATUS])
     level = await sensor.new_sensor(config[CONF_OUTPUT_LEVEL])
     gain_reduction = await sensor.new_sensor(config[CONF_GAIN_REDUCTION])
     clips = await sensor.new_sensor(config[CONF_CLIPS])
     load = await sensor.new_sensor(config[CONF_RENDER_LOAD])
     cg.add(var.set_status_sensors(status, level, gain_reduction, clips, load))
+    test_hz = await sensor.new_sensor(config[CONF_TEST_HZ])
+    cg.add(var.set_test_hz_sensor(test_hz))

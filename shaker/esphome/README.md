@@ -76,6 +76,14 @@ The component adds entities on the native API: a number per gain
 (published every second). Numbers and quiet are kept in flash once changed,
 so they override the YAML values after the first change.
 
+"Solo" (one effect alone, or none), "Test" (off, tone, sweep, thump), "Test
+tone Hz" and "Test sweep s" are live only and reset on reboot; "Test Hz"
+reports the tone or sweep frequency playing. These are the engine's
+calibration signals, as `shaker --test`: tone and sweep (15 → 120 Hz) play
+at the ceiling with the limiters bypassed, thump is a touchdown thump every
+2 s through the limiters. All play through a sim mute, and the device stops
+a test when no API client is connected.
+
 On the desktop (`pip install -e '.[remote]'`):
 
 ```sh

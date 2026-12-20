@@ -1,5 +1,4 @@
-"""Audio engine: the C++ shaker_engine (built from engine/), calibration
-signals and the output stream"""
+"""Audio engine: the C++ shaker_engine (built from engine/) and the output stream"""
 
 import time
 from dataclasses import dataclass, field
@@ -12,7 +11,6 @@ from .config import Config
 START_FADE_S = 0.5
 # Touchdown-style thump decay
 THUMP_TAU_S = 0.12
-TWO_PI = 2 * np.pi
 
 
 @dataclass
@@ -24,79 +22,8 @@ class Event:
     source: str = ""
 
 
-class Tone:
-    """Phase-continuous sine; frequency and level ramp linearly over a block"""
-
-    def __init__(self, fs: float, hz: float, level: float = 0.0):
-        self.fs = fs
-        self.phase = 0.0
-        self.hz = hz
-        self.level = level
-
-    def render(self, hz: float, level: float, n: int) -> np.ndarray:
-        f = np.linspace(self.hz, hz, n)
-        lv = np.linspace(self.level, level, n)
-        self.hz, self.level = hz, level
-        ph = self.phase + np.cumsum(f) * (TWO_PI / self.fs)
-        self.phase = float(ph[-1] % TWO_PI)
-        return lv * np.sin(ph)
-
-
-class ToneTest:
-    """Constant sine at the ceiling, limiters bypassed"""
-
-    bypass = True
-
-    def __init__(self, fs: float, hz: float, level: float):
-        self.tone = Tone(fs, hz, level)
-        self.hz = hz
-        self.level = level
-
-    def render(self, engine: "Engine", thump: np.ndarray, cont: np.ndarray):
-        cont += self.tone.render(self.hz, self.level, len(cont))
-
-
-class SweepTest(ToneTest):
-    """Log sweep f0 → f1 over duration_s at a fixed level, then stops"""
-
-    def __init__(self, fs: float, level: float, f0: float = 15, f1: float = 120,
-                 duration_s: float = 30):
-        super().__init__(fs, f0, level)
-        self.fs = fs
-        self.f0, self.f1, self.duration = f0, f1, duration_s
-        self.t = 0.0
-        self.done = False
-
-    def render(self, engine: "Engine", thump: np.ndarray, cont: np.ndarray):
-        n = len(cont)
-        frac = min(self.t / self.duration, 1.0)
-        self.hz = self.f0 * (self.f1 / self.f0) ** frac
-        level = 0.0 if frac >= 1 else self.level
-        cont += self.tone.render(self.hz, level, n)
-        self.t += n / self.fs
-        self.done = frac >= 1
-
-
-class ThumpTest:
-    """One touchdown thump every period_s through the full chain"""
-
-    bypass = False
-
-    def __init__(self, fs: float, amp: float, period_s: float = 2.0):
-        self.period = int(period_s * fs)
-        self.amp = amp
-        self.countdown = int(0.5 * fs)
-
-    def render(self, engine: "Engine", thump: np.ndarray, cont: np.ndarray):
-        self.countdown -= len(thump)
-        if self.countdown <= 0:
-            self.countdown += self.period
-            engine.push(Event("thump", self.amp))
-
-
 class DeviceError(RuntimeError):
     pass
-
 
 
 def _cpp_config(config: Config):
@@ -139,8 +66,7 @@ class _Chain:
 
 class Engine:
     """The C++ engine. The network side calls set_params, set_muted and
-    push(Event); render() runs in the audio thread. Calibration sources
-    (ToneTest etc.) render in Python and are added to the C++ buses."""
+    push(Event); render() runs in the audio thread."""
 
     def __init__(self, config: Config, fs: float):
         try:
@@ -152,7 +78,6 @@ class Engine:
         self.fs = fs
         self._cpp = shaker_engine.Engine(_cpp_config(config), fs)
         self.chain = _Chain(self._cpp)
-        self.source = None
         self.underruns = 0
         self.errors = 0
         self.last_error: Exception | None = None
@@ -218,17 +143,29 @@ class Engine:
         self._stopping = value
         self._cpp.set_stopping(value)
 
+    # Calibration signals, rendered by the C++ engine
+
+    def start_test(self, kind: str, hz: float | None = None, duration_s: float = 30.0):
+        """tone (at hz, default the resonance), sweep (15 → 120 Hz over
+        duration_s) or thump"""
+        self._cpp.set_test(kind, hz or 0.0, duration_s)
+
+    def stop_test(self):
+        self._cpp.set_test("off")
+
+    @property
+    def test(self) -> str | None:
+        """The signal playing, None once stopped or a sweep has ended"""
+        test = self._cpp.test
+        return None if test == "off" else test
+
+    @property
+    def test_hz(self) -> float:
+        return self._cpp.test_hz
+
     def render(self, n: int) -> np.ndarray:
         out = np.empty(n, dtype=np.float32)
-        source = self.source
-        if source is None:
-            self._cpp.render(out)
-            return out
-        thump = np.zeros(n)
-        cont = np.zeros(n)
-        source.render(self, thump, cont)
-        self._cpp.render(out, thump.astype(np.float32), cont.astype(np.float32),
-                         effects=False, bypass=source.bypass)
+        self._cpp.render(out)
         return out
 
     @property
