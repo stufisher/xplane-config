@@ -58,6 +58,21 @@ def _cached_svg(path: str, build: Callable[[], str]) -> tuple[str, bool]:
     return svg, False
 
 
+class AirportSelect(ui.select):
+    """Airport select whose pick is the ICAO starting the picked label, as
+    the options change while typing and the browser's index may be stale"""
+
+    def _event_args_to_value(self, e):
+        if not isinstance(e.args, dict):
+            return super()._event_args_to_value(e)
+        label = str(e.args.get("label") or "")
+        icao = label.split(" ", 1)[0] or None
+        # Kept in the options so the select still shows the pick
+        if icao and icao not in self.options:
+            self.options[icao] = label
+        return icao
+
+
 # ICAO -> label of every airport with procedures, by X-Plane root, shared by
 # every panel and read on first use
 _airports: dict[str, dict[str, str]] = {}
@@ -193,7 +208,7 @@ class ChartPanel:
                 # Holds only the airports matching what's typed, as the full
                 # list is too big to send to the browser
                 airport_select = (
-                    ui.select(
+                    AirportSelect(
                         options,
                         value=start_airport,
                         with_input=True,
@@ -202,15 +217,12 @@ class ChartPanel:
                     .props("dense")
                     .style("min-width: 260px")
                 )
-                def airport_typed(e):
-                    # Picking clears the input before sending the pick's
-                    # index, so the options stay put for that index to resolve
-                    if e.args:
-                        airport_select.set_options(
-                            self._airport_options(airport_select.value, e.args)
-                        )
-
-                airport_select.on("input-value", airport_typed)
+                airport_select.on(
+                    "input-value",
+                    lambda e: airport_select.set_options(
+                        self._airport_options(airport_select.value, e.args)
+                    ),
+                )
                 here_button = ui.button(icon="my_location").props("flat round dense")
                 here_button.tooltip("Airport chart of the airport nearest the aircraft")
                 kind = (
