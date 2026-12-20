@@ -41,7 +41,7 @@ class Panel:
         self.output = None
         self.params = None
         self.udp = None
-        # Gains, settings and resonance as loaded or last saved
+        # Gains, settings, resonance and its cut as loaded or last saved
         self.saved = self._state()
         # Frequencies marked during a sweep
         self.marks: list[float] = []
@@ -61,7 +61,8 @@ class Panel:
         return {**self._gains(), **self.config.settings()}
 
     def _state(self) -> dict[str, float]:
-        return {**self._values(), "resonance_hz": self.config.resonance_hz}
+        return {**self._values(), "resonance_hz": self.config.resonance_hz,
+                "resonance_cut_db": self.config.resonance_cut_db}
 
     @property
     def unsaved(self) -> bool:
@@ -135,6 +136,7 @@ class Panel:
         saved = config_mod.load(self.config_path)
         self.config.master_gain = saved.master_gain
         self.config.resonance_hz = saved.resonance_hz
+        self.config.resonance_cut_db = saved.resonance_cut_db
         for name in saved.effects:
             self.config.effects.setdefault(name, {})["gain"] = float(saved.effect(name)["gain"])
         for name, value in saved.settings().items():
@@ -196,6 +198,11 @@ class Panel:
     def use_resonance(self, hz: float):
         self.engine.set_resonance(hz)
         ui.notify(f"Resonance cut moved to {hz:.1f} Hz; Save to keep it")
+
+    def set_resonance_cut(self, db: float | None):
+        if self.engine is None or db is None or float(db) == self.config.resonance_cut_db:
+            return
+        self.engine.set_resonance_cut(float(db))
 
     def status(self) -> dict:
         if self.output is None:
@@ -427,7 +434,12 @@ class Panel:
             now = ui.label().classes("text-subtitle1").style(f"color: {ECAM_CYAN}")
             ui.label("Marked during the sweep (tap one to move the resonance cut there):").classes("text-caption")
             marks = ui.row().classes("gap-1")
-            resonance = ui.label().classes("text-caption")
+            with ui.row().classes("w-full items-center"):
+                resonance = ui.label().classes("text-caption")
+                # 0 dB turns the cut off
+                cut = ui.number("Cut dB", value=self.config.resonance_cut_db, min=-12, max=0,
+                                step=0.5, format="%.1f",
+                                on_change=lambda e: self.set_resonance_cut(e.value)).classes("w-24")
             with ui.row().classes("w-full justify-end"):
                 ui.button("Stop", icon="stop", on_click=self.stop_test).props("color=negative")
                 ui.button("Save", on_click=self.save)
@@ -438,6 +450,8 @@ class Panel:
             now.text = self.test_text() or "Stopped"
             resonance.text = f"Resonance cut at {self.config.resonance_hz:.1f} Hz" + (
                 " (unsaved)" if self.unsaved else "")
+            if cut.value != self.config.resonance_cut_db:
+                cut.value = self.config.resonance_cut_db
             if shown != self.marks:
                 shown[:] = self.marks
                 marks.clear()

@@ -164,6 +164,11 @@ void Engine::set_resonance(float hz) {
   resonance_cut_.peaking(hz, config_.resonance_cut_db, RESONANCE_Q, fs_);
 }
 
+void Engine::set_resonance_cut(float db) {
+  config_.resonance_cut_db = db;
+  resonance_cut_.peaking(config_.resonance_hz, db, RESONANCE_Q, fs_);
+}
+
 void Engine::chain(float *x, int n, bool bypass) {
   for (int i = 0; i < n; i++) x[i] = lpf2_.process(lpf1_.process(hpf_.process(x[i])));
   if (!bypass) {

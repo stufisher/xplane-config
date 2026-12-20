@@ -97,6 +97,7 @@ NB_MODULE(shaker_engine, m) {
            "Change an effect setting present in the config; False if it isn't there")
       .def("set_master_gain", &Engine::set_master_gain)
       .def("set_resonance", &Engine::set_resonance)
+      .def("set_resonance_cut", &Engine::set_resonance_cut)
       .def(
           "render",
           [](Engine &e, Block out) { e.render(out.data(), (int)out.shape(0)); },

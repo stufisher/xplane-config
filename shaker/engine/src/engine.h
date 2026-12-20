@@ -49,6 +49,7 @@ class Engine {
   void set_gain(int effect, float gain) { config_.gain[effect] = gain; }
   void set_master_gain(float gain) { config_.master_gain = gain; }
   void set_resonance(float hz);
+  void set_resonance_cut(float db);
   // An effect setting from the config; the effect re-reads its settings
   // on the audio side before the next block. False if not in the config
   bool set_setting(int effect, const char *key, float value);

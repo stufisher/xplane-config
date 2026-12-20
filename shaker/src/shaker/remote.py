@@ -30,6 +30,7 @@ TEST_HZ = "Test Hz"
 SWEEP_F0_HZ = 15.0
 MASTER = "Master gain"
 RESONANCE = "Resonance"
+RESONANCE_CUT = "Resonance cut"
 GAIN_PREFIX = "Gain "
 # "Setting <effect> <key>"
 SETTING_PREFIX = "Setting "
@@ -59,7 +60,8 @@ class Remote:
         self.test = "off"
         self.test_hz = 0.0
         self.values = {"out_db": -math.inf, "gr_db": 0.0, "clips": 0.0, "load": 0.0}
-        # As the device last reported: "master", "resonance_hz", effect gains
+        # As the device last reported: "master", "resonance_hz",
+        # "resonance_cut_db", effect gains
         # and "effect.key" settings
         self.device: dict[str, float] = {}
 
@@ -113,6 +115,10 @@ class Remote:
         self.config.resonance_hz = hz
         self._send_number(RESONANCE, hz)
 
+    def set_resonance_cut(self, db: float):
+        self.config.resonance_cut_db = db
+        self._send_number(RESONANCE_CUT, db)
+
     def _send_select(self, name: str, option: str) -> bool:
         key = self.keys.get(name)
         if self.client is None or not self.connected or key is None:
@@ -156,6 +162,8 @@ class Remote:
                 config.master_gain = value
             elif name == "resonance_hz":
                 config.resonance_hz = value
+            elif name == "resonance_cut_db":
+                config.resonance_cut_db = value
             elif "." in name:
                 config.set_setting(name, value)
             else:
@@ -167,6 +175,7 @@ class Remote:
         device stores each one. Returns the settings it has no entity for"""
         self._send_number(MASTER, config.master_gain)
         self._send_number(RESONANCE, config.resonance_hz)
+        self._send_number(RESONANCE_CUT, config.resonance_cut_db)
         for name in config.effects:
             self._send_number(GAIN_PREFIX + name, float(config.effect(name)["gain"]))
         missing = []
@@ -199,6 +208,8 @@ class Remote:
             self.device["master"] = float(value)
         elif name == RESONANCE:
             self.device["resonance_hz"] = float(value)
+        elif name == RESONANCE_CUT:
+            self.device["resonance_cut_db"] = float(value)
         elif name.startswith(GAIN_PREFIX):
             self.device[name[len(GAIN_PREFIX):]] = float(value)
         elif name.startswith(SETTING_PREFIX):
@@ -291,6 +302,9 @@ class RemoteEngine:
 
     def set_resonance(self, hz: float):
         self.remote.set_resonance(hz)
+
+    def set_resonance_cut(self, db: float):
+        self.remote.set_resonance_cut(db)
 
     def set_params(self, params: dict):
         pass

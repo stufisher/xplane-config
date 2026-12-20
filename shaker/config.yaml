@@ -12,7 +12,7 @@ xplane: { host: null, port: 49000, stale_s: 2 }
 resonance_hz: 22.1         # replace with value measured by --test sweep in the chair
 hpf_hz: 13
 lpf_hz: 100
-resonance_cut_db: -6
+resonance_cut_db: 0
 
 master_gain: 0.7
 quiet: auto                # off | on | auto (engines silent in climb and cruise)

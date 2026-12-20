@@ -120,6 +120,10 @@ class Engine:
         self.config.resonance_hz = hz
         self._cpp.set_resonance(hz)
 
+    def set_resonance_cut(self, db: float):
+        self.config.resonance_cut_db = db
+        self._cpp.set_resonance_cut(db)
+
     def set_master_gain(self, gain: float):
         self.config.master_gain = gain
         self._cpp.set_master_gain(gain)

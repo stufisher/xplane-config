@@ -123,7 +123,8 @@ def load(path: Path | str | None = None) -> Config:
 def _set_number(match: re.Match, value: float) -> str:
     """The matched number, rewritten only if its value changed"""
     old = match[2]
-    return match[1] + (old if abs(float(old) - value) < 5e-4 else f"{round(value, 3):g}")
+    # + 0.0 turns -0.0 into 0.0, so zero is written as 0
+    return match[1] + (old if abs(float(old) - value) < 5e-4 else f"{round(value, 3) + 0.0:g}")
 
 
 def _set_setting(text: str, effect: str, key: str, value: float) -> tuple[str, bool]:
@@ -138,13 +139,13 @@ def _set_setting(text: str, effect: str, key: str, value: float) -> tuple[str, b
 
 
 def save_gains(config: Config, path: Path | str | None = None) -> list[str]:
-    """Write master_gain, resonance_hz, every effect gain and numeric effect
+    """Write master_gain, resonance_hz, resonance_cut_db, every effect gain and numeric effect
     setting into the YAML file by replacing just those numbers, so its
     layout and comments stay as written; returns what it found no line for"""
     path = Path(path) if path else DEFAULT_PATH
     text = path.read_text()
     missing = []
-    for key in ("master_gain", "resonance_hz"):
+    for key in ("master_gain", "resonance_hz", "resonance_cut_db"):
         value = float(getattr(config, key))
         text, n = re.subn(rf"(?m)^({key}:\s*)([-0-9.eE]+)", lambda m: _set_number(m, value), text)
         if n != 1:

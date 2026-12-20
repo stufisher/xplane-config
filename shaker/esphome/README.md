@@ -71,7 +71,7 @@ by pin number: ([pinout.xyz](https://pinout.xyz/pinout/phat_dac)):
 ## Remote (`shaker --remote`)
 
 The component adds entities on the native API: a number per gain
-("Gain <effect>"), "Master gain", "Resonance", a "Quiet" select, and
+("Gain <effect>"), "Master gain", "Resonance", "Resonance cut", a "Quiet" select, and
 "Status", "Output level", "Gain reduction", "Clips" and "Render load"
 (published every second). Numbers and quiet are kept in flash once changed,
 so they override the YAML values after the first change.

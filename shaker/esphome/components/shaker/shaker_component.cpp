@@ -137,6 +137,10 @@ void ShakerComponent::set_value_(ShakerNumber *n, float value) {
     if (engine_)
       engine_->set_resonance(value);
     config_.resonance_hz = value;
+  } else if (what == ShakerNumber::RESONANCE_CUT) {
+    if (engine_)
+      engine_->set_resonance_cut(value);
+    config_.resonance_cut_db = value;
   } else if (what >= 0 && what < ::shaker::EFFECT_COUNT) {
     if (engine_)
       engine_->set_gain(what, value);
@@ -157,6 +161,8 @@ float ShakerComponent::get_value_(ShakerNumber *n) const {
     return c.master_gain;
   if (what == ShakerNumber::RESONANCE)
     return c.resonance_hz;
+  if (what == ShakerNumber::RESONANCE_CUT)
+    return c.resonance_cut_db;
   return c.gain[what];
 }
 

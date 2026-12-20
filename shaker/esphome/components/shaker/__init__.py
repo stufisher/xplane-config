@@ -44,12 +44,13 @@ CONF_SOLO_SELECT = "solo_select"
 CONF_TEST_SELECT = "test_select"
 CONF_TEST_HZ = "test_hz"
 CONF_NUMBERS = "numbers"
-# ShakerNumber::MASTER, RESONANCE, SETTING, TEST_TONE_HZ, TEST_SWEEP_S
+# ShakerNumber::MASTER, RESONANCE, SETTING, TEST_TONE_HZ, TEST_SWEEP_S, RESONANCE_CUT
 NUMBER_MASTER = -1
 NUMBER_RESONANCE = -2
 NUMBER_SETTING = -3
 NUMBER_TEST_TONE_HZ = -4
 NUMBER_TEST_SWEEP_S = -5
+NUMBER_RESONANCE_CUT = -6
 # Range of the effect setting numbers
 SETTING_MAX = 10000.0
 
@@ -100,13 +101,14 @@ def _effect(value):
 
 
 def _add_numbers(config):
-    """A number per gain (object id gain_<effect>), master_gain, resonance, the
+    """A number per gain (object id gain_<effect>), master_gain, resonance, its cut, the
     test tone's frequency, the test sweep's length and effect setting in the
     YAML ("Setting <effect> <key>", keyed effect.key)"""
     schema = number.number_schema(ShakerNumber)
     numbers = {
         "master_gain": schema({"name": "Master gain"}),
         "resonance": schema({"name": "Resonance"}),
+        "resonance_cut": schema({"name": "Resonance cut"}),
         "test_tone_hz": schema({"name": "Test tone Hz"}),
         "test_sweep_s": schema({"name": "Test sweep s"}),
     }
@@ -191,6 +193,8 @@ async def to_code(config):
             what, lo, hi, step = NUMBER_SETTING, 0.0, SETTING_MAX, 0.001
         elif key == "resonance":
             what, lo, hi, step = NUMBER_RESONANCE, 10.0, 60.0, 0.1
+        elif key == "resonance_cut":
+            what, lo, hi, step = NUMBER_RESONANCE_CUT, -12.0, 0.0, 0.5
         elif key == "test_tone_hz":
             what, lo, hi, step = NUMBER_TEST_TONE_HZ, 10.0, 120.0, 0.1
         elif key == "test_sweep_s":

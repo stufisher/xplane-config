@@ -28,7 +28,7 @@ namespace shaker_device {
 
 class ShakerComponent;
 
-// A gain (effect index), master gain, resonance or effect setting; applied
+// A gain (effect index), master gain, resonance, its cut or effect setting; applied
 // live and kept in flash, so it overrides the YAML value after the first change
 class ShakerNumber : public number::Number, public Parented<ShakerComponent> {
  public:
@@ -38,6 +38,7 @@ class ShakerNumber : public number::Number, public Parented<ShakerComponent> {
   // The next test tone's frequency and sweep's length: live only, not kept in flash
   static constexpr int TEST_TONE_HZ = -4;
   static constexpr int TEST_SWEEP_S = -5;
+  static constexpr int RESONANCE_CUT = -6;
   bool live_only() const { return what_ == TEST_TONE_HZ || what_ == TEST_SWEEP_S; }
 
   void set_what(int what) { what_ = what; }
