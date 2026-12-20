@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=45", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shaker"
+version = "2026.12.0"
+
+dependencies = [
+  "numpy",
+  "scipy",
+  "sounddevice",
+  "ruamel.yaml",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+ui = ["nicegui"]
+remote = ["aioesphomeapi"]
+
+[project.scripts]
+shaker = "shaker.cli:run"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.flake8]
+exclude = [
+    ".git",
+    "__pycache__"
+]
+extend-ignore = [
+    "E501", "W503", "E203", "W504", "E251",
+    "E262", "E265", "E266",
+    "W291", "W293",
+    "F824"
+]
