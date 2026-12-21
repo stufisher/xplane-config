@@ -137,20 +137,28 @@ sensor:
     on_value:
       - script.execute: backlight_apply
 
-  # --- ToLiss reinit: seconds since the aircraft was (re)loaded, as loading a situation does ---
-  # Entering the low range means a reload reset the aircraft's levers; push ours back once
-  # ToLiss has finished initialising
+  # --- Sim flap lever readback: a situation load sets it (0.25) regardless of the hardware ---
+  # Any mismatch with the hardware detent re-pushes both levers; the delta stays within the
+  # comparison tolerance so it can't create a false mismatch
   - platform: xplane_client
-    dataref: "AirbusFBW/TimeSinceReinit_s"
-    id: reinit_s
+    dataref: "AirbusFBW/FlapLeverRatio"
+    id: flap_lever_sim
     internal: true
     filters:
-      - throttle: 500ms
-    on_value_range:
-      - below: 5
-        then:
-          - delay: 2s
-          - script.execute: push_levers
+      - delta: 0.01
+    on_value:
+      - if:
+          condition:
+            lambda: |-
+              float hw = id(flap_detent).state;
+              return !isnan(hw) && fabsf(x - hw / 4.0f) > 0.01f;
+          then:
+            - logger.log:
+                format: "Sim flap lever %.2f != hardware %.0f/4, re-pushing levers"
+                args: [x, "id(flap_detent).state"]
+                level: INFO
+            - delay: 2s
+            - script.execute: push_levers
 
   # --- FLAPS: Hall rotary, 5 detents 0/1/2/3/FULL -> AirbusFBW/FlapLeverRatio (0..1) -------
   # Raw volts, for calibration (watch this in the logs while moving through the detents).
