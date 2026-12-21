@@ -1,0 +1,56 @@
+# channel_map opens only `channel` via CoreAudio; all_channels opens
+# channel+1 channels and writes zeros to the others
+device: External Headphones
+channel: 0
+output_mode: all_channels
+samplerate: null           # null = device rate
+blocksize: 256
+# host: X-Plane's IP or name; null finds it from its beacon (port then comes
+# from the beacon too)
+xplane: { host: null, port: 49000, stale_s: 2 }
+
+resonance_hz: 22.1         # replace with value measured by --test sweep in the chair
+hpf_hz: 13
+lpf_hz: 100
+resonance_cut_db: 0
+
+master_gain: 0.7
+quiet: auto                # off | on | auto (engines silent in climb and cruise)
+limiter:
+  ceiling: 0.9
+  peak_release_ms: 150
+  rms_window_s: 3
+  rms_threshold_db: -6     # relative to a full-scale sine
+  rms_attack_s: 0.5
+  rms_release_s: 3
+
+effects:                   # gain 0 disables
+  ground_roll:   { gain: 0.6 }
+  joints:        { gain: 0.4, source: lgthumping, joint_spacing_m: 20 }   # source: lgthumping | distance
+  touchdown:     { gain: 1.3, fpm_full_scale: 350 }
+  engines:       { gain: 0.25, base_hz: 35, span_hz: 30, detune_hz: 1.5, jitter_hz: 1.0, spool_surge: 0.5 }
+  takeoff_shove: { gain: 0.5 }
+  reverse:       { gain: 0.7, clunk: 0.6 }
+  engine_start:  { gain: 0.5 }
+  apu:           { gain: 0.1, hz: 55 }
+  ptu:           { gain: 0.6, carrier_hz: 45, bark_hz: 3.5, duty: 0.5 }
+  brakes:        { gain: 0.6 }
+  park_brake:    { gain: 0.35 }
+  brake_fan:     { gain: 0.03, hz: 45 }
+  turbulence:    { gain: 0, deadzone_g: 0.02, full_scale_g: 0.15, carrier_hz: 28 }
+  wake:          { gain: 0 }     # off: reads 1 parked, meaning unknown
+  speedbrake:    { gain: 0.25 }
+  stall:         { gain: 0.9 }
+  gear_transit:  { gain: 0.4 }
+  gear_lock:     { gain: 0.8, unlock: 0.5 }
+  gear_rattle:   { gain: 0.3 }
+  flap_motor:    { gain: 0.25, hz: 55, tick: 0.5 }
+  ground_spoilers: { gain: 0.6 }
+  airflow:       { gain: 0.15 }   # airborne: airspeed, steps up with the gear down
+  flap_buffet:   { gain: 0.3 }    # airborne: flap × (IAS / 180 kt)²
+  # g_nrml shake, ground + air; turbulence kept at 0 to compare
+  airframe:      { gain: 0.8, window_s: 0.5, hold_s: 2, carrier_hz: 28,
+                   ground_deadzone_g: 0.008, ground_full_scale_g: 0.08, air_deadzone_g: 0.01, air_full_scale_g: 0.15 }
+  # Slow g rise felt as a swell; armed by the flap lever going down, rolling into a turn (airborne) and rotation
+  heave:         { gain: 0.5, hz: 22, deadzone_g: 0.02, full_scale_g: 0.12, rise_s: 0.3, window_s: 3,
+                   flap_arm_s: 6, rotate_ias: 100, liftoff_s: 5, roll_deg: 10, roll_arm_s: 4 }
