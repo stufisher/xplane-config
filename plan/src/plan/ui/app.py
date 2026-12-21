@@ -112,6 +112,7 @@ class UI:
             lambda: self._charts.show(choose=False),
             lambda: self._landing.show(),
             self.depart_from_here,
+            lambda icao: self._charts.show_airport(icao),
         )
         # Charts popup
         self._charts = ChartPanel(

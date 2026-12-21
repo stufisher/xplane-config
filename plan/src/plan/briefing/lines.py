@@ -36,6 +36,7 @@ class RouteLines:
         on_approach: Callable,
         on_arrival: Callable,
         on_depart_here: Callable,
+        on_airport: Callable,
     ):
         self._plan = plan
         self._generator = generator
@@ -46,12 +47,15 @@ class RouteLines:
         self._on_approach = on_approach
         self._on_arrival = on_arrival
         self._on_depart_here = on_depart_here
-        self._dep = None
+        # Opens an airport's chart
+        self._on_airport = on_airport
+        self._dep_link = None
         self._dep_rwy = None
         self._dep_tip = None
         self._dep_end = None
         self._dep_changed = None
         self._dep_changed_tip = None
+        self._arr_link = None
         self._arr = None
         self._app = None
         self._app_tip = None
@@ -68,7 +72,12 @@ class RouteLines:
         ):
             # Bold marks the labels with a hover tooltip
             with ui.row().classes("w-full gap-x-1 gap-y-0"):
-                self._dep = ui.label("")
+                # A click opens the departure airport's chart
+                self._dep_link = (
+                    ui.label("DEP")
+                    .classes("cursor-pointer underline")
+                    .on("click", lambda: self._open_airport(self._in_use.arrival(), "ADEP"))
+                )
                 here = ui.button(icon="my_location", on_click=self._on_depart_here).props(
                     "flat round dense size=xs"
                 )
@@ -97,6 +106,13 @@ class RouteLines:
                     )
                 self._dep_changed.set_visibility(False)
             with ui.row().classes("w-full gap-x-1 gap-y-0"):
+                # A click opens the arrival airport's chart, the diversion's
+                # while diverting
+                self._arr_link = (
+                    ui.label("ARR")
+                    .classes("cursor-pointer underline")
+                    .on("click", lambda: self._open_airport(self._in_use.shown(), "ADES"))
+                )
                 self._arr = ui.label("")
                 # A click opens the approach chart
                 self._app = (
@@ -141,8 +157,7 @@ class RouteLines:
         plan = self._in_use.arrival()
         if not plan:
             return
-        (dep_start, dep_rwy, dep_end), _ = plan_detail(plan)
-        self._dep.set_text(dep_start)
+        (_, dep_rwy, dep_end), _ = plan_detail(plan)
         self._dep_rwy.set_text(dep_rwy)
         self._dep_end.set_text(dep_end)
         self._dep_tip.set_text(
@@ -181,10 +196,14 @@ class RouteLines:
         _, (arr_start, app, des_rwy, arr_end) = plan_detail(plan)
         # Diverting, the line names the diversion airport in the divert colour
         if self._divert_target():
-            arr_start = f"DIVERT {plan.ADES} ·"
-            self._arr.style(f"color: {DIVERT_COLOUR}")
+            link, arr_start = "DIVERT", f"{plan.ADES} ·"
+            colour = DIVERT_COLOUR
         else:
-            self._arr.style("color: inherit")
+            link, arr_start = "ARR", arr_start.removeprefix("ARR ")
+            colour = "inherit"
+        self._arr_link.set_text(link)
+        self._arr_link.style(f"color: {colour}")
+        self._arr.style(f"color: {colour}")
         wind = metar_wind(self._metar(plan.ADES))
         approach = self._generator.approach_class(plan.ADES, plan.APP)
         self._arr.set_text(arr_start)
@@ -222,9 +241,17 @@ class RouteLines:
         self._brake.style(f"color: {BRAKE_COLOURS[landing.brake.mode]}")
         self._brake_tip.set_text(tip)
 
+    async def _open_airport(self, plan, field):
+        """Chart of the plan's ADEP or ADES, nothing without one"""
+        icao = getattr(plan, field, None) if plan else None
+        if icao:
+            await self._on_airport(icao)
+
     def _show_no_arrival(self):
         """A local flight, until it diverts somewhere"""
-        self._arr.set_text("ARR no destination")
+        self._arr_link.set_text("ARR")
+        self._arr_link.style("color: inherit")
+        self._arr.set_text("no destination")
         self._arr.style("color: inherit")
         self._app.set_text("")
         self._app_tip.set_text("")

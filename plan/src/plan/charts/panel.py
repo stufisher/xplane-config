@@ -173,6 +173,14 @@ class ChartPanel:
         self._dialog.open()
         await start()
 
+    async def show_airport(self, icao: str):
+        """Airport chart of icao, any other chart or airport pickable"""
+        await self._load_airports()
+        self._card.clear()
+        start = self._fill(self._card, None, icao, None, True, self._dialog.close, kind="Airport")
+        self._dialog.open()
+        await start()
+
     async def fill(self, container, icao: str | None = None, approach: str | None = None):
         """The charts drawn into container, filling it, starting on icao's
         approach when given; the header wraps on narrow screens"""
@@ -187,11 +195,14 @@ class ChartPanel:
                 _airports[root] = await run.io_bound(chart_airports, self._paths, self._generator.airports)
             self._airports = _airports[root]
 
-    def _fill(self, container, plan, start_airport, start_approach, choose, close=None, wrap=False):
+    def _fill(
+        self, container, plan, start_airport, start_approach, choose, close=None, wrap=False, kind="Approach"
+    ):
         """Builds the header and chart area in container; returns the
         coroutine function that draws the first chart. plan is the shown
-        arrival, close a button's action when given, and wrap lets the header
-        wrap"""
+        arrival, close a button's action when given, wrap lets the header
+        wrap and kind is the first chart's type"""
+        start_kind = kind
         options = self._airport_options(start_airport)
         if start_airport and start_airport not in options:
             # The diagram comes from apt.dat, so an airport without
@@ -227,7 +238,7 @@ class ChartPanel:
                 here_button.tooltip("Airport chart of the airport nearest the aircraft")
                 kind = (
                     ui.select(
-                        ["Approach", "SID", "STAR", "VFR", "Airport"], value="Approach", label="Chart"
+                        ["Approach", "SID", "STAR", "VFR", "Airport"], value=start_kind, label="Chart"
                     )
                     .props("dense")
                     .classes("shrink-0")
