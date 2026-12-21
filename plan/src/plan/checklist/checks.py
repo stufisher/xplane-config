@@ -21,6 +21,8 @@ FCU_ALT_DREF = "sim/cockpit2/autopilot/altitude_dial_ft,2"
 # PFD S and F speeds, kt; the PFD shows S in CONF 1 and F in CONF 2 and 3
 S_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VS_value,0"
 F_SPEED_DREF = "toliss_airbus/pfdoutputs/general/VF_value,0"
+# PFD green dot speed, kt, shown in CONF 0
+GREEN_DOT_DREF = "toliss_airbus/pfdoutputs/general/VGreenDot_value,0"
 # Indicated airspeed, kt, the captain's PFD; groundspeed differs by the wind
 IAS_DREF = "sim/cockpit2/gauges/indicators/airspeed_kts_pilot,0"
 # Autobrake buttons, armed at 1 or more, as the autobrake panel reads them
@@ -58,6 +60,7 @@ SUBSCRIPTIONS = [
     FCU_ALT_DREF,
     S_SPEED_DREF,
     F_SPEED_DREF,
+    GREEN_DOT_DREF,
     IAS_DREF,
     *AUTOBRAKE_DREFS.values(),
     SQUAWK_DREF,
@@ -217,6 +220,29 @@ def show_speed(
         return Check(f"{label} - (PFD shows it in {shown_in}) · {ias_part}", None)
     ok = ias >= kt if minimum and ias is not None else None
     return Check(f"{label} {kt:.0f}kt · {ias_part}", ok)
+
+
+def approach_flaps(
+    lever: int | None,
+    green_dot: float | None,
+    s: float | None,
+    f: float | None,
+    ias: float | None,
+) -> Check:
+    """The speed for the next flap setting by the lever: green dot at 0, S at
+    1, F at 2 and 3; green once the IAS is at or below it, never failing so
+    the lever alone ticks the item"""
+    ias_part = "IAS -" if ias is None else f"IAS {ias:.0f}kt"
+    if lever is None:
+        return Check(f"Flaps - · {ias_part}", None)
+    label, kt = (
+        ("Green dot", green_dot) if lever == 0 else ("S speed", s) if lever == 1 else ("F speed", f)
+    )
+    flaps = "FULL" if lever == 4 else str(lever)
+    if not kt:
+        return Check(f"Flaps {flaps} · {label} - · {ias_part}", None)
+    ok = True if ias is not None and ias <= kt else None
+    return Check(f"Flaps {flaps} · {label} {kt:.0f}kt · {ias_part}", ok)
 
 
 def check_qnh(metar, baro_inhg: float | None, std: bool | None, std_ok: bool) -> Check:
@@ -528,6 +554,14 @@ def plan_check(
         )
     if name == "autobrake":
         return check_autobrake(arrival_landing(plan, generator, in_use()), sim_autobrake(plan))
+    if name == "approach_flaps":
+        return approach_flaps(
+            flap_detent(plan.dref_value(FLAP_LEVER_DREF)),
+            plan.dref_value(GREEN_DOT_DREF),
+            plan.dref_value(S_SPEED_DREF),
+            plan.dref_value(F_SPEED_DREF),
+            plan.dref_value(IAS_DREF),
+        )
     if name in SIM_SPEEDS:
         label, dref, shown_in, minimum = SIM_SPEEDS[name]
         return show_speed(

@@ -10,6 +10,7 @@
 #           flaps, initial_alt, departure_icing, arrival_icing, autobrake,
 #           departure_qnh, arrival_qnh, landing_flaps and departure are built;
 #           s_speed and f_speed show the PFD speed from the sim alone;
+#           approach_flaps the green dot, S or F speed for the next setting;
 #           speeds, vr and arrival show the plan's alone; squawk the sim's;
 #           above_10000 and below_10000 hint the altitude to switch at;
 #           takeoff_thrust and climb_thrust check the thrust lever detent
@@ -334,7 +335,8 @@
       result: REPORTED TO ATC
     - item: FLAPS
       result: "1, THEN 2 AT G/S"
-      plan: f_speed
+      plan: approach_flaps
+      sense: { dref: "AirbusFBW/FlapLeverRatio", ge: 0.5 }
 
 - name: LANDING
   phase: landing
