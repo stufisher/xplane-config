@@ -157,10 +157,9 @@ def _summary(planned: PlannedLanding, ldg_flap_3: bool) -> str:
     if planned.oat_c is not None:
         lines.append((f"OAT {planned.oat_c:.0f}°C", INK))
     mode = planned.brake.mode
-    lines.append(
-        (f"AUTO BRK [{mode}]" if mode else "Too long for LO or MED", BRAKE_COLOURS[mode])
-    )
     margin = planned.runway.length_ft - planned.brake.needed_ft
+    short = f"Too short for LO/MED ({-margin:,.0f}ft)"
+    lines.append((f"AUTO BRK [{mode}]" if mode else short, BRAKE_COLOURS[mode]))
     if mode:
         lines.append((f"Margin {margin:,.0f} ft", MUTED))
     y = SUMMARY_Y

@@ -2,10 +2,18 @@ from typing import TYPE_CHECKING, Callable
 
 from nicegui import ui
 
+from ..checklist.checks import arrival_landing
 from ..core.plan import Plan
 from ..core.weather import metar_wind
 from ..planner.generate import Generator
-from ..planner.generate_view import CHANGE_COLOUR, approach_colour, approach_tip, wind_tip
+from ..planner.generate_view import (
+    BRAKE_COLOURS,
+    CHANGE_COLOUR,
+    approach_colour,
+    approach_tip,
+    landing_text,
+    wind_tip,
+)
 from ..ui.style import DIVERT_COLOUR, OVERRIDE_COLOUR
 from ..ui.text import arrival_fields, plan_detail
 
@@ -48,6 +56,8 @@ class RouteLines:
         self._app = None
         self._app_tip = None
         self._des_rwy = None
+        self._brake = None
+        self._brake_tip = None
         self._arr_end = None
         self._arr_changed = None
         self._arr_changed_tip = None
@@ -108,6 +118,12 @@ class RouteLines:
                     .classes("cursor-pointer underline")
                     .on("click", self._on_arrival)
                 )
+                # Autobrake the landing calc suggests for the runway
+                self._brake = ui.label("")
+                with self._brake:
+                    self._brake_tip = ui.tooltip("").style(
+                        "white-space: pre-line; font-size: 0.85rem"
+                    )
                 self._arr_end = ui.label("")
                 # Marks an arrival changed in the landing popup
                 self._arr_changed = ui.label("↻").style(
@@ -183,6 +199,7 @@ class RouteLines:
             self._des_rwy.style(f"color: {CHANGE_COLOUR}").classes("font-bold")
         else:
             self._des_rwy.style("color: inherit").classes(remove="font-bold")
+        self._update_brake(plan)
         planned = self._plan.current
         changed = not self._divert_target() and arrival_fields(plan) != arrival_fields(planned)
         self._arr_changed.set_visibility(changed)
@@ -192,6 +209,19 @@ class RouteLines:
                 f"Changed for the weather, in plan only\nPlanned: {start} {app} · {rwy}"
             )
 
+    def _update_brake(self, plan):
+        """Suggested autobrake for the arrival runway, blank without a
+        landing calc"""
+        landing = arrival_landing(self._plan, self._generator, plan)
+        if landing is None:
+            self._brake.set_text("")
+            self._brake_tip.set_text("")
+            return
+        text, tip = landing_text(landing)
+        self._brake.set_text(text)
+        self._brake.style(f"color: {BRAKE_COLOURS[landing.brake.mode]}")
+        self._brake_tip.set_text(tip)
+
     def _show_no_arrival(self):
         """A local flight, until it diverts somewhere"""
         self._arr.set_text("ARR no destination")
@@ -199,5 +229,7 @@ class RouteLines:
         self._app.set_text("")
         self._app_tip.set_text("")
         self._des_rwy.set_text("")
+        self._brake.set_text("")
+        self._brake_tip.set_text("")
         self._arr_end.set_text("")
         self._arr_changed.set_visibility(False)
