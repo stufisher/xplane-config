@@ -17,7 +17,7 @@ DREFs are subscribed and updated via the UDP protocol. An intermediate python sc
 
 ## Plan UI
 
-![plan_ui](plan/plan.png)
+![plan_ui](plan/docs/screenshots/main.png)
 
 A web ui to manage flight plans, program the MCDU, and monitor flights.
 
