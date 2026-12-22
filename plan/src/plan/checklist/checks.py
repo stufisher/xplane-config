@@ -266,15 +266,27 @@ def check_qnh(metar, baro_inhg: float | None, std: bool | None, std_ok: bool) ->
     return Check(text, abs(round(baro_inhg * INHG_TO_HPA) - round(qnh)) <= QNH_TOLERANCE_HPA)
 
 
-def takeoff_speeds(takeoff, name: str) -> Check:
-    """The takeoff calc's speeds for reference; no dataref reads back what the
-    MCDU holds. "speeds" shows them all, "vr" only VR"""
+def takeoff_speeds(takeoff, sent, name: str) -> Check:
+    """The takeoff calc's speeds. "speeds" shows them all against the calc last
+    sent to the MCDU, as what the MCDU holds isn't read back; "vr" shows only
+    VR, for reference"""
     if takeoff is None:
         return Check("T.O calc -", None)
     if name == "vr":
         return Check(f"T.O calc VR {takeoff.vr}", None)
     flex = f"FLEX {takeoff.flex}" if takeoff.flex else "TOGA"
-    return Check(f"T.O calc V1 {takeoff.v1} · VR {takeoff.vr} · V2 {takeoff.v2} · {flex}", None)
+    text = f"T.O calc V1 {takeoff.v1} · VR {takeoff.vr} · V2 {takeoff.v2} · {flex}"
+    if takeoff.invalid:
+        return Check(f"{text} · invalid", None)
+    if sent is None:
+        return Check(f"{text} · not sent", None)
+
+    def entered(t):
+        return t.v1, t.vr, t.v2, t.flex
+
+    if entered(sent) != entered(takeoff):
+        return Check(f"{text} · resend to MCDU", False)
+    return Check(f"{text} · sent to MCDU", True)
 
 
 def check_departure(runway: str | None, sid: str | None, on_runway: str | None) -> Check:
@@ -531,7 +543,7 @@ def plan_check(
     if name == "landing_flaps":
         return check_landing_flaps(plan.landing_conf, flap_detent(plan.dref_value(FLAP_LEVER_DREF)))
     if name in ("speeds", "vr"):
-        return takeoff_speeds(plan.takeoff, name)
+        return takeoff_speeds(plan.takeoff, plan.takeoff_sent, name)
     if name == "flaps":
         takeoff = plan.takeoff
         return check_flaps(

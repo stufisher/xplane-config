@@ -455,6 +455,7 @@ class UI:
         await self._plan.load_plan(value)
         # The landed flight takes the checklist before it's unticked
         self._flight_log.new_plan()
+        self._plan.takeoff_sent = None
         self._checklist.reset()
         self._controls.spinner.set_visibility(False)
         self._weather.update()
@@ -505,6 +506,7 @@ class UI:
         if new_flight:
             self._takeoff.reset_wet()
             self._flight_log.new_plan()
+            self._plan.takeoff_sent = None
             self._checklist.reset()
         self._show_local_option()
         self._controls.route.value = ""

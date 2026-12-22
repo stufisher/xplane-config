@@ -82,6 +82,9 @@ class Plan:
         self._to = TOCalculator(self.loading.values, apt, self.weather.sim)
         # Latest takeoff calculation, None until PERF has been calculated
         self.takeoff: FlexVSpeeds | None = None
+        # Takeoff calculation last written into the MCDU, None until every key
+        # press of it was accepted
+        self.takeoff_sent: FlexVSpeeds | None = None
 
         # Subscribed for other features, e.g. the checklist's conditions
         self._extra_drefs: list[str] = []
@@ -431,6 +434,7 @@ class Plan:
         plan's when not given, and write it into the MCDU PERF page"""
         plan = plan or self._plan
         logger.info("MCDU: Setting PERF")
+        self.takeoff_sent = None
         flex_vspeeds = await self.calc_takeoff(
             plan.ADEP, plan.DEPRWY, to_flaps, runway_condition, packs, anti_ice
         )
@@ -455,12 +459,12 @@ class Plan:
             logger.info(
                 f"TO Params: Required runway {flex_vspeeds.requiredRunway}ft (available {flex_vspeeds.availRunway}ft)"
             )
-        await self._rest.press_button("PERF")
-        await self._rest.write_scratchpad(f"{to_flaps}/{trim}")
-        await self._rest.press_button("3R")
+        accepted = await self._rest.press_button("PERF")
+        accepted &= await self._rest.write_scratchpad(f"{to_flaps}/{trim}")
+        accepted &= await self._rest.press_button("3R")
         if flex_vspeeds.flex:
-            await self._rest.write_scratchpad(str(flex_vspeeds.flex))
-            await self._rest.press_button("4R")
+            accepted &= await self._rest.write_scratchpad(str(flex_vspeeds.flex))
+            accepted &= await self._rest.press_button("4R")
 
         # V1, VR and V2 sit on the left of the PERF TAKE OFF page
         for lsk, speed in (
@@ -468,8 +472,12 @@ class Plan:
             ("2L", flex_vspeeds.vr),
             ("3L", flex_vspeeds.v2),
         ):
-            await self._rest.write_scratchpad(str(speed))
-            await self._rest.press_button(lsk)
+            accepted &= await self._rest.write_scratchpad(str(speed))
+            accepted &= await self._rest.press_button(lsk)
+        if accepted:
+            self.takeoff_sent = flex_vspeeds
+        else:
+            logger.warning("MCDU: PERF not fully entered, check the speeds")
 
     async def mcdu_fpln(self):
         await self._rest.press_button("FPLN")
