@@ -61,6 +61,7 @@
     - item: SQUAWK
       result: SET AS CLEARED
       plan: squawk
+      sense: { dref: "sim/cockpit/radios/transponder_code", changed: true }
     - item: T.O RWY & SID
       result: AS CLEARED, MCDU UPDATED
       plan: departure

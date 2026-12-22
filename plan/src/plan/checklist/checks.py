@@ -40,7 +40,7 @@ INHG_TO_HPA = 33.864
 # can lag ATIS
 QNH_TOLERANCE_HPA = 1
 # Transponder code, as the deck's XPDR keys read it
-SQUAWK_DREF = "sim/cockpit/radios/transponder_code,0"
+SQUAWK_DREF = "sim/cockpit/radios/transponder_code,2"
 # Seat belts and landing lights go off above this in the climb, on below it in
 # the descent
 LIGHTS_ALT_FT = 10_000
