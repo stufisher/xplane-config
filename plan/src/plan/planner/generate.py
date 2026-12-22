@@ -551,16 +551,20 @@ class Generator:
         """IATA code from OpenFlights alone, '' when it has none"""
         return self._places.lookup(icao).iata or ""
 
-    def _pool(self, scheduled_only, small=False):
+    def _pool(self, scheduled_only, small=False, major=False):
         if small:
-            return self._small_candidates if scheduled_only else self._small_plannable
-        return self._candidates if scheduled_only else self._plannable
+            pool = self._small_candidates if scheduled_only else self._small_plannable
+        else:
+            pool = self._candidates if scheduled_only else self._plannable
+        if major:
+            return [i for i in pool if self._airports[i].get("type") == "large_airport"]
+        return pool
 
-    def airport_choices(self, scheduled_only=True, small=False):
+    def airport_choices(self, scheduled_only=True, small=False, major=False):
         """ICAO -> "City IATA (ICAO) name" for every plannable airport, by label;
-        small adds small airfields"""
+        small adds small airfields, major keeps only large airports"""
         choices = {}
-        for icao in self._pool(scheduled_only, small):
+        for icao in self._pool(scheduled_only, small, major):
             iata, city = self.board(icao)
             name = self._airports[icao].get("airport", "")
             label = " ".join(part for part in (city, iata) if part)
@@ -589,9 +593,11 @@ class Generator:
         only=None,
         scheduled_only=True,
         small=False,
+        major=False,
     ):
         """Airports within the block time range, shortest first; with only,
-        just that airport whatever its block time; small adds small airfields"""
+        just that airport whatever its block time; small adds small airfields,
+        major keeps only large airports"""
         info = self._airports.get(adep)
         if info is None:
             raise KeyError(f"Unknown airport {adep}")
@@ -602,7 +608,7 @@ class Generator:
         for head in plan_headers(self._paths.fms_plans):
             known.update(head.get(k) for k in ("ADEP", "ADES"))
         found = []
-        for icao in [only] if only else self._pool(scheduled_only, small):
+        for icao in [only] if only else self._pool(scheduled_only, small, major):
             if icao == adep:
                 continue
             other = self._airports[icao]
