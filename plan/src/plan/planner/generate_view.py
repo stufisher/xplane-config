@@ -601,6 +601,8 @@ class PlannerDialog:
             self._scheduled_only.tooltip("Only airports with scheduled airline service")
             self._small = ui.checkbox("Small airfields", on_change=self._filter_changed)
             self._small.tooltip("Also offer small airfields with procedures in the sim")
+            self._major = ui.checkbox("Major airports", on_change=self._filter_changed)
+            self._major.tooltip("Only large airports as destinations")
 
         # The map spans the table and the plan options beside it
         with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
@@ -687,10 +689,11 @@ class PlannerDialog:
             self._clear_generated()
 
     async def _filter_changed(self):
-        choices = self._generator.airport_choices(
-            self._scheduled_only.value, small=self._small.value
-        )
-        for select in (self._departure, self._arrival):
+        # Major limits destinations only, any airport can be departed from
+        for select, major in ((self._departure, False), (self._arrival, self._major.value)):
+            choices = self._generator.airport_choices(
+                self._scheduled_only.value, small=self._small.value, major=major
+            )
             value = select.value if select.value in choices else None
             select.set_options(choices, value=value)
 
@@ -759,6 +762,7 @@ class PlannerDialog:
                 only=ades,
                 scheduled_only=self._scheduled_only.value,
                 small=self._small.value,
+                major=self._major.value,
             )
             return found, [self._challenge(d.icao) for d in found]
 

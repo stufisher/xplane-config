@@ -621,6 +621,20 @@ class FlightStore:
         ).fetchall()
         return [TrackPoint(*row) for row in rows]
 
+    def crop_track(self, flight_id: int, first: int, last: int):
+        """Keep only the flight's track points first to last, inclusive
+        indices into track()"""
+        ids = [row[0] for row in self._db.execute(
+            "SELECT id FROM track_points WHERE flight_id = ? ORDER BY id", (flight_id,)
+        )]
+        if not 0 <= first <= last < len(ids):
+            raise ValueError(f"no track points {first} to {last} of {len(ids)}")
+        self._db.execute(
+            "DELETE FROM track_points WHERE flight_id = ? AND (id < ? OR id > ?)",
+            (flight_id, ids[first], ids[last]),
+        )
+        self._db.commit()
+
     def count(self, find: ListFilter | None = None) -> int:
         """Flights, or those find matches"""
         where, params = _where(find)

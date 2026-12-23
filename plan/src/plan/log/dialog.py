@@ -503,7 +503,7 @@ class FlightLogDialog:
                 if self._replay and self._store.has_landing(flight.id)
                 else None
             )
-            _flight_body(flight, self._store, self._board, replay, dialog)
+            _flight_body(flight, self._store, self._board, replay, dialog, editable=True)
 
             def delete():
                 self._store.delete(flight.id)
@@ -528,10 +528,12 @@ class FlightLogDialog:
 TABS = ("overview", "fuel", "landing", "checklist")
 
 
-def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=None, tab=None, on_tab=None):
+def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=None, tab=None, on_tab=None,
+                 editable=False):
     """A flight's header, tiles and tabs; replay opens its landing replay,
     None without one, and dialog, when given, gets a close button. tab, one
-    of TABS, is shown first, and on_tab gets the name of each tab picked."""
+    of TABS, is shown first, and on_tab gets the name of each tab picked.
+    editable: the track can be cropped from its chart."""
     _header(flight, board, dialog)
     # Filled once the tabs the tiles turn to exist
     tiles = ui.row().classes("flight-tiles w-full no-wrap gap-2")
@@ -544,7 +546,7 @@ def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=
     first = tab if tab in TABS else "overview"
     with ui.tab_panels(tabs, value=first).classes("w-full").style("min-height: 520px"):
         with ui.tab_panel(overview).classes("p-0 gap-2"):
-            _overview(flight, store.track(flight.id))
+            _overview(flight, store, editable)
         with ui.tab_panel(fuel).classes("p-0"):
             _fuel_and_load(flight)
         with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
@@ -973,24 +975,118 @@ def _card(title: str):
     return card
 
 
-def _overview(flight: Flight, track: list[TrackPoint]):
+def _overview(flight: Flight, store: FlightStore, editable=False):
     """The track on a map beside its altitude, fuel and speed profile;
-    review pages stack them, by the flight-overview class"""
-    if len(track) < 2:
-        ui.label("No track recorded").classes("text-grey-6")
-        return
-    with ui.row().classes("flight-overview w-full no-wrap gap-2 items-stretch"):
-        track_map = RouteMap()
-        track_map.leaflet.classes("flex-1").style("min-height: 420px")
-        track_map.show(_track_segments(flight, track))
-        with ui.column().classes("flex-1 gap-0"):
-            chart = _profile_chart(track)
-    _link_hover(track_map, chart, track)
+    review pages stack them, by the flight-overview class. editable: an
+    Edit button lets a range picked on the chart be kept, cropping the
+    track to it."""
+
+    @ui.refreshable
+    def body():
+        track = store.track(flight.id)
+        if len(track) < 2:
+            ui.label("No track recorded").classes("text-grey-6")
+            return
+        with ui.row().classes("flight-overview w-full no-wrap gap-2 items-stretch"):
+            track_map = RouteMap()
+            track_map.leaflet.classes("flex-1").style("min-height: 420px")
+            track_map.show(_track_segments(flight, track))
+            with ui.column().classes("flex-1 gap-0"):
+                # Above the chart, filled once the chart exists
+                bar = ui.row().classes("w-full items-center no-wrap gap-2") if editable else None
+                chart = _profile_chart(track, brush=editable)
+        if bar:
+            with bar:
+                _crop_bar(flight, store, track, chart, body.refresh)
+        _link_hover(track_map, chart, track)
+
+    body()
     _rows([
         ("Max altitude / GS", f"{_v(flight.max_alt_ft, '{:,.0f} ft')} / {_v(flight.max_gs_kt, '{:.0f} kt')}"),
         ("Go-arounds", _v(flight.go_arounds)),
         ("Engine anti-ice", _flag(flight.anti_ice, "used", "not used")),
     ])
+
+
+def _crop_bar(flight: Flight, store: FlightStore, track: list[TrackPoint], chart: ui.echart, cropped):
+    """Edit, then a range dragged across the profile chart and Save, which
+    after a confirm drops the track points outside it; cropped is called
+    once they are gone"""
+    minutes = _minutes(track)
+    picked = {"range": None}
+
+    def kept() -> tuple[int, int] | None:
+        """(first, last) indices of the points in the picked range, None when
+        it holds fewer than two"""
+        if not picked["range"]:
+            return None
+        lo, hi = picked["range"]
+        inside = [i for i, m in enumerate(minutes) if lo <= m <= hi]
+        return (inside[0], inside[-1]) if len(inside) >= 2 else None
+
+    def show():
+        span = kept()
+        if span:
+            first, last = span
+            status.set_text(
+                f"Keep {minutes[first]:.1f}-{minutes[last]:.1f} min, "
+                f"{last - first + 1} of {len(track)} log rows"
+            )
+        else:
+            status.set_text("Drag across the chart to pick the part to keep")
+        save.set_enabled(span is not None)
+
+    def brushed(e):
+        areas = (e.args or {}).get("areas") or []
+        coords = areas[0].get("coordRange") if areas else None
+        picked["range"] = sorted(coords) if coords and len(coords) == 2 else None
+        show()
+
+    def editing(on: bool):
+        edit.set_visibility(not on)
+        for element in (status, save, cancel):
+            element.set_visibility(on)
+        picked["range"] = None
+        # The brush takes the pointer while editing; clearing it ends a pick
+        chart.run_chart_method("dispatchAction", {"type": "brush", "areas": []})
+        chart.run_chart_method(
+            "dispatchAction",
+            {"type": "takeGlobalCursor", "key": "brush",
+             "brushOption": {"brushType": "lineX" if on else False, "brushMode": "single"}},
+        )
+        show()
+
+    def confirm():
+        span = kept()
+        if not span:
+            return
+        first, last = span
+        dropped = len(track) - (last - first + 1)
+        with ui.dialog() as sure, ui.card():
+            ui.label(f"Crop the log to {minutes[first]:.1f}-{minutes[last]:.1f} min?").classes("text-subtitle1")
+            ui.label(f"{dropped} log row{'s' if dropped != 1 else ''} outside this range will be deleted.").classes(
+                "text-grey-6"
+            )
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=sure.close).props("flat")
+                ui.button("Crop", on_click=lambda: crop(sure, first, last)).props("color=negative")
+        sure.on("hide", sure.delete)
+        sure.open()
+
+    def crop(sure, first, last):
+        store.crop_track(flight.id, first, last)
+        sure.close()
+        cropped()
+
+    ui.space()
+    status = ui.label().classes("text-grey-6")
+    save = ui.button("Save", icon="save", on_click=confirm).props("flat dense no-caps")
+    cancel = ui.button("Cancel", on_click=lambda: editing(False)).props("flat dense no-caps")
+    edit = ui.button("Edit", icon="content_cut", on_click=lambda: editing(True)).props("flat dense no-caps")
+    edit.tooltip("Crop the log to a time range")
+    for element in (status, save, cancel):
+        element.set_visibility(False)
+    chart.on("chart:brushEnd", brushed)
 
 
 def _fuel_and_load(flight: Flight):
@@ -1254,11 +1350,12 @@ AXIS_COLOUR = "#9e9e9e"
 GRID_COLOUR = "rgba(255, 255, 255, 0.08)"
 
 
-def _profile_chart(track: list[TrackPoint]):
+def _profile_chart(track: list[TrackPoint], brush=False):
     """Altitude, speeds and fuel on board against minutes since the first
     sample, on one chart: altitude on the left axis, speeds and fuel on the
     right, each axis in its series' colour; fuel and IAS only when the track
-    has them"""
+    has them. brush: a range of minutes can be picked once the brush takes
+    the cursor."""
     minutes = _minutes(track)
 
     def column(name, scale=1.0):
@@ -1309,7 +1406,7 @@ def _profile_chart(track: list[TrackPoint]):
         y_axes.append(axis("t", FUEL_COLOUR, "right", offset=48))
         series.append(line("FOB", column("fob_kg", 0.001), FUEL_COLOUR, 2))
         right += 48
-    return ui.echart({
+    options = {
         "backgroundColor": "transparent",
         "animation": False,
         "grid": {"left": 56, "right": right, "top": 36, "bottom": 28},
@@ -1328,4 +1425,12 @@ def _profile_chart(track: list[TrackPoint]):
         },
         "yAxis": y_axes,
         "series": series,
-    }).style("width: 100%; height: 420px")
+    }
+    if brush:
+        # Its coordRange is in minutes on the x axis
+        options["brush"] = {
+            "xAxisIndex": 0, "brushType": "lineX", "brushMode": "single", "transformable": True,
+            "throttleType": "debounce", "outOfBrush": {"colorAlpha": 0.3},
+            "brushStyle": {"color": "rgba(255, 255, 255, 0.08)", "borderColor": AXIS_COLOUR, "borderWidth": 1},
+        }
+    return ui.echart(options).style("width: 100%; height: 420px")

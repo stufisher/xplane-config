@@ -374,36 +374,33 @@ class REST:
             return [self._dref_cache.get(d) for d in dref]
         return self._dref_cache.get(dref)
 
-    async def clear_scratchpad(self):
+    async def clear_scratchpad(self) -> bool:
+        """True when every key press was accepted"""
         current = await self.get_dataref("AirbusFBW/MCDU1spw")
         if current is None:
             logger.warning("Could not read the MCDU scratchpad")
-            return
+            return False
+        accepted = True
         for _ in range(len(current)):
-            await self.execute_command(BUTTON_MAP["CLR"])
+            accepted &= bool(await self.execute_command(BUTTON_MAP["CLR"]))
+        return accepted
 
-    async def write_scratchpad(self, text: str):
-        await self.clear_scratchpad()
+    async def write_scratchpad(self, text: str) -> bool:
+        """True when every key press was accepted"""
+        accepted = await self.clear_scratchpad()
         for char in text:
-            if char in CHARACTER_MAP:
-                await self.execute_command(CHARACTER_MAP[char])
-            else:
-                await self.execute_command(CHARACTER_MAP["KEY"] + char)
+            command = CHARACTER_MAP.get(char, CHARACTER_MAP["KEY"] + char)
+            accepted &= bool(await self.execute_command(command))
+        return accepted
 
-    async def press_button(self, button: str):
-        if button in LRMAP:
-            await self.execute_command(LRMAP[button])
-            return
-
-        if button in NAV_MAP:
-            await self.execute_command(NAV_MAP[button])
-            return
-
-        if button in BUTTON_MAP:
-            await self.execute_command(BUTTON_MAP[button])
-            return
+    async def press_button(self, button: str) -> bool:
+        """True when the press was accepted"""
+        for buttons in (LRMAP, NAV_MAP, BUTTON_MAP):
+            if button in buttons:
+                return bool(await self.execute_command(buttons[button]))
 
         logger.warning(f"Could not find button `{button}`")
+        return False
 
     async def read_display(self, color="b"):
         lines = []
