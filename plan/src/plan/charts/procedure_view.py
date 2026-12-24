@@ -159,12 +159,15 @@ def _segments(legs: list[Leg], start, variation, stub_nm):
 
 # Furthest an intercept is drawn from where its leg starts, nm
 INTERCEPT_MAX_NM = 60
+# An intercept this little past the fix, nm, is at the fix: courses are coded
+# too coarsely to tell
+AT_FIX_NM = 0.5
 
 
 def _intercept(start, bearing, following: Leg | None, variation):
     """Where a leg flown from start on a true bearing meets the following CF
-    leg's course into its fix, ahead of start and before the fix; None when
-    it doesn't"""
+    leg's course into its fix, ahead of start and no later than the fix; None
+    when it doesn't"""
     if (
         following is None
         or following.path != "CF"
@@ -185,8 +188,10 @@ def _intercept(start, bearing, following: Leg | None, variation):
     # start + t * u = fix + s * v
     t = (vx * qy - vy * qx) / det
     s = (ux * qy - uy * qx) / det
-    if not 0 < t <= INTERCEPT_MAX_NM or s >= 0:
+    if not 0 < t <= INTERCEPT_MAX_NM or s >= AT_FIX_NM:
         return None
+    if s >= 0:
+        return following.lat, following.lon
     return _destination(start, bearing, t)
 
 
