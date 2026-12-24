@@ -680,6 +680,21 @@ class Generator:
         pa, pb = self._airports[a], self._airports[b]
         return nm((pa["latitude"], pa["longitude"]), (pb["latitude"], pb["longitude"]))
 
+    def _better_runway(self, icao, runway, wind, arrival):
+        """(airport, the runway to use instead, tailwind on runway in kt) when
+        wind of MIN_WIND_KT or more gives runway a tailwind and another suits
+        it better, else None"""
+        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+            return None
+        tail = -self._headwind(icao, runway, wind)
+        if tail <= 0:
+            return None
+        apt = self._procedures(icao)
+        best = self._pick_runway(apt, arrival, wind) if apt else None
+        if not best or best == runway or self._headwind(icao, best, wind) <= -tail:
+            return None
+        return apt, best, tail
+
     def runway_change(self, icao, runway, star, star_trans, wind, route=()):
         """RunwayChange when wind of MIN_WIND_KT or more gives the planned
         arrival runway a tailwind and another runway suits it better, else None.
@@ -687,15 +702,10 @@ class Generator:
         The proposed STAR is the planned one to the new runway, else one from
         the same entry fix, else one entered at a fix on route (names of the
         plan's waypoints), the last such fix preferred."""
-        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+        better = self._better_runway(icao, runway, wind, arrival=True)
+        if better is None:
             return None
-        tail = -self._headwind(icao, runway, wind)
-        if tail <= 0:
-            return None
-        apt = self._procedures(icao)
-        best = self._pick_runway(apt, arrival=True, wind=wind) if apt else None
-        if not best or best == runway or self._headwind(icao, best, wind) <= -tail:
-            return None
+        apt, best, tail = better
         apps = apt.approaches(best)
         approach = apps[0][1] if apps else None
         new_star, new_trans = self.star_for(icao, runway, best, star, star_trans, route)
@@ -737,15 +747,10 @@ class Generator:
         """DepartureChange when wind of MIN_WIND_KT or more gives the planned
         departure runway a tailwind and another runway suits it better, else
         None"""
-        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+        better = self._better_runway(icao, runway, wind, arrival=False)
+        if better is None:
             return None
-        tail = -self._headwind(icao, runway, wind)
-        if tail <= 0:
-            return None
-        apt = self._procedures(icao)
-        best = self._pick_runway(apt, arrival=False, wind=wind) if apt else None
-        if not best or best == runway or self._headwind(icao, best, wind) <= -tail:
-            return None
+        _, best, tail = better
         new_sid, new_trans = self.sid_for(icao, best, sid, sid_trans)
         return DepartureChange(best, new_sid, new_trans, tail)
 
