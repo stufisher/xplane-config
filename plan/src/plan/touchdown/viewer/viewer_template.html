@@ -1021,7 +1021,7 @@ function grade(name, st, ph) {
         return st.g <= LIM.gOk ? "ok" : st.g <= LIM.gHard ? "warn" : "bad";
       return null;
     case "flap":
-      return flying(ph) ? (Math.round(st.flap) >= 3 ? "ok" : "bad") : null;
+      return flying(ph) ? (Math.round(st.flap) === (DATA.landing_conf === "3" ? 3 : 4) ? "ok" : "bad") : null;
     case "thrust": {
       // From first contact: forward thrust above idle is wrong, reverse right,
       // max reverse below 70 kt too much

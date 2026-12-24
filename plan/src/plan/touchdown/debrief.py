@@ -7,18 +7,26 @@ faults across landings."""
 import math
 from decimal import ROUND_HALF_UP, Decimal
 
+from ..approach.gate import MAX_BANK_DEG, MAX_SINK_FPM, VAPP_ABOVE_KT, VAPP_BELOW_KT, Gate
+from ..approach.gate import checks as gate_checks
+
 FT = 0.3048
 D2R = math.pi / 180
 
-# Targets, under the viewer's names as it grades its HUD with them too
+# Targets, under the viewer's names as it grades its HUD with them too; the
+# approach's are the stabilised gates'
 LIMITS = {
-    "gateFt": 1000, "flareFt": 50, "iasLo": -5, "iasHi": 10, "iasNear": 5,
-    "sinkGate": 1000, "sinkOk": 360, "sinkHard": 600,
-    "pitchLo": 3, "pitchHi": 9, "tailstrike": 11.7, "bank": 7,
+    "gateFt": 1000, "flareFt": 50, "iasLo": -VAPP_BELOW_KT, "iasHi": VAPP_ABOVE_KT, "iasNear": 5,
+    "sinkGate": MAX_SINK_FPM, "sinkOk": 360, "sinkHard": 600,
+    "pitchLo": 3, "pitchHi": 9, "tailstrike": 11.7, "bank": MAX_BANK_DEG,
     "gOk": 2.0, "gHard": 2.6, "gAfterTdS": 5, "maxRevKt": 70,
 }
 L = LIMITS
-FLAP_NAMES = ["0", "1", "2", "3", "FULL"]
+# The gates' checks by the fault each finds
+GATE_FAULTS = {
+    "Speed": "speed", "Sink": "sink", "Bank": "bank", "Flaps": "flap", "Gear": "gear",
+    "Glide path": "glideslope", "Localizer": "localizer",
+}
 RANK = {"ok": 0, "warn": 1, "bad": 2}
 
 # Each fault as the landings review names it
@@ -26,9 +34,10 @@ FAULTS = {
     "speed": "Speed outside Vapp −5/+10 kt",
     "sink": "Sink rate over 1000 fpm",
     "bank": "Bank over 7°",
-    "flap": "Not in landing flap",
+    "flap": "Not in the planned landing flap",
     "gear": "Gear not down",
     "glideslope": "Glideslope beyond 1 dot",
+    "localizer": "Localizer beyond 0.25 dot",
     "flared high": "Flare started above 40 ft",
     "flared late": "Flare started below 20 ft",
     "nose hardly up": "Nose hardly came up in the flare",
@@ -95,6 +104,8 @@ class _Landing:
         self.ias, self.gs, self.vs, self.g = col("ias_kt"), col("gs_kt"), col("vs_fpm"), col("g")
         self.thr1, self.thr2, self.flap = col("thr1"), col("thr2"), col("flap")
         self.gs_dev = [s.get("gs_dev_dots") for s in self.s]
+        self.loc_dev = [s.get("loc_dev_dots") for s in self.s]
+        self.gear_lever = [s.get("gear_lever") for s in self.s]
         gears = range(len(self.gear))
         self.strut = [[s["strut_m"][k] for s in self.s] for k in gears]
         self.gnd = [[s["on_ground"][k] for s in self.s] for k in gears]
@@ -198,10 +209,6 @@ def _grade(name, st, ph, vapp) -> str | None:
                 return "ok"
             return "warn" if p < L["tailstrike"] else "bad"
         return "bad" if ph and p >= L["tailstrike"] else None
-    if name == "bank":
-        return ("ok" if abs(st["bank"]) <= L["bank"] else "bad") if flying else None
-    if name == "flap":
-        return ("ok" if js_round(st["flap"]) >= 3 else "bad") if flying else None
     return None
 
 
@@ -233,25 +240,28 @@ def debrief(data: dict) -> dict:
             item(key, t0, f"{ft} ft gate", None, "not recorded", "", "The recording starts below this height.")
             continue
         st = a.state(ev["t"])
-        down = all(v >= 2 for v in st["gear_ind"])
-        checks = [
-            ("speed", _grade("ias", st, "approach", vapp),
-             f"IAS {fmt(st['ias'])} ({signed(st['ias'] - vapp)})" if vapp is not None else f"IAS {fmt(st['ias'])}"),
-            ("sink", _grade("vs", st, "approach", vapp), f"{fmt(-st['vs'])} fpm"),
-            ("bank", _grade("bank", st, "approach", vapp), f"bank {fmt(abs(st['bank']), 1)}°"),
-            ("flap", _grade("flap", st, "approach", vapp),
-             f"flap {FLAP_NAMES[js_round(min(4, max(0, st['flap'])))]}"),
-            ("gear", "ok" if down else "bad", "gear down" if down else "gear not down"),
+        lever = a.gear_lever[st["i"]]
+        ils = data.get("ils")
+        found = gate_checks(Gate(
+            approach=1, gate_ft=ft, landing_conf=data.get("landing_conf"),
+            ias_kt=st["ias"], vapp_kt=vapp, vs_fpm=st["vs"], flap_lever=st["flap"] / 4,
+            gear_down=all(v >= 2 for v in st["gear_ind"]),
+            gear_lever_down=None if lever is None else lever != 0,
+            bank_deg=st["bank"],
+            gs_dev_dots=a.gs_dev[st["i"]] if ils else None,
+            loc_dev_dots=a.loc_dev[st["i"]] if ils else None,
+        ))
+        failed = [GATE_FAULTS[c.name] for c in found if c.ok is False]
+        has_dev = any(c.name == "Glide path" and c.ok is not None for c in found)
+        # A speed only just outside is amber, as on the HUD
+        grades = [
+            _grade("ias", st, "approach", vapp) if fault == "speed" else "bad" for fault in failed
         ]
-        dev = a.gs_dev[st["i"]]
-        has_dev = dev is not None and math.isfinite(dev)
-        if has_dev:
-            checks.append(("glideslope", "ok" if abs(dev) <= 1 else "bad", f"G/S {signed(dev, 1)} dot"))
-        failed = [c[0] for c in checks if c[1] and c[1] != "ok"]
         item(
-            key, ev["t"], f"{ft} ft gate", worst(c[1] for c in checks), ", ".join(c[2] for c in checks),
-            "Vapp −5/+10 kt, sink ≤ 1000 fpm, bank ≤ 7°, landing flap, gear down"
-            + (", G/S within 1 dot" if has_dev else ""),
+            key, ev["t"], f"{ft} ft gate", worst(grades),
+            ", ".join(f"{c.name.lower()} {c.value}" for c in found if c.value != "-"),
+            "Vapp −5/+10 kt, sink ≤ 1000 fpm, bank ≤ 7°, planned landing flap, gear down"
+            + (", G/S within 1 dot, LOC within 0.25 dot" if has_dev else ""),
             f"Not stable ({', '.join(failed)}). {'In IMC' if ft == 1000 else 'Below 500 ft'} that calls for a go-around."
             if failed else "Stable.",
             faults=failed,

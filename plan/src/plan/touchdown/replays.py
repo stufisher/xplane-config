@@ -95,7 +95,10 @@ class Replays:
         wind = None
         if touchdown and touchdown.wind_head_kt is not None:
             wind = (touchdown.wind_head_kt, touchdown.wind_cross_kt)
-        data = replay_data(self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind, terrain)
+        data = replay_data(
+            self._paths, found[1], icaos, touchdown.vapp if touchdown else None, wind, terrain,
+            landing_conf=flight.landing_conf, ils=(flight.approach or "").startswith("I"),
+        )
         if data is None:
             return "This landing was on no runway the app knows"
         if touchdown:
