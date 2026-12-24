@@ -114,7 +114,9 @@ def _segments(legs: list[Leg], start, variation, stub_nm):
         elif leg.path in STUB_PATHS:
             base = here if leg.path in ("FA", "FM") and here else position
             if here and leg.path in ("FA", "FM"):
-                fixes.append((here, leg))
+                # The altitude is where the climb ends, not at its fix
+                at_fix = replace(leg, alt_kind="", alt1=None, alt2=None) if leg.path == "FA" else leg
+                fixes.append((here, at_fix))
             turn = _climb_turn(base, legs[i : i + 3], variation)
             if turn is not None:
                 segments.append((base, turn, leg, "climb"))
