@@ -1,6 +1,6 @@
 """SVG SID and STAR chart: briefing strip, plan view of every transition
-with each fix's constraints beside it, and the route in words with a table
-of its constraints, black on white, drawn from the sim's navdata."""
+with each fix's constraints beside it, the route in words with a table of
+its constraints, and a key, black on white, drawn from the sim's navdata."""
 
 from dataclasses import replace
 from html import escape
@@ -14,6 +14,7 @@ from .chart_view import (
     FOCUS_TRANSITION_LEGS,
     FONT,
     INK,
+    KEY_HEIGHT,
     MARGIN,
     MUTED,
     PAPER,
@@ -34,6 +35,7 @@ from .chart_view import (
     _hold_corners,
     _holds,
     _inside,
+    _key,
     _level,
     _line,
     _navaid_fix,
@@ -492,12 +494,14 @@ def _text_block(chart: ProcedureChart, top: float) -> tuple[str, float]:
 def procedure_svg(chart: ProcedureChart, terrain: bool = False) -> str:
     """The whole SID or STAR chart; terrain shades the plan view's relief"""
     block, end = _text_block(chart, PLAN_BOTTOM + 8)
-    height = math.ceil(end + MARGIN)
+    key_top = end + 8
+    height = math.ceil(key_top + KEY_HEIGHT + MARGIN)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" '
         f'width="{WIDTH}" height="{height}" role="img">'
         f"<title>{escape(chart.icao + ' ' + title_for(chart))}</title>"
         f'<rect width="{WIDTH}" height="{height}" fill="{PAPER}"/>'
-        f'<g font-family="{FONT}">{_strip(chart)}{_plan(chart, terrain)}{block}</g>'
+        f'<g font-family="{FONT}">{_strip(chart)}{_plan(chart, terrain)}{block}'
+        f"{_key(key_top, procedure=True)}</g>"
         "</svg>"
     )

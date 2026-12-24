@@ -19,7 +19,7 @@ MUTED = "#555555"
 FONT = "Arial, Helvetica, sans-serif"
 
 WIDTH = 760
-# Key strip under the profile, two rows of symbols and their meaning
+# Key strip at the chart's foot, two rows of symbols and their meaning
 KEY_HEIGHT = 40
 # Groundspeed table under the profile: descent rate and FAF to MAPt time
 SPEED_HEIGHT = 48
@@ -840,31 +840,41 @@ def _speed_table(chart: ApproachChart) -> str:
     return "".join(out)
 
 
-def _key_entries() -> list[tuple]:
+def _key_entries(procedure: bool = False) -> list[tuple]:
     """The key's symbols, each drawn by a function of its centre, and their
-    meanings"""
+    meanings, for an approach chart or, with procedure, a SID or STAR"""
 
     def kind(fix_kind, role=""):
         leg = Leg.__new__(Leg)
         leg.role, leg.fix_kind = role, fix_kind
         return lambda x, y: _symbol(x, y, leg)
 
-    def stroke(width, dash=""):
-        return lambda x, y: _line(x - 11, y, x + 11, y, width, dash)
+    def stroke(width, dash="", colour=INK):
+        return lambda x, y: _line(x - 11, y, x + 11, y, width, dash, colour)
 
     def altitude(kind_):
         leg = Leg.__new__(Leg)
         leg.alt1, leg.alt2, leg.alt_kind = 3000, 2000, kind_
         return lambda x, y: _altitude(x, y + 4, leg, 8)
 
+    if procedure:
+        lines = [
+            (stroke(2.0), "Selected route"),
+            (stroke(1.0, colour=MUTED), "Other route"),
+            (stroke(2.0, "5 3"), "No fixed track"),
+        ]
+    else:
+        lines = [
+            (kind("FIX", "FAF"), "FAF"),
+            (stroke(2.5), "Final approach"),
+            (stroke(1.2), "Transition"),
+            (stroke(1.2, "6 4"), "Missed approach"),
+        ]
     entries = [
         (kind("FIX"), "Fix"),
         (kind("VOR"), "VOR/DME"),
         (kind("NDB"), "NDB"),
-        (kind("FIX", "FAF"), "FAF"),
-        (stroke(2.5), "Final approach"),
-        (stroke(1.2), "Transition"),
-        (stroke(1.2, "6 4"), "Missed approach"),
+        *lines,
         (altitude("+"), "At or above"),
         (altitude("-"), "At or below"),
         (altitude("@"), "At"),
@@ -875,24 +885,25 @@ def _key_entries() -> list[tuple]:
             + _text(x - 6, y + 3, "1430", 7, weight="bold"),
             "Terrain high, ft",
         ),
-        (
+    ]
+    if not procedure:
+        entries.append((
             lambda x, y: f'<polygon points="{x - 11:.1f},{y:.1f} {x + 11:.1f},{y - 4:.1f} '
             f'{x + 11:.1f},{y + 4:.1f}" fill="{INK}" fill-opacity="0.25" stroke="{INK}" '
             f'stroke-width="0.6"/>',
             "Localizer",
-        ),
-    ]
+        ))
     return entries
 
 
-def _key() -> str:
-    """The key, a strip under the profile: two rows of symbol and meaning"""
+def _key(top: float, procedure: bool = False) -> str:
+    """The key, a strip from top down: two rows of symbol and meaning, for an
+    approach chart or, with procedure, a SID or STAR"""
     left, right = MARGIN, WIDTH - MARGIN
-    top = HEIGHT - MARGIN - KEY_HEIGHT
     columns, row = 7, KEY_HEIGHT / 2
     col = (right - left) / columns
     out = [_box(left, top, right - left, KEY_HEIGHT)]
-    for i, (symbol, meaning) in enumerate(_key_entries()):
+    for i, (symbol, meaning) in enumerate(_key_entries(procedure)):
         sx = left + (i % columns) * col + 4
         sy = top + (i // columns) * row + row / 2
         out.append(symbol(sx + 12, sy))
@@ -1194,7 +1205,8 @@ def chart_svg(chart: ApproachChart, header: bool = True, terrain: bool = False) 
         f'width="{WIDTH}" height="{height}" role="img">'
         f"<title>{escape(chart.icao + ' ' + chart.title)}</title>"
         f'<rect y="{top}" width="{WIDTH}" height="{height}" fill="{PAPER}"/>'
-        f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}{_speed_table(chart)}{_key()}"
+        f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}{_speed_table(chart)}"
+        f"{_key(HEIGHT - MARGIN - KEY_HEIGHT)}"
         "</svg>"
     )
 
