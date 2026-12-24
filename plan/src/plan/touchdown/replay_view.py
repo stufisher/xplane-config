@@ -14,6 +14,7 @@ import numpy as np
 from ..core import terrain
 from ..core.apt import parse_airport_data
 from ..core.cifp import leg_from_row, procedure_rows
+from ..core.units import FT_TO_M, M_TO_FT
 from ..core.xplane import XPlanePaths
 from .debrief import LIMITS, debrief
 from .replay import LandingRecording, LandingSample
@@ -21,8 +22,6 @@ from .synthetic import simulate
 from .touchdown import _offsets, runway_at
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
-FT = 0.3048
-M_TO_FT = 1 / FT
 
 # The viewer's A320: metres from its reference point on the fuselage axis,
 # x forward, y right, gear in GEAR order
@@ -226,8 +225,8 @@ def replay_data(
 
     pitch, bank = _filled(samples, "pitch"), _filled(samples, "bank")
     heading = _filled(samples, "heading", rwy_hdg)
-    alt_m = [v * FT for v in _filled(samples, "alt_ft")]
-    agl_m = [v * FT for v in _filled(samples, "agl_ft")]
+    alt_m = [v * FT_TO_M for v in _filled(samples, "alt_ft")]
+    agl_m = [v * FT_TO_M for v in _filled(samples, "agl_ft")]
     frame = [_offsets(end, other, s.lat, s.lon)[:2] for s in samples]
     xs = [along - end.displaced_m for along, _ in frame]
     on_runway = [0 <= xs[i] <= length_m and abs(frame[i][1]) <= end.width_m / 2 for i in range(len(samples))]

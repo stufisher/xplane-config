@@ -9,6 +9,7 @@ from .chart import TCH_FT, ApproachChart, along_final, dme_text, missed_text
 from ..core.fms import Waypoint
 from ..core.geo import flat_nm, point_at, true_bearing
 from ..core.terrain import relief
+from ..core.units import KT_TO_FPM, NM_TO_FT, NM_TO_M
 from .procedure_path import OPEN_LEG_NM, leg_end
 
 INK = "#000000"
@@ -303,7 +304,7 @@ def _relief(project, left, top, right, bottom) -> str:
         lambda x, y: project.position(left + x, top + y),
         width,
         height,
-        1852 / project.px_per_nm,
+        NM_TO_M / project.px_per_nm,
     )
     if found is None:
         return ""
@@ -763,7 +764,7 @@ def speed_rows(chart: ApproachChart) -> list[tuple[str, list[str]]]:
         ("Gnd speed kt", [str(kt) for kt in SPEEDS_KT]),
         (
             f"GP {angle:.1f}° fpm",
-            [f"{round(kt * 101.27 * math.tan(math.radians(angle)), -1):.0f}" for kt in SPEEDS_KT],
+            [f"{round(kt * KT_TO_FPM * math.tan(math.radians(angle)), -1):.0f}" for kt in SPEEDS_KT],
         ),
         (
             f"FAF-MAPt {distance:.1f} NM" if distance else "FAF-MAPt",
@@ -985,7 +986,7 @@ def _glide_path(chart: ApproachChart, fixes):
     flown to meet it and the distance where they meet"""
     elevation = chart.threshold_elevation or 0
     furthest = max(d for _, d in fixes) or 1
-    slope = math.tan(math.radians(chart.angle)) * 6076.12
+    slope = math.tan(math.radians(chart.angle)) * NM_TO_FT
 
     def glide(d):
         return elevation + TCH_FT + d * slope

@@ -8,11 +8,10 @@ import time
 from typing import Callable
 
 from ..approach import drefs as approach_drefs
+from ..core.units import M_TO_FT, MS_TO_KT
 from . import drefs as touchdown_drefs
 from . import replay_drefs as drefs
 
-M_TO_FT = 3.28084
-MS_TO_KT = 1.94384449
 SAMPLE_S = 0.1
 # Recording starts below this height above ground, ft: above the 1000 ft gate,
 # which is measured from the airport elevation rather than the ground here

@@ -12,6 +12,7 @@ from nicegui import run
 from .apt import APT
 from .cifp import PROCEDURE_KINDS, Leg, leg_from_row, read_rows, runway_from_row
 from .places import Places
+from .units import M_TO_FT
 from .xplane import XPlanePaths
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ async def runway_length_ft(apt: APT, icao_code: str, runway: str):
     if not hdg_len:
         logger.warning(f"No runway length for {icao_code} {runway}")
         return None
-    return int(hdg_len.length * 3.28084)
+    return int(hdg_len.length * M_TO_FT)
 
 
 # File path of a local flight, followed by its departure ICAO

@@ -9,8 +9,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from ..approach.gate import MAX_BANK_DEG, MAX_SINK_FPM, VAPP_ABOVE_KT, VAPP_BELOW_KT, Gate
 from ..approach.gate import checks as gate_checks
+from ..core.units import FT_TO_M, KT_TO_FPM
 
-FT = 0.3048
 D2R = math.pi / 180
 
 # Targets, under the viewer's names as it grades its HUD with them too; the
@@ -121,7 +121,7 @@ class _Landing:
         return h_m + x * math.sin(th) + (z * math.cos(ph) - y * math.sin(ph)) * math.cos(th)
 
     def wheel_z_at(self, i, k) -> float:
-        return self.wheel_z(self.h[i] * FT, self.pitch[i], self.bank[i], k)
+        return self.wheel_z(self.h[i] * FT_TO_M, self.pitch[i], self.bank[i], k)
 
     def _contacts(self) -> list[dict]:
         """Every 0→1 contact per gear, timed between samples from the wheel geometry"""
@@ -171,7 +171,7 @@ class _Landing:
 
     def wheels_at(self, i) -> float:
         """Lowest main wheel above the runway, ft"""
-        return max(0.0, min(self.wheel_z_at(i, k) + self.strut[k][i] for k in self.mains)) / FT
+        return max(0.0, min(self.wheel_z_at(i, k) + self.strut[k][i] for k in self.mains)) / FT_TO_M
 
     def height_at(self, t) -> float:
         return self.wheels_at(self.locate(t)[0])
@@ -281,7 +281,7 @@ def debrief(data: dict) -> dict:
             i_bank = max(span, key=lambda i: abs(a.bank[i]))
             lo, hi = min(a.ias[i] for i in span), max(a.ias[i] for i in span)
             sink, bank = -a.vs[i_sink], abs(a.bank[i_bank])
-            expect = js_round(a.gs[i_sink] * 101.27 * math.tan(rw["gs_deg"] * D2R) / 10) * 10
+            expect = js_round(a.gs[i_sink] * KT_TO_FPM * math.tan(rw["gs_deg"] * D2R) / 10) * 10
             speed = None if vapp is None else (
                 "ok" if lo - vapp >= L["iasLo"] and hi - vapp <= L["iasHi"]
                 else "warn" if lo - vapp >= L["iasLo"] - L["iasNear"] and hi - vapp <= L["iasHi"] + L["iasNear"]

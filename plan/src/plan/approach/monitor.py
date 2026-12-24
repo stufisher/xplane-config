@@ -4,8 +4,9 @@ import logging
 from typing import Callable
 
 from ..core.geo import nm
-from ..core.location import ELEVATION_DREF, LAT_DREF, LON_DREF, M_TO_FT
+from ..core.location import ELEVATION_DREF, LAT_DREF, LON_DREF
 from ..core.plan import FLAP_LEVER_DREF, VLS_DREF, Plan
+from ..core.units import M_TO_FT
 from ..checklist.checks import IAS_DREF
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing

@@ -13,6 +13,7 @@ from ..core.apt import airport_positions, heading_and_length
 from ..core.cifp import procedure_legs
 from ..core.geo import nm, true_bearing
 from ..core.terrain import CORRIDOR_STEP_NM
+from ..core.units import M_TO_FT, NM_TO_FT
 from ..core.weather import wind_components
 from ..planner.generate import Generator
 
@@ -80,7 +81,6 @@ NEARBY_RADIUS = 400
 # airports-py and the sim's apt.dat further apart than this, nm, are taken
 # as different places, and the sim's name is shown
 SAME_PLACE_NM = 5
-M_TO_FT = 3.28084
 # Terrain clearance off the final: 1000ft, 2000ft over ground above 5000ft,
 # as grid MORA and mountainous-area minimum vectoring altitudes
 TERRAIN_MARGIN_FT = 1000
@@ -406,7 +406,7 @@ class Route:
 
 def glide_ft_per_nm(runway: RunwayEnd) -> float:
     angle = runway.ils.glideslope if runway.ils and runway.ils.glideslope else 3.0
-    return math.tan(math.radians(angle)) * 6076
+    return math.tan(math.radians(angle)) * NM_TO_FT
 
 
 def intercept_alt(runway: RunwayEnd, final_nm) -> int:
@@ -706,7 +706,7 @@ def vectors(
         leg.done = True
 
     angle = runway.ils.glideslope if runway.ils and runway.ils.glideslope else 3.0
-    glide_ft_per_nm = math.tan(math.radians(angle)) * 6076
+    glide_ft_per_nm = math.tan(math.radians(angle)) * NM_TO_FT
     # On the glide path where final is joined: the planned intercept point,
     # or the centreline point being steered for once past the join point
     join_out = to_threshold if step < 2 else route.final_nm
@@ -855,7 +855,7 @@ def glide_check(lat, lon, altitude_ft, ground_speed_kt, runway: RunwayEnd) -> Gl
     """Height against the glide path to the threshold, and the VS to stay on
     it; distance is direct to the threshold, so only meaningful on final"""
     angle = runway.ils.glideslope if runway.ils and runway.ils.glideslope else 3.0
-    glide_ft_per_nm = math.tan(math.radians(angle)) * 6076
+    glide_ft_per_nm = math.tan(math.radians(angle)) * NM_TO_FT
     distance = nm((lat, lon), (runway.lat, runway.lon))
     height = altitude_ft - runway.elevation_ft
     vs_needed = vs_on_path = None

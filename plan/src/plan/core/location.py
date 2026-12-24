@@ -6,10 +6,8 @@ from dataclasses import dataclass
 import os
 
 from .geo import nm, true_bearing
+from .units import M_TO_FT, MS_TO_KT
 from ..touchdown.drefs import BANK_DREF, HEADING_DREF, ONGROUND_DREF, PITCH_DREF
-
-M_TO_FT = 3.28084
-MS_TO_KT = 1.943844
 
 LAT_DREF = "sim/flightmodel/position/latitude,5"
 LON_DREF = "sim/flightmodel/position/longitude,5"

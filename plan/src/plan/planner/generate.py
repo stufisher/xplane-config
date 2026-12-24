@@ -20,6 +20,7 @@ from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
 from ..core.places import Places, download_missing
+from ..core.units import M_TO_FT
 from ..core.weather import wind_components
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
@@ -653,7 +654,7 @@ class Generator:
     def runway_length_ft(self, icao, runway):
         """Length of runway (RW27 or 27) in the sim's apt.dat, None when unknown"""
         found = self._heading_and_length(icao, runway)
-        return round(found.length * 3.28084) if found else None
+        return round(found.length * M_TO_FT) if found else None
 
     def runway_heading(self, icao, runway):
         """True heading of runway (RW27 or 27); its number, which is only near
