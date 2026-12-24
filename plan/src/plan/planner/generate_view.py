@@ -1,17 +1,16 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
-import math
 from types import SimpleNamespace
 
 from nicegui import run, ui
 
 from ..route.divert import Brake, RunwayEnd, Speeds, landing, landing_distances_ft, runway_ends
 from .enroute import enroute_hazard, enroute_text, enroute_wind, route_points
-from .generate import Generator, block_minutes, runway_heading, runway_score
+from .generate import Generator, block_minutes, runway_score
 from ..map.route_map import RouteMap
 from ..takeoff.airframe import a20n
-from ..core.weather import challenge, is_wet, metar_temp, metar_wind
+from ..core.weather import challenge, is_wet, metar_temp, metar_wind, wind_components
 
 logger = logging.getLogger(__name__)
 
@@ -56,27 +55,27 @@ def approach_text(name, cls) -> str:
     return f"{name} {cls.kind}" if name else cls.kind
 
 
-def runway_wind(runway, wind) -> str:
-    """Head or tailwind and crosswind on a runway, e.g. "head 10kt, cross 12kt";
-    wind is (direction or None when variable, speed kt) or None"""
+def runway_wind(heading_true, wind) -> str:
+    """Head or tailwind and crosswind on a runway's true heading, e.g.
+    "head 10kt, cross 12kt"; wind is (direction or None when variable, speed
+    kt) or None"""
     if not wind:
         return ""
     direction, speed = wind
     if direction is None:
         return f"variable {speed:.0f}kt"
-    angle = math.radians(direction - runway_heading(runway))
-    along = speed * math.cos(angle)
-    cross = abs(speed * math.sin(angle))
+    along, cross = wind_components(wind, heading_true)
+    cross = abs(cross)
     text = f"{'head' if along >= 0 else 'tail'} {abs(along):.0f}kt"
     return text + (f", cross {cross:.0f}kt" if cross >= 1 else "")
 
 
-def approach_tip(runway_approaches, wind=None) -> str:
-    """One line per runway: its wind and every approach to it, e.g.
+def approach_tip(generator, icao, wind=None) -> str:
+    """One line per runway at icao: its wind and every approach to it, e.g.
     "RW26 · head 15kt: R26-E RNAV, L26 LOC" """
     lines = []
-    for runway, approaches in runway_approaches.items():
-        on_runway = runway_wind(runway, wind)
+    for runway, approaches in generator.runway_approaches(icao).items():
+        on_runway = runway_wind(generator.runway_heading(icao, runway), wind)
         label = f"{runway} · {on_runway}" if on_runway else runway
         lines.append(
             f"{label}: " + ", ".join(approach_text(name, cls) for name, cls in approaches)
@@ -144,7 +143,7 @@ def planned_landing(
 CHANGE_COLOUR = "#f44336"
 
 
-def runway_change_text(plan, change, wind) -> str:
+def runway_change_text(generator, plan, change, wind) -> str:
     """Why the runway should change and the STAR, approach and runway proposed"""
     if change.star:
         star = f"{change.star}.{change.star_trans}" if change.star_trans else change.star
@@ -154,18 +153,19 @@ def runway_change_text(plan, change, wind) -> str:
         f"Tailwind {change.tailwind:.0f}kt on {plan.DESRWY}",
         f"Proposed: {star} · {approach_text(change.approach, change.approach_class)} · {change.runway}",
     ]
-    on_runway = runway_wind(change.runway, wind)
+    on_runway = runway_wind(generator.runway_heading(plan.ADES, change.runway), wind)
     if on_runway:
         lines.append(f"{change.runway} · {on_runway}")
     return "\n".join(lines)
 
 
-def wind_tip(runways, wind=None) -> str:
-    """One line per runway with its wind, e.g. "RW26 · head 15kt, cross 3kt" """
-    return "\n".join(
-        f"{runway} · {on_runway}" if (on_runway := runway_wind(runway, wind)) else runway
-        for runway in runways
-    )
+def wind_tip(generator, icao, wind=None) -> str:
+    """One line per runway at icao with its wind, e.g. "RW26 · head 15kt, cross 3kt" """
+    lines = []
+    for runway in generator.runway_approaches(icao):
+        on_runway = runway_wind(generator.runway_heading(icao, runway), wind)
+        lines.append(f"{runway} · {on_runway}" if on_runway else runway)
+    return "\n".join(lines)
 
 
 def with_approach(score, approach_score):
@@ -374,7 +374,7 @@ class PlannerDialog:
         the weather along its route."""
         lengths, weather = [], []
         for icao, runway in ((plan.ADEP, plan.DEPRWY), (plan.ADES, plan.DESRWY)):
-            headings = [runway_heading(runway)] if runway else []
+            headings = [self._generator.runway_heading(icao, runway)] if runway else []
             weather.append(challenge(self._metar(icao), headings))
             lengths.append(self._generator.runway_length_ft(icao, runway))
         points = route_points(plan.waypoints)
@@ -384,7 +384,7 @@ class PlannerDialog:
         approach = self._generator.approach_class(plan.ADES, plan.APP)
         distance = self._generator.distance_nm(plan.ADEP, plan.ADES)
         arr_wind = metar_wind(self._metar(plan.ADES))
-        arr_tip = wind_tip(self._generator.runway_approaches(plan.ADES), arr_wind)
+        arr_tip = wind_tip(self._generator, plan.ADES, arr_wind)
         # The proposal leads the tip when the wind favours another runway
         change = self._generator.runway_change(
             plan.ADES,
@@ -395,7 +395,7 @@ class PlannerDialog:
             [w.name for w in plan.waypoints],
         )
         if change:
-            arr_tip = f"{runway_change_text(plan, change, arr_wind)}\n\n{arr_tip}"
+            arr_tip = f"{runway_change_text(self._generator, plan, change, arr_wind)}\n\n{arr_tip}"
         # Landing at the maximum landing weight, the most it can be
         planned = (
             planned_landing(
@@ -415,8 +415,7 @@ class PlannerDialog:
             "dep": f"{plan.departure_board} ({plan.ADEP})",
             "dep_runway": plan.DEPRWY or "",
             "dep_tip": wind_tip(
-                self._generator.runway_approaches(plan.ADEP),
-                metar_wind(self._metar(plan.ADEP)),
+                self._generator, plan.ADEP, metar_wind(self._metar(plan.ADEP))
             ),
             "adep": plan.ADEP,
             "arr": f"{plan.destination_board} ({plan.ADES})",
@@ -444,10 +443,7 @@ class PlannerDialog:
             "enroute_colour": severity_colour(enroute_score),
             "app": approach_text(plan.APP, approach),
             "app_colour": approach_colour(approach.tier),
-            "app_tip": approach_tip(
-                self._generator.runway_approaches(plan.ADES),
-                metar_wind(self._metar(plan.ADES)),
-            ),
+            "app_tip": approach_tip(self._generator, plan.ADES, arr_wind),
             "dep_rwy": lengths[0] or "",
             "arr_rwy": lengths[1] or "",
             "brake": brake_text,
@@ -730,9 +726,9 @@ class PlannerDialog:
         what each runway offers, for a destination."""
         runways = self._generator.runways(icao)
         metar = self._metar(icao)
-        wx = challenge(metar, [runway_heading(rw) for rw in runways])
+        wx = challenge(metar, [self._generator.runway_heading(icao, rw) for rw in runways])
         planned = self._generator.planned_approach(icao, metar_wind(metar))
-        others = approach_tip(self._generator.runway_approaches(icao), metar_wind(metar))
+        others = approach_tip(self._generator, icao, metar_wind(metar))
         return wx, self._generator.longest_runway_ft(icao), planned, others
 
     def _show_rows(self):
@@ -834,7 +830,7 @@ class PlannerDialog:
             surface = self._generator.runway_surface(icao, runway)
             if surface:
                 parts.append(surface)
-            on_runway = runway_wind(runway, wind)
+            on_runway = runway_wind(self._generator.runway_heading(icao, runway), wind)
             if on_runway:
                 parts.append(f"({on_runway})")
             options[runway] = " ".join(parts)

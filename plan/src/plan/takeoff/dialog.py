@@ -98,7 +98,9 @@ class TakeoffDialog:
             if change:
                 wind = metar_wind(self._metar(plan.ADEP))
                 sid = sid_key(change.sid, change.sid_trans) or "no SID"
-                on_runway = runway_wind(change.runway, wind)
+                on_runway = runway_wind(
+                    self._generator.runway_heading(plan.ADEP, change.runway), wind
+                )
                 ui.label(
                     f"Tailwind {change.tailwind:.0f}kt on {plan.DEPRWY}\n"
                     f"Proposed: {change.runway} · {sid}"

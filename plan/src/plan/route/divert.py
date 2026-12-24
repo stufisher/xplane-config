@@ -13,6 +13,7 @@ from ..core.apt import airport_positions, heading_and_length
 from ..core.cifp import procedure_legs
 from ..core.geo import nm, true_bearing
 from ..core.terrain import CORRIDOR_STEP_NM
+from ..core.weather import wind_components
 from ..planner.generate import Generator
 
 # Final approach length, nm: the intercept point is this far from the threshold
@@ -191,14 +192,6 @@ def green_dot(weight_kg) -> float:
     return 2 * weight_kg / 1000 + 85
 
 
-def headwind(wind, heading_true) -> float:
-    """Headwind component, kt, of a METAR (direction or None, speed) wind"""
-    if not wind or wind[0] is None:
-        return 0.0
-    direction, speed = wind
-    return speed * math.cos(math.radians(direction - heading_true))
-
-
 def speeds(
     airframe,
     weight_kg,
@@ -211,7 +204,7 @@ def speeds(
     """VLS, Vapp (VLS plus a third of the headwind) and green dot; the
     aircraft's own VLS and green dot replace the estimates when given"""
     vls = aircraft_vls or airframe.vls(conf, weight_kg)
-    head = headwind(wind, runway.heading_true)
+    head, _ = wind_components(wind, runway.heading_true)
     correction = min(max(head / 3, APPR_COR_MIN), APPR_COR_MAX)
     return Speeds(
         weight_kg=weight_kg,

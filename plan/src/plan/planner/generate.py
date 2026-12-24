@@ -20,6 +20,7 @@ from ..core.cifp import leg_from_row, read_rows, runway_from_row
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
 from ..core.places import Places, download_missing
+from ..core.weather import wind_components
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
 # Runway choice without wind or history faces the prevailing wind over Europe
@@ -110,10 +111,6 @@ def surface_name(code):
 
 def angle_diff(a, b):
     return abs((a - b + 180) % 360 - 180)
-
-
-def runway_heading(runway):
-    return int(runway[2:4]) * 10
 
 
 def runway_score(length_ft):
@@ -426,14 +423,6 @@ class DepartureChange:
     tailwind: float
 
 
-def headwind_on(runway, wind):
-    """Headwind on runway (RW27), kt, negative for a tailwind; 0 when the wind
-    is calm or variable"""
-    if not wind or wind[0] is None:
-        return 0.0
-    return wind[1] * math.cos(math.radians(wind[0] - runway_heading(runway)))
-
-
 class Generator:
     """Plans routes on the sim's navdata, which is loaded on first use."""
 
@@ -656,16 +645,31 @@ class Generator:
                 self._apt_runways[icao] = {}
         return self._apt_runways[icao]
 
-    def runway_length_ft(self, icao, runway):
-        """Length of runway (RW27 or 27) in the sim's apt.dat, None when unknown"""
+    def _heading_and_length(self, icao, runway):
+        """HeadingLength of runway (RW27 or 27) in the sim's apt.dat, None when
+        unknown"""
         ends = self._runway_ends(icao)
         end = ends.get(runway.removeprefix("RW")) if runway else None
         if end is None:
             return None
         for other in ends.values():
             if other.rwy_idx == end.rwy_idx and other.rwy_dir != end.rwy_dir:
-                return round(heading_and_length(end, other).length * 3.28084)
+                return heading_and_length(end, other)
         return None
+
+    def runway_length_ft(self, icao, runway):
+        """Length of runway (RW27 or 27) in the sim's apt.dat, None when unknown"""
+        found = self._heading_and_length(icao, runway)
+        return round(found.length * 3.28084) if found else None
+
+    def runway_heading(self, icao, runway):
+        """True heading of runway (RW27 or 27); its number, which is only near
+        the magnetic heading, when apt.dat lacks it"""
+        found = self._heading_and_length(icao, runway)
+        return found.heading if found else int(re.search(r"\d+", runway)[0]) * 10
+
+    def _headwind(self, icao, runway, wind):
+        return wind_components(wind, self.runway_heading(icao, runway))[0]
 
     def runway_surface(self, icao, runway):
         """Surface of runway (RW27 or 27), e.g. "asphalt", None when unknown"""
@@ -703,12 +707,12 @@ class Generator:
         plan's waypoints), the last such fix preferred."""
         if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
             return None
-        tail = -headwind_on(runway, wind)
+        tail = -self._headwind(icao, runway, wind)
         if tail <= 0:
             return None
         apt = self._procedures(icao)
         best = self._pick_runway(apt, arrival=True, wind=wind) if apt else None
-        if not best or best == runway or headwind_on(best, wind) <= -tail:
+        if not best or best == runway or self._headwind(icao, best, wind) <= -tail:
             return None
         apps = apt.approaches(best)
         approach = apps[0][1] if apps else None
@@ -753,12 +757,12 @@ class Generator:
         None"""
         if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
             return None
-        tail = -headwind_on(runway, wind)
+        tail = -self._headwind(icao, runway, wind)
         if tail <= 0:
             return None
         apt = self._procedures(icao)
         best = self._pick_runway(apt, arrival=False, wind=wind) if apt else None
-        if not best or best == runway or headwind_on(best, wind) <= -tail:
+        if not best or best == runway or self._headwind(icao, best, wind) <= -tail:
             return None
         new_sid, new_trans = self.sid_for(icao, best, sid, sid_trans)
         return DepartureChange(best, new_sid, new_trans, tail)
@@ -829,7 +833,7 @@ class Generator:
         if wind and wind[0] is not None and wind[1] >= MIN_WIND_KT:
             return min(
                 apt.runways,
-                key=lambda rw: angle_diff(runway_heading(rw), wind[0])
+                key=lambda rw: angle_diff(self.runway_heading(apt.icao, rw), wind[0])
                 + procedures_penalty(rw),
             )
         used = [
@@ -841,7 +845,7 @@ class Generator:
             return max(used)[1]
         return min(
             apt.runways,
-            key=lambda rw: angle_diff(runway_heading(rw), PREVAILING_WIND)
+            key=lambda rw: angle_diff(self.runway_heading(apt.icao, rw), PREVAILING_WIND)
             + procedures_penalty(rw),
         )
 

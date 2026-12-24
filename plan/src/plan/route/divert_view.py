@@ -315,7 +315,7 @@ class DivertDialog:
                     "rwy": runway.name,
                     "length": runway.length_ft,
                     "hdg": f"{runway.heading_mag(variation):03.0f}",
-                    "wind": runway_wind(runway.name, wind),
+                    "wind": runway_wind(runway.heading_true, wind),
                     "brake": f"{brake.mode or 'SHORT'} {brake.needed_ft:.0f}ft"
                     + (" wet" if wet else ""),
                     "brake_colour": BRAKE_COLOURS[brake.mode],

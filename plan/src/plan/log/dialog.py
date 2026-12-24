@@ -306,14 +306,15 @@ FILTERS = (
 )
 
 
-def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=None, back: str = "/",
+def flight_page(store: FlightStore, board, runway_heading, flight: Flight, replay=None, charts=None, back: str = "/",
                 neighbours=(None, None), open_flight=None, tab: str | None = None, on_tab=None):
     """A flight as a read-only page: a link back to the log at URL back, the
     flight's header, tiles and tabs, then its replay and charts. replay
     takes a flight id; charts takes an ICAO code and the approach flown
     there, or None. neighbours, the (newer, older) flight ids in the log,
     get buttons and the arrow keys calling open_flight with them. tab is
-    the tab shown first, and on_tab gets each tab picked."""
+    the tab shown first, and on_tab gets each tab picked. runway_heading
+    gives the true heading of an ICAO code's runway."""
     has_replay = replay and store.has_landing(flight.id)
     newer, older = neighbours
     with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
@@ -349,7 +350,7 @@ def flight_page(store: FlightStore, board, flight: Flight, replay=None, charts=N
                         ui.button(f"{icao} charts", icon="map", on_click=lambda i=icao, a=approach: charts(i, a)).props(
                             "flat dense no-caps"
                         )
-        _flight_body(flight, store, board, (lambda: replay(flight.id)) if has_replay else None, tab=tab, on_tab=on_tab)
+        _flight_body(flight, store, board, runway_heading, (lambda: replay(flight.id)) if has_replay else None, tab=tab, on_tab=on_tab)
 
 
 async def _review_dialog(review, replay):
@@ -413,7 +414,7 @@ def landings_page(store: FlightStore, open_detail, replay, review):
 
 
 class FlightLogDialog:
-    def __init__(self, store: FlightStore, board, replay=None, review=None):
+    def __init__(self, store: FlightStore, board, runway_heading, replay=None, review=None):
         self._store = store
         # Opens a flight's landing replay by its id, and a time in it
         self._replay = replay
@@ -421,6 +422,8 @@ class FlightLogDialog:
         self._review = review
         # ICAO -> (IATA code, city), each "" when unknown
         self._board = board
+        # (ICAO, runway) -> true heading
+        self._runway_heading = runway_heading
 
     def show(self):
         count = self._store.count()
@@ -503,7 +506,7 @@ class FlightLogDialog:
                 if self._replay and self._store.has_landing(flight.id)
                 else None
             )
-            _flight_body(flight, self._store, self._board, replay, dialog, editable=True)
+            _flight_body(flight, self._store, self._board, self._runway_heading, replay, dialog, editable=True)
 
             def delete():
                 self._store.delete(flight.id)
@@ -528,8 +531,8 @@ class FlightLogDialog:
 TABS = ("overview", "fuel", "landing", "checklist")
 
 
-def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=None, tab=None, on_tab=None,
-                 editable=False):
+def _flight_body(flight: Flight, store: FlightStore, board, runway_heading, replay=None, dialog=None, tab=None,
+                 on_tab=None, editable=False):
     """A flight's header, tiles and tabs; replay opens its landing replay,
     None without one, and dialog, when given, gets a close button. tab, one
     of TABS, is shown first, and on_tab gets the name of each tab picked.
@@ -550,7 +553,7 @@ def _flight_body(flight: Flight, store: FlightStore, board, replay=None, dialog=
         with ui.tab_panel(fuel).classes("p-0"):
             _fuel_and_load(flight)
         with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
-            _takeoff_and_landing(flight, board, store.gates(flight.id), replay)
+            _takeoff_and_landing(flight, board, runway_heading, store.gates(flight.id), replay)
         with ui.tab_panel(checklist).classes("p-0"):
             _checklist(flight.checklist)
     with tiles:
@@ -1139,7 +1142,7 @@ def _parsed_metar(raw: str, date: str | None):
         return None
 
 
-def _metar(raw: str | None, runway: str | None, date: str | None):
+def _metar(raw: str | None, heading_true: float | None, date: str | None):
     """The METAR as the weather boxes show it: time and hazard icons, then
     the notes and decoded weather coloured by how hard it is; the raw report
     in a tooltip, or shown as it is when it won't parse"""
@@ -1149,7 +1152,7 @@ def _metar(raw: str | None, runway: str | None, date: str | None):
             "white-space: normal"
         )
         return
-    icon, text, colour = metar_summary(metar, f"RW{runway}" if runway else None)
+    icon, text, colour = metar_summary(metar, heading_true)
     with ui.column().classes("gap-0 w-full") as box:
         with ui.row().classes("items-center gap-2"):
             ui.icon("cloud").classes("text-grey-6")
@@ -1159,7 +1162,7 @@ def _metar(raw: str | None, runway: str | None, date: str | None):
     box.tooltip(raw)
 
 
-def _takeoff_and_landing(flight: Flight, board, gates: list[Gate], replay=None):
+def _takeoff_and_landing(flight: Flight, board, runway_heading, gates: list[Gate], replay=None):
     """Side by side, each with its airport's METAR; the approach gates
     under them. replay opens the landing's replay, None without one"""
     speeds = f"{flight.v1} / {flight.vr} / {flight.v2}" if flight.v1 is not None else "-"
@@ -1175,7 +1178,8 @@ def _takeoff_and_landing(flight: Flight, board, gates: list[Gate], replay=None):
                 ("Runway available", _v(flight.to_available_ft, "{:,.0f} ft")),
                 ("TOW / CG", f"{_t(flight.tow_kg)} / {_v(flight.tocg_mac, '{:.1f}%')}"),
             ])
-            _metar(flight.dep_metar, flight.dep_runway, flight.date)
+            heading = runway_heading(flight.dep, flight.dep_runway) if flight.dep_runway else None
+            _metar(flight.dep_metar, heading, flight.date)
         landed_at = flight.diverted_to or flight.arr
         with _card(f"Landing {_join(_place(landed_at, board), flight.arr_runway and f'RW{flight.arr_runway}')}"):
             _rows([
@@ -1198,7 +1202,8 @@ def _takeoff_and_landing(flight: Flight, board, gates: list[Gate], replay=None):
                     ui.button("Breakdown", on_click=lambda: _breakdown(touchdown, gates, replay)).props(
                         "flat dense no-caps size=sm"
                     )
-            _metar(flight.arr_metar, flight.arr_runway, flight.date)
+            heading = runway_heading(landed_at, flight.arr_runway) if flight.arr_runway else None
+            _metar(flight.arr_metar, heading, flight.date)
     if gates:
         last = [g for g in gates if g.approach == gates[-1].approach]
         with _card("Approach gates").classes("w-full", remove="flex-1"):

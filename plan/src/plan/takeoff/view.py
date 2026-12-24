@@ -1,9 +1,9 @@
 """SVG plot of the departure runway, takeoff distance and wind"""
 
-import math
 import re
 from html import escape
 
+from ..core.weather import wind_components
 from .to import FlexVSpeeds
 
 INK = "#e6e6e6"
@@ -45,14 +45,6 @@ def opposite_runway(name: str) -> str:
     number = (int(match[1]) + 17) % 36 + 1
     side = {"L": "R", "R": "L"}.get(match[2], match[2])
     return f"{number:02d}{side}"
-
-
-def wind_components(
-    wind_heading: float, wind_kts: float, runway_heading: float
-) -> tuple[float, float]:
-    """Headwind (negative is tailwind) and crosswind (negative is from the left)"""
-    relative = math.radians(wind_heading - runway_heading)
-    return wind_kts * math.cos(relative), wind_kts * math.sin(relative)
 
 
 def _text(x, y, content, size=13, fill=INK, anchor="start", weight="normal", extra=""):
@@ -133,7 +125,7 @@ def _speed_marks(takeoff: FlexVSpeeds, length_px) -> list[str]:
     35ft; an estimate, as the calculation gives only the speeds and total"""
     if not takeoff.v2 or not takeoff.requiredRunway or not takeoff.availRunway:
         return []
-    headwind, _ = wind_components(takeoff.windHeading, takeoff.windKts, takeoff.runwayHeading)
+    headwind, _ = wind_components((takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading)
     v2_ground = max(takeoff.v2 - headwind, 1)
     roll_ft = takeoff.requiredRunway * LIFTOFF_SHARE
     out = []
@@ -182,7 +174,7 @@ def _wind(takeoff: FlexVSpeeds) -> str:
 
 def _summary(takeoff: FlexVSpeeds) -> str:
     headwind, crosswind = wind_components(
-        takeoff.windHeading, takeoff.windKts, takeoff.runwayHeading
+        (takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading
     )
     lines = [
         (f"{'Headwind' if headwind >= 0 else 'Tailwind'} {abs(headwind):.0f} kt", INK),

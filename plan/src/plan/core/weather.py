@@ -330,20 +330,33 @@ HAZARD_ICONS = {
 }
 
 
+def wind_components(wind, heading_true) -> tuple[float, float]:
+    """(headwind, crosswind) in kt, negative for a tailwind and from the left,
+    of a METAR's (direction or None, speed) wind on a true heading, as METAR
+    directions are true; zeros when calm or variable"""
+    if not wind or wind[0] is None:
+        return 0.0, 0.0
+    direction, speed = wind
+    relative = math.radians(direction - heading_true)
+    return speed * math.cos(relative), speed * math.sin(relative)
+
+
 def crosswind(wind_dir, wind_kt, runway_headings):
-    """Smallest crosswind over the runways; variable wind counts in full"""
+    """Smallest crosswind over the runways' true headings; variable wind
+    counts in full"""
     if not runway_headings:
         return 0
     if wind_dir is None:
         return wind_kt
     return min(
-        abs(wind_kt * math.sin(math.radians(wind_dir - heading)))
+        abs(wind_components((wind_dir, wind_kt), heading)[1])
         for heading in runway_headings
     )
 
 
 def challenge(metar, runway_headings) -> Challenge:
-    """How hard the METAR makes an arrival on the best aligned runway.
+    """How hard the METAR makes an arrival on the best aligned of the runways,
+    by their true headings.
 
     Without a METAR the score is -1, so unknown weather sorts below calm.
     """

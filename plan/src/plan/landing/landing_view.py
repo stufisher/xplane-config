@@ -2,6 +2,7 @@
 
 from html import escape
 
+from ..core.weather import wind_components
 from ..planner.generate_view import BRAKE_COLOURS, PlannedLanding
 from ..touchdown.touchdown import TDZ_FT, Touchdown
 from ..takeoff.view import (
@@ -20,7 +21,6 @@ from ..takeoff.view import (
     _threshold,
     _windsock,
     opposite_runway,
-    wind_components,
 )
 
 CRITICAL = BRAKE_COLOURS[""]
@@ -145,7 +145,7 @@ def _summary(planned: PlannedLanding, ldg_flap_3: bool) -> str:
         (f"{'Headwind' if s.headwind >= 0 else 'Tailwind'} {abs(s.headwind):.0f} kt", INK)
     ]
     if planned.wind and planned.wind[0] is not None:
-        _, cross = wind_components(planned.wind[0], planned.wind[1], planned.runway.heading_true)
+        _, cross = wind_components(planned.wind, planned.runway.heading_true)
         side = f" from {'right' if cross > 0 else 'left'}" if round(cross) else ""
         lines.append((f"Crosswind {abs(cross):.0f} kt{side}", INK))
     lines += [

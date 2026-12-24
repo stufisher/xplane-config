@@ -95,7 +95,9 @@ class LandingDialog:
             title = ui.label("").classes("text-base")
             if change:
                 ui.label(
-                    runway_change_text(plan, change, metar_wind(self._metar(plan.ADES)))
+                    runway_change_text(
+                        self._generator, plan, change, metar_wind(self._metar(plan.ADES))
+                    )
                 ).classes("text-xs").style(f"white-space: pre-line; color: {CHANGE_COLOUR}")
             with ui.row().classes("w-full items-center no-wrap"):
                 runway_select = ui.select(

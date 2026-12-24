@@ -161,9 +161,7 @@ class RouteLines:
         self._dep_rwy.set_text(dep_rwy)
         self._dep_end.set_text(dep_end)
         self._dep_tip.set_text(
-            wind_tip(
-                self._generator.runway_approaches(plan.ADEP), metar_wind(self._metar(plan.ADEP))
-            )
+            wind_tip(self._generator, plan.ADEP, metar_wind(self._metar(plan.ADEP)))
         )
         if self._in_use.departure_change(plan):
             self._dep_rwy.style(f"color: {CHANGE_COLOUR}").classes("font-bold")
@@ -210,7 +208,7 @@ class RouteLines:
         self._app.set_text(f"{app} {approach.kind}" if plan.APP else approach.kind)
         self._app.style(f"color: {approach_colour(approach.tier)}")
         self._app_tip.set_text(
-            approach_tip(self._generator.runway_approaches(plan.ADES), wind)
+            approach_tip(self._generator, plan.ADES, wind)
         )
         self._des_rwy.set_text(des_rwy)
         self._arr_end.set_text(arr_end)
