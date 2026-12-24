@@ -15,7 +15,7 @@ import threading
 
 from airports.airport_data import airports as AIRPORTS
 
-from ..core.apt import heading_and_length, parse_airport_data
+from ..core.apt import heading_and_length, opposite_end, parse_airport_data
 from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
@@ -646,10 +646,8 @@ class Generator:
         end = ends.get(runway.removeprefix("RW")) if runway else None
         if end is None:
             return None
-        for other in ends.values():
-            if other.rwy_idx == end.rwy_idx and other.rwy_dir != end.rwy_dir:
-                return heading_and_length(end, other)
-        return None
+        other = opposite_end(ends, end)
+        return heading_and_length(end, other) if other else None
 
     def runway_length_ft(self, icao, runway):
         """Length of runway (RW27 or 27) in the sim's apt.dat, None when unknown"""

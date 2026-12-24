@@ -12,7 +12,7 @@ from statistics import median
 import numpy as np
 
 from ..core import terrain
-from ..core.apt import parse_airport_data
+from ..core.apt import opposite_end, parse_airport_data
 from ..core.cifp import leg_from_row, procedure_rows
 from ..core.units import FT_TO_M, M_TO_FT
 from ..core.xplane import XPlanePaths
@@ -214,7 +214,7 @@ def replay_data(
         best = runway_at(ends, contact.lat, contact.lon, track)
         if best:
             end = best[0]
-            other = next(o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir)
+            other = opposite_end(ends, end)
             found = icao, end, other
             break
     if found is None:

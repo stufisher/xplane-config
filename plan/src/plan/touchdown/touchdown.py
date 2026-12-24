@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import math
 import time
 
+from ..core.apt import opposite_end
 from ..core.units import M_TO_FT, MS_TO_KT
 
 # Peak g is gathered for this long after first contact, s
@@ -516,10 +517,7 @@ def runway_at(ends, lat: float, lon: float, track_true: float):
     on none of them"""
     best = None
     for end in ends.values():
-        other = next(
-            (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir),
-            None,
-        )
+        other = opposite_end(ends, end)
         if other is None:
             continue
         along, across, heading = _offsets(end, other, lat, lon)

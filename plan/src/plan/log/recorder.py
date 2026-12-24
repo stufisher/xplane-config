@@ -11,6 +11,7 @@ from ..approach.monitor import ApproachMonitor
 from ..checklist import phase
 from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, airport_here
 from ..checklist.model import dref_key
+from ..core.apt import opposite_end
 from ..core.feature import BaseFeature
 from ..core.geo import nm
 from ..core.location import ALTITUDE_DREF, LAT_DREF, LON_DREF
@@ -547,9 +548,7 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
         """The synthetic landing as the flight's replay, on its arrival runway"""
         ends = self._generator.runway_ends(icao)
         end = ends.get(runway)
-        other = end and next(
-            (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
-        )
+        other = end and opposite_end(ends, end)
         if other:
             self.store.save_landing(flight_id, 1, recording_on(end, other, end.elevation))
 

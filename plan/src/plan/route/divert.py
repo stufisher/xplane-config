@@ -9,7 +9,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from ..core import paths
-from ..core.apt import airport_positions, heading_and_length
+from ..core.apt import airport_positions, heading_and_length, opposite_end
 from ..core.cifp import procedure_legs
 from ..core.geo import nm, true_bearing
 from ..core.terrain import CORRIDOR_STEP_NM
@@ -1027,19 +1027,19 @@ def runway_ends(generator: Generator, icao, ils=None) -> list[RunwayEnd]:
     ils = ils or {}
     result = []
     for end in ends.values():
-        for other in ends.values():
-            if other.rwy_idx == end.rwy_idx and other.rwy_dir != end.rwy_dir:
-                hl = heading_and_length(end, other)
-                result.append(
-                    RunwayEnd(
-                        name=f"RW{end.name}",
-                        lat=end.lat,
-                        lon=end.lon,
-                        length_ft=round(hl.length * M_TO_FT),
-                        heading_true=hl.heading,
-                        elevation_ft=end.elevation,
-                        ils=ils.get(end.name),
-                    )
-                )
-                break
+        other = opposite_end(ends, end)
+        if other is None:
+            continue
+        hl = heading_and_length(end, other)
+        result.append(
+            RunwayEnd(
+                name=f"RW{end.name}",
+                lat=end.lat,
+                lon=end.lon,
+                length_ft=round(hl.length * M_TO_FT),
+                heading_true=hl.heading,
+                elevation_ft=end.elevation,
+                ils=ils.get(end.name),
+            )
+        )
     return sorted(result, key=lambda r: r.name)

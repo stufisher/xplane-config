@@ -180,17 +180,19 @@ class APT:
     async def get_runway_heading_and_length(self, icao_code: str, name: str):
         runway = await self.get_runway_idx_dir(icao_code, name)
         runways = self._airport_runways[icao_code]
-        opposite_runway = None
-        for rw in runways.values():
-            if rw.rwy_idx == runway.rwy_idx and rw.rwy_dir != runway.rwy_dir:
-                opposite_runway = rw
-                break
-
+        opposite_runway = opposite_end(runways, runway)
         if not opposite_runway:
             logger.info(f"Couldnt find opposite runway for {icao_code} {name}")
             return
 
         return heading_and_length(runway, opposite_runway)
+
+
+def opposite_end(ends: dict[str, Runway], end: Runway) -> Runway | None:
+    """The other end of end's runway among an airport's ends (name -> Runway)"""
+    return next(
+        (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
+    )
 
 
 def heading_and_length(runway: Runway, opposite_runway: Runway) -> HeadingLength:
