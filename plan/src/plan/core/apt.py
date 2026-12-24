@@ -106,8 +106,10 @@ def parse_airport_data(apt_path: str, icao_code: str):
             rw_count = int(len(rws) / 9)
             for rw_dir in range(rw_count):
                 rw_fields = rws[rw_dir * 9 : rw_dir * 9 + 9]
-                runways[rw_fields[0]] = Runway(
-                    name=rw_fields[0],
+                # Some US runways have one digit; the navdata always has two
+                name = re.sub(r"^(\d)(?!\d)", r"0\1", rw_fields[0])
+                runways[name] = Runway(
+                    name=name,
                     rwy_idx=rw_idx,
                     rwy_dir=rw_dir,
                     lat=float(rw_fields[1]),
