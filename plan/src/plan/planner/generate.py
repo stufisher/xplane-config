@@ -425,6 +425,8 @@ class Generator:
         self._places = places or Places()
         self._nav = None
         self._apt_runways = {}
+        # ICAO -> Airport from _procedures
+        self._cifp_airports = {}
         # The UI plans from worker threads, the navdata must only load once
         self._nav_lock = threading.Lock()
         self._airports = {}
@@ -576,9 +578,12 @@ class Generator:
         return classify_approach(approach, self.ils_categories(icao))
 
     def _procedures(self, icao):
-        """Runways and procedures from the CIFP file alone, without the navdata"""
-        info = self._airports.get(icao)
-        return Airport(icao, info, None, self._paths.cifp) if info else None
+        """Runways and procedures from the CIFP file alone, without the
+        navdata, read once per airport"""
+        if icao not in self._cifp_airports:
+            info = self._airports.get(icao)
+            self._cifp_airports[icao] = Airport(icao, info, None, self._paths.cifp) if info else None
+        return self._cifp_airports[icao]
 
     def field_elevation(self, icao):
         """Highest runway threshold in the navdata, ft; airports-py's often
