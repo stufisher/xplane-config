@@ -62,21 +62,28 @@ def _box(x, y, w, h):
     return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" fill="none" stroke="{INK}" stroke-width="1"/>'
 
 
-def _altitude(x, y, leg: Leg, size=10, anchor="middle") -> str:
+def _level(alt: int, transition_alt: int | None = None) -> str:
+    """e.g. "3000", or "FL200" above the transition altitude when given"""
+    return f"FL{alt // 100:03d}" if transition_alt and alt > transition_alt else str(alt)
+
+
+def _altitude(x, y, leg: Leg, size=10, anchor="middle", transition_alt=None) -> str:
     """Altitude constraint with the chart marks: a line under for at or
-    above, over for at or below, both for at; between stacks the two"""
+    above, over for at or below, both for at; between stacks the two. Flight
+    levels above transition_alt when given."""
     if leg.alt1 is None:
         return ""
-    width = len(str(leg.alt1)) * size * 0.58
+    upper = _level(leg.alt1, transition_alt)
+    width = len(upper) * size * 0.58
     left = {"middle": x - width / 2, "start": x, "end": x - width}[anchor]
     parts = []
     if leg.alt_kind == "B":
-        parts.append(_text(x, y, leg.alt1, size, anchor))
+        parts.append(_text(x, y, upper, size, anchor))
         parts.append(_line(left, y - size - 1, left + width, y - size - 1))
-        parts.append(_text(x, y + size + 2, leg.alt2, size, anchor))
+        parts.append(_text(x, y + size + 2, _level(leg.alt2, transition_alt), size, anchor))
         parts.append(_line(left, y + size + 5, left + width, y + size + 5))
         return "".join(parts)
-    parts.append(_text(x, y, leg.alt1, size, anchor))
+    parts.append(_text(x, y, upper, size, anchor))
     if leg.alt_kind in ("+", "@"):
         parts.append(_line(left, y + 3, left + width, y + 3))
     if leg.alt_kind in ("-", "@"):
@@ -580,7 +587,7 @@ def _north_and_scale(project, left, top, right, bottom, variation) -> str:
     return "".join(parts)
 
 
-def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None) -> str:
+def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None, transition_alt=None) -> str:
     """Label lines beside the fix at x, y, in the first place round it inside
     frame (left, top, right, bottom) and clear of taken, which it's added
     to, and of the drawn segments ((x1, y1), (x2, y2)); failing that clear
@@ -617,7 +624,7 @@ def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None) -> str:
     line_y = y + dy + 10
     for text, size, weight, colour in lines:
         if text is None:
-            parts.append(_altitude(x + dx, line_y, leg, size, anchor))
+            parts.append(_altitude(x + dx, line_y, leg, size, anchor, transition_alt))
             line_y += 13 + (leg.alt_kind == "B") * 12
         else:
             parts.append(_line_text(x + dx, line_y, text, size, anchor, weight, colour))
@@ -908,7 +915,7 @@ def _edge_point(outside, inside, box):
     return x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
 
 
-def _entry_label(x, y, name, first: Leg, box, taken, nav=None, word="from") -> str:
+def _entry_label(x, y, name, first: Leg, box, taken, nav=None, word="from", transition_alt=None) -> str:
     """Transition name, its first fix and altitude in a box just inside the
     frame where the transition enters, slid along the edge clear of other
     labels and fixes, with a leader back to the entry when moved; a navaid
@@ -957,7 +964,7 @@ def _entry_label(x, y, name, first: Leg, box, taken, nav=None, word="from") -> s
     if len(lines) > 1:
         out.append(_text(bx + 4, by + 24, lines[1], 8, fill=MUTED))
     if first.alt1 is not None:
-        out.append(_altitude(bx + 4, by + 14 + 12 * len(lines), first, 9, "start"))
+        out.append(_altitude(bx + 4, by + 14 + 12 * len(lines), first, 9, "start", transition_alt))
     return "".join(out)
 
 

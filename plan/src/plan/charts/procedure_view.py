@@ -35,6 +35,7 @@ from .chart_view import (
     _holds,
     _inside,
     _leg_end,
+    _level,
     _line,
     _navaid_fix,
     _navaid_lines,
@@ -281,20 +282,21 @@ def _fit_points(chart: ProcedureChart, routes) -> list:
     return every
 
 
-def _short_alt(leg: Leg) -> str:
+def _short_alt(leg: Leg, transition_alt: int | None = None) -> str:
     """e.g. "↑1840" at or above, "↓5000" at or below, "3000" at"""
     if leg.alt1 is None:
         return ""
+    alt = _level(leg.alt1, transition_alt)
     if leg.alt_kind == "+":
-        return f"↑{leg.alt1}"
+        return f"↑{alt}"
     if leg.alt_kind == "-":
-        return f"↓{leg.alt1}"
+        return f"↓{alt}"
     if leg.alt_kind == "B" and leg.alt2 is not None:
-        return f"{leg.alt2}-{leg.alt1}"
-    return str(leg.alt1)
+        return f"{_level(leg.alt2, transition_alt)}-{alt}"
+    return alt
 
 
-def stub_label(leg: Leg) -> str:
+def stub_label(leg: Leg, transition_alt: int | None = None) -> str:
     """e.g. "268° ↑1000", "HDG 133° intercept", "HDG 268° vectors" or
     "268° D3.0 GUR ↑1840" for a leg drawn without an end fix"""
     course = f"{leg.course:03.0f}°" if leg.course is not None else ""
@@ -307,7 +309,7 @@ def stub_label(leg: Leg) -> str:
         words.append("intercept")
     elif leg.path in ("VM", "FM"):
         words.append("vectors")
-    words.append(_short_alt(leg))
+    words.append(_short_alt(leg, transition_alt))
     return " ".join(w for w in words if w)
 
 
@@ -355,6 +357,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
     top, bottom = PLAN_TOP, PLAN_BOTTOM
     box = (left, top, right, bottom)
     variation = chart.variation
+    ta = chart.transition_alt
     # Fitted first with stubs at their nm length, then redrawn with stubs a
     # fixed length on screen, as stubs have no end point to fit
     project = _Projection(_fit_points(chart, _routes(chart, OPEN_LEG_NM)), left, top, right, bottom)
@@ -401,7 +404,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             parts.append(_line(px, py, x, y, width, "5 3" if kind in ("stub", "climb") else "", colour))
             if kind == "stub":
                 parts.append(_arrow(px, py, x, y).replace(f'fill="{INK}"', f'fill="{colour}"'))
-                labels.append(((px, py), (x, y), stub_label(leg), colour))
+                labels.append(((px, py), (x, y), stub_label(leg, ta), colour))
                 continue
             if kind == "climb":
                 parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>')
@@ -487,7 +490,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             ex, ey = _edge_point(projected[i - 1], projected[i], box)
         parts.append(
             _entry_label(ex, ey, name if group == "enroute" else end_leg.fix, end_leg, box, taken,
-                         chart.navaids.get(end_leg.fix), "to" if sid else "from")
+                         chart.navaids.get(end_leg.fix), "to" if sid else "from", ta)
         )
 
     for (x, y), leg in fixes:
@@ -508,7 +511,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             lines.append((_hold_text(hold) if hold else "HOLD", 8, "bold", INK))
             if leg.fix in chart.hold_sources:
                 lines.append((f"as {chart.hold_sources[leg.fix]}", 8, "normal", MUTED))
-        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box))
+        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box, ta))
     # Where a leg ends at a DME distance, labelled as a fix would be
     for (x, y), leg in dme_ends:
         lines = [(f"D{leg.distance:.1f} {leg.navaid}".strip(), 9, "bold", INK)]
@@ -518,11 +521,11 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             lines.append((None, 9, "normal", INK))
         if leg.speed:
             lines.append((speed_words(leg).upper(), 8, "normal", INK))
-        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box))
+        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box, ta))
     # Where a climb turns, labelled with the altitude that sets it
     for (x, y), leg in climb_ends:
-        lines = [(f"at {leg.alt1}", 9, "bold", INK)]
-        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box))
+        lines = [(f"at {_level(leg.alt1, ta)}", 9, "bold", INK)]
+        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box, ta))
     for a, b, label, colour in labels:
         parts.append(_label_along(a, b, label, colour, taken))
 
@@ -561,8 +564,12 @@ def briefing(chart: ProcedureChart) -> list[tuple[str, str]]:
         initial = sid_initial_alt(legs)
         if initial:
             kind, where, alt = initial
-            # where is the leg's type, such as CA, for a leg without a fix
-            where = where if where in {leg.fix for leg in legs} else ""
+            # Named only when reached at a fix: a climb leg's own fix is where
+            # it starts
+            reached = {
+                leg.fix for leg in legs if leg.alt1 == alt and leg.path not in CLIMB_PATHS
+            }
+            where = where if where in reached else ""
             value = f"{alt}{'+' if kind == '+' else ''} {where}".strip()
         else:
             value = "-"
@@ -610,16 +617,20 @@ def _strip(chart: ProcedureChart) -> str:
 def constraint_rows(chart: ProcedureChart) -> list[tuple[str, str, Leg, str]]:
     """(fix, its radial and DME, the leg for its altitude, speed) for each
     fix or fixless leg with a constraint, the highlighted route first, each
-    once"""
+    once; a climb from a fix is named e.g. "044° from D044J" """
     rows, seen = [], set()
     for leg in chart.flown() + chart.legs:
         if leg.alt1 is None and not leg.speed:
             continue
-        name = leg.fix or stub_label(leg).replace(_short_alt(leg), "").strip()
+        climb = leg.path in CLIMB_PATHS
+        name = leg.fix if leg.fix and not climb else stub_label(replace(leg, alt1=None))
+        if climb and leg.fix:
+            name = f"{name} from {leg.fix}"
         if name in seen:
             continue
         seen.add(name)
-        rows.append((name, ", ".join(position_texts(chart, leg)), leg, speed_words(leg)))
+        position = "" if climb else ", ".join(position_texts(chart, leg))
+        rows.append((name, position, leg, speed_words(leg)))
     return rows
 
 
@@ -654,7 +665,7 @@ def _text_block(chart: ProcedureChart, top: float) -> tuple[str, float]:
         parts.append(_line(left, y, right, y, 0.5, colour=MUTED))
         parts.append(_text(columns[0], y + 13, name, 10, weight="bold"))
         parts.append(_text(columns[1], y + 13, position, 10))
-        parts.append(_altitude(columns[2], y + 13, leg, 10, "start"))
+        parts.append(_altitude(columns[2], y + 13, leg, 10, "start", chart.transition_alt))
         parts.append(_text(columns[3], y + 13, speed.upper(), 10))
         y += ROW_H + (12 if leg.alt_kind == "B" else 0)
     parts.append(_box(left, table_top, right - left, y - table_top))
