@@ -70,9 +70,13 @@ FOCUS_RADIUS_NM = 25
 DME_PATHS = ("CD", "FD", "VD")
 # Legs ending at an altitude
 CLIMB_PATHS = ("CA", "FA", "VA")
-# Sharpest turn after a climb that is placed, degrees; the width of a sharper
-# one, which the navdata leaves out, would put it far off
+# Sharpest turn after a climb placed from the coded leg lengths, degrees; the
+# width of a sharper one, which the navdata leaves out, would put it far off
 CLIMB_TURN_MAX = 90
+# A sharper turn is drawn as early as it can be flown, with this radius, nm:
+# about 250 kt true at 25 degrees of bank
+TURN_RADIUS_NM = 2.0
+TURN_STEP_DEG = 10
 # Text block under the plan view
 ROUTE_LABEL_W = 86
 LINE_H = 14
@@ -84,12 +88,16 @@ def _segments(legs: list[Leg], start, variation, stub_nm):
     flown from start; kind is "leg" between fixes or to an intercept, "dme"
     for a leg ending at a DME distance, "climb" for one to an altitude ending
     at the turn _climb_turn finds, "stub" for one with no end point and
-    "inbound" for the course into a fix after a stub. An intercept leg
+    "inbound" for the course into a fix after a stub. After a climb with a
+    sharp turn, "turn" is each piece of the earliest turn, "early" the
+    intercept leg from it and "joined" the course into the fix from there. An intercept leg
     followed by a CF ends where it meets that course; other stubs leave a
     gap, the next leg starting at its own fix."""
     segments, fixes = [], []
     position = start
     after_stub = False
+    # Flying from the earliest turn, until the next fix
+    early = False
     for i, leg in enumerate(legs):
         here = (leg.lat, leg.lon) if leg.lat is not None else None
         following = legs[i + 1] if i + 1 < len(legs) else None
@@ -109,7 +117,7 @@ def _segments(legs: list[Leg], start, variation, stub_nm):
             segments.append((base, end, leg, "dme"))
             position, after_stub = end, False
         elif meet is not None:
-            segments.append((position, meet, leg, "leg"))
+            segments.append((position, meet, leg, "early" if early else "leg"))
             position, after_stub = meet, False
         elif leg.path in STUB_PATHS:
             base = here if leg.path in ("FA", "FM") and here else position
@@ -125,18 +133,23 @@ def _segments(legs: list[Leg], start, variation, stub_nm):
             if base is not None and leg.course is not None:
                 end = _destination(base, leg.course + variation, stub_nm)
                 segments.append((base, end, leg, "stub"))
+            points = _early_turn(base, legs[i : i + 3], variation)
+            if points:
+                segments += [(a, b, leg, "turn") for a, b in zip(points, points[1:])]
+                position, after_stub, early = points[-1], False, True
+                continue
             position, after_stub = None, True
         elif here:
             if leg.path in HOLD_PATHS:
                 pass
             elif position is not None and not after_stub and leg.path != "IF":
-                segments.append((position, here, leg, "leg"))
+                segments.append((position, here, leg, "joined" if early else "leg"))
             elif leg.path == "CF" and leg.course is not None:
                 back = leg.distance or OPEN_LEG_NM
                 begin = _destination(here, leg.course + variation + 180, back)
                 segments.append((begin, here, leg, "inbound"))
             fixes.append((here, leg))
-            position, after_stub = here, False
+            position, after_stub, early = here, False, False
         else:
             position, after_stub = None, True
     return segments, fixes, position
@@ -175,12 +188,11 @@ def _intercept(start, bearing, following: Leg | None, variation):
     return _destination(start, bearing, t)
 
 
-def _climb_turn(start, legs: list[Leg], variation):
-    """Where a climb to an altitude from start turns onto the intercept leg
-    after it, so that leg joins the following CF at its coded length from the
-    fix. The altitude itself gives no position. None when the legs aren't
-    such a sequence, turn too sharply or don't meet."""
-    if start is None or len(legs) < 3:
+def _turn_degrees(legs: list[Leg]) -> float | None:
+    """Degrees turned, right positive, from a climb to an altitude onto the
+    intercept leg after it; None unless legs are those two and the CF whose
+    course is intercepted"""
+    if len(legs) < 3:
         return None
     climb, intercept, final = legs
     if (
@@ -191,11 +203,24 @@ def _climb_turn(start, legs: list[Leg], variation):
         or final.path != "CF"
         or final.course is None
         or final.lat is None
-        or not final.distance
-        or final.distance_is_time
     ):
         return None
-    if abs((intercept.course - climb.course + 180) % 360 - 180) > CLIMB_TURN_MAX:
+    right = (intercept.course - climb.course) % 360
+    if intercept.turn == "R" or (intercept.turn != "L" and right <= 180):
+        return right
+    return right - 360
+
+
+def _climb_turn(start, legs: list[Leg], variation):
+    """Where a climb to an altitude from start turns onto the intercept leg
+    after it, so that leg joins the following CF at its coded length from the
+    fix. The altitude itself gives no position. None when the legs aren't
+    such a sequence, turn too sharply or don't meet."""
+    degrees = _turn_degrees(legs)
+    if start is None or degrees is None or abs(degrees) > CLIMB_TURN_MAX:
+        return None
+    climb, intercept, final = legs
+    if not final.distance or final.distance_is_time:
         return None
     join = _destination((final.lat, final.lon), final.course + variation + 180, final.distance)
     onto = replace(intercept, path="CF", lat=join[0], lon=join[1])
@@ -204,6 +229,28 @@ def _climb_turn(start, legs: list[Leg], variation):
     if turn is None or _intercept(turn, intercept.course + variation, final, variation) is None:
         return None
     return turn
+
+
+def _early_turn(start, legs: list[Leg], variation) -> list:
+    """Points along the turn onto the intercept leg after a climb to an
+    altitude, flown at start, the earliest it can be; empty when the legs
+    aren't such a sequence, the turn isn't sharp or the intercept leg doesn't
+    reach the following CF from it"""
+    degrees = _turn_degrees(legs)
+    if start is None or degrees is None or abs(degrees) <= CLIMB_TURN_MAX:
+        return []
+    climb, intercept, final = legs
+    side = 90 if degrees > 0 else -90
+    course = climb.course + variation
+    middle = _destination(start, course + side, TURN_RADIUS_NM)
+    steps = math.ceil(abs(degrees) / TURN_STEP_DEG)
+    points = [start] + [
+        _destination(middle, course - side + degrees * n / steps, TURN_RADIUS_NM)
+        for n in range(1, steps + 1)
+    ]
+    if _intercept(points[-1], intercept.course + variation, final, variation) is None:
+        return []
+    return points
 
 
 def _runway_start(chart: ProcedureChart, transition: str | None):
@@ -388,14 +435,30 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
     labels = []
     dme_ends = []
     climb_ends = []
+    turns = []
+    curves = []
     # Every line drawn, on screen, which fix labels keep off
     segments_drawn = []
     for group, name, segments, fixes, lit in sorted(routes, key=lambda r: r[4]):
         colour = INK if lit else MUTED
         width = 2.0 if lit else 1.0
+        turn = [(project(a), project(b), leg) for a, b, leg, kind in segments if kind == "turn"]
+        if turn:
+            path = "".join(f"M {px:.1f} {py:.1f} L {x:.1f} {y:.1f} " if i == 0 else f"L {x:.1f} {y:.1f} "
+                           for i, ((px, py), (x, y), _) in enumerate(turn))
+            parts.append(
+                f'<path d="{path.strip()}" fill="none" stroke="{colour}" '
+                f'stroke-width="{width}" stroke-dasharray="5 3"/>'
+            )
+            _, middle, leg = turn[len(turn) // 2]
+            if leg.alt1 is not None and _inside(middle, box):
+                turns.append((middle, leg, colour))
+            curves += [(a, b) for a, b, _ in turn]
         for a, b, leg, kind in segments:
             (px, py), (x, y) = project(a), project(b)
             segments_drawn.append(((px, py), (x, y)))
+            if kind == "turn":
+                continue
             curve = _curve(px, py, x, y, leg, None, project, variation) if kind == "leg" else ""
             if curve:
                 parts.append(
@@ -403,7 +466,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
                     f'stroke-width="{width}"/>'
                 )
                 continue
-            parts.append(_line(px, py, x, y, width, "5 3" if kind in ("stub", "climb") else "", colour))
+            parts.append(_line(px, py, x, y, width, "5 3" if kind in ("stub", "climb", "early") else "", colour))
             if kind == "stub":
                 parts.append(_arrow(px, py, x, y).replace(f'fill="{INK}"', f'fill="{colour}"'))
                 labels.append(((px, py), (x, y), stub_label(leg, ta), colour))
@@ -422,9 +485,11 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             visible = _clip_segment((px, py), (x, y), box, 30)
             if not visible or math.hypot(visible[1][0] - visible[0][0], visible[1][1] - visible[0][1]) < 50:
                 continue
+            # Lengths flown from the earliest turn vary with where it's made
+            length = "" if kind in ("early", "joined") else f" {_nm(a, b):.1f}"
             if leg.path in ("CI", "VI") and leg.course is not None:
                 prefix = "HDG " if leg.path == "VI" else ""
-                labels.append((visible[0], visible[1], f"{prefix}{leg.course:03.0f}° {_nm(a, b):.1f}", colour))
+                labels.append((visible[0], visible[1], f"{prefix}{leg.course:03.0f}°{length}", colour))
                 course = None
             elif leg.path == "CF" and leg.course is not None:
                 course = leg.course
@@ -435,10 +500,10 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             if course is not None and leg.fix_kind == "VOR":
                 # Into a VOR, as the radial flown inbound and its track
                 radial = (course + 180) % 360
-                label = f"{leg.fix} R{round(radial) % 360:03d} ({course:03.0f}°) {_nm(a, b):.1f}"
+                label = f"{leg.fix} R{round(radial) % 360:03d} ({course:03.0f}°){length}"
                 labels.append((visible[0], visible[1], label, colour))
             elif course is not None:
-                labels.append((visible[0], visible[1], f"{course:03.0f}° {_nm(a, b):.1f}", colour))
+                labels.append((visible[0], visible[1], f"{course:03.0f}°{length}", colour))
             # Direction of flight, three quarters along the visible part
             (ax, ay), (bx, by) = visible
             mx, my = ax + (bx - ax) * 0.75, ay + (by - ay) * 0.75
@@ -528,6 +593,11 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
     for (x, y), leg in climb_ends:
         lines = [(f"at {_level(leg.alt1, ta)}", 9, "bold", INK)]
         parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box, ta))
+    for (x, y), leg, colour in turns:
+        lines = [(f"at {_level(leg.alt1, ta)} or later", 9, "bold", colour)]
+        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box, ta))
+    # Labels along the lines keep off the turns
+    taken += [(min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)) for (ax, ay), (bx, by) in curves]
     for a, b, label, colour in labels:
         parts.append(_label_along(a, b, label, colour, taken))
 
