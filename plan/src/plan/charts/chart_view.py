@@ -519,20 +519,9 @@ def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> st
 
     for (x, y), leg in fixes:
         parts.append(_symbol(x, y, leg))
-        nav = chart.navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
-        # A navaid by its name, boxed ident and frequency, and Morse code
-        lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
-        role = " ".join(
-            ([f"({leg.role})"] if leg.role else []) + iaf_names.get(leg.fix, [])
-        )
-        if role:
-            lines.append((role, 8, "normal", MUTED))
-        if dme_text(leg):
-            lines.append((dme_text(leg), 8, "normal", MUTED))
-        if leg.alt1 is not None:
-            lines.append((None, 9, "normal", INK))
-        if leg.speed:
-            lines.append((f"MAX {leg.speed} KT", 8, "normal", INK))
+        positions = [dme_text(leg)] if dme_text(leg) else []
+        speed = f"MAX {leg.speed} KT" if leg.speed else ""
+        lines = _fix_lines(leg, chart.navaids, iaf_names.get(leg.fix, []), positions, speed)
         parts.append(_fix_label(x, y, leg, lines, taken))
 
     # The localizer's box beside the outer end of its feather
@@ -733,6 +722,23 @@ def _navaid_lines(nav) -> list[tuple[str, int, str, str]]:
         (f"{BOXED}{nav.ident} {nav.frequency_text}", 10, "bold", INK),
         (nav.morse, 8, "bold", INK),
     ]
+
+
+def _fix_lines(leg: Leg, navaids, transitions, positions, speed) -> list[tuple]:
+    """A fix's label lines for _fix_label: its name, or a navaid's name, boxed
+    ident and frequency, and Morse code; its role and the transitions named
+    at it; positions; its altitude, as a None text; and speed"""
+    nav = navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
+    lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
+    role = " ".join(([f"({leg.role})"] if leg.role else []) + transitions)
+    if role:
+        lines.append((role, 8, "normal", MUTED))
+    lines += [(text, 8, "normal", MUTED) for text in positions]
+    if leg.alt1 is not None:
+        lines.append((None, 9, "normal", INK))
+    if speed:
+        lines.append((speed, 8, "normal", INK))
+    return lines
 
 
 def _line_text(x, y, text, size, anchor, weight, colour) -> str:

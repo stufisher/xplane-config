@@ -30,13 +30,13 @@ from .chart_view import (
     _edge_point,
     _entry_label,
     _fix_label,
+    _fix_lines,
     _hold_corners,
     _holds,
     _inside,
     _level,
     _line,
     _navaid_fix,
-    _navaid_lines,
     _north_and_scale,
     _overlaps,
     _relief,
@@ -323,17 +323,9 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
 
     for (x, y), leg in fixes:
         parts.append(_symbol(x, y, leg))
-        nav = chart.navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
-        lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
-        role = " ".join(([f"({leg.role})"] if leg.role else []) + names.get(leg.fix, []))
-        if role:
-            lines.append((role, 8, "normal", MUTED))
-        for text in position_texts(chart, leg):
-            lines.append((text, 8, "normal", MUTED))
-        if leg.alt1 is not None:
-            lines.append((None, 9, "normal", INK))
-        if leg.speed:
-            lines.append((speed_words(leg).upper(), 8, "normal", INK))
+        lines = _fix_lines(
+            leg, chart.navaids, names.get(leg.fix, []), position_texts(chart, leg), speed_words(leg).upper()
+        )
         if leg.fix in chart.holds:
             hold = chart.holds[leg.fix]
             lines.append((_hold_text(hold) if hold else "HOLD", 8, "bold", INK))
