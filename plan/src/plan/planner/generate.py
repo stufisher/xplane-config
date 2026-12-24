@@ -17,6 +17,7 @@ from airports.airport_data import airports as AIRPORTS
 
 from ..core.apt import heading_and_length, parse_airport_data
 from ..core.fms import dms2deg, runway_matches
+from ..core.geo import nm, point_at, true_bearing
 from ..core.places import Places, download_missing
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
@@ -83,36 +84,6 @@ def classify_approach(name, ils_categories) -> ApproachClass:
         return ApproachClass(2, "GLS")
     kind = APPROACH_TYPES.get(letter, letter)
     return ApproachClass(3 if letter in "RHP" else 4, kind)
-
-
-def nm(a, b):
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    h = (
-        math.sin((la2 - la1) / 2) ** 2
-        + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    )
-    return 3440.065 * 2 * math.asin(math.sqrt(h))
-
-
-def course(a, b):
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    y = math.sin(lo2 - lo1) * math.cos(la2)
-    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(
-        lo2 - lo1
-    )
-    return math.degrees(math.atan2(y, x)) % 360
-
-
-def point_from(p, bearing, distance):
-    """Position distance nm from p on bearing, degrees true"""
-    d = distance / 3440.065
-    b = math.radians(bearing)
-    la1, lo1 = math.radians(p[0]), math.radians(p[1])
-    la2 = math.asin(math.sin(la1) * math.cos(d) + math.cos(la1) * math.sin(d) * math.cos(b))
-    lo2 = lo1 + math.atan2(
-        math.sin(b) * math.sin(d) * math.cos(la1), math.cos(d) - math.sin(la1) * math.sin(la2)
-    )
-    return math.degrees(la2), (math.degrees(lo2) + 540) % 360 - 180
 
 
 def reciprocal_runway(runway):
@@ -1052,7 +1023,7 @@ class Generator:
         levels = (
             [int(cruise_fl) * 100]
             if cruise_fl
-            else cruise_levels(direct, course(dep.pos, des.pos))
+            else cruise_levels(direct, true_bearing(dep.pos, des.pos))
         )
         results = []
         for level in levels:
@@ -1187,8 +1158,9 @@ class Generator:
             return None
         threshold = des.runways[des_rwy]
         # From the far end through the threshold is the approach, outbound
-        outbound = course(other, threshold)
-        position = point_from(threshold, outbound, FINAL_NM)
+        outbound = true_bearing(other, threshold)
+        lat, lon = point_at(threshold, outbound, FINAL_NM)
+        position = lat, (lon + 540) % 360 - 180
         return (f"{des_rwy}+{FINAL_NM}", KIND_LATLON, "DRCT", position)
 
     def plan_path(self, adep, ades):

@@ -8,6 +8,7 @@ import math
 
 from ..checklist.checks import sid_initial_alt
 from ..core.cifp import Leg
+from ..core.geo import flat_nm, point_at, true_bearing
 from .chart_view import (
     FOCUS_MIN_NM,
     FOCUS_TRANSITION_LEGS,
@@ -15,7 +16,6 @@ from .chart_view import (
     INK,
     MARGIN,
     MUTED,
-    OPEN_LEG_NM,
     PAPER,
     REFERENCED_NAVAID_NM,
     STRIP_ROW,
@@ -23,11 +23,9 @@ from .chart_view import (
     _Projection,
     _altitude,
     _arrow,
-    _bearing,
     _box,
     _clip_segment,
     _curve,
-    _destination,
     _edge_point,
     _entry_label,
     _fix_label,
@@ -38,7 +36,6 @@ from .chart_view import (
     _line,
     _navaid_fix,
     _navaid_lines,
-    _nm,
     _north_and_scale,
     _overlaps,
     _relief,
@@ -52,7 +49,7 @@ from .procedure import (
     route_texts,
     speed_words,
 )
-from .procedure_path import CLIMB_PATHS, DME_PATHS, procedure_routes
+from .procedure_path import CLIMB_PATHS, DME_PATHS, OPEN_LEG_NM, procedure_routes
 
 # Plan view
 PLAN_TOP = 120
@@ -75,7 +72,7 @@ def _fit_points(chart: ProcedureChart, routes) -> list:
         if far_end:
             every.append(far_end)
     for bearing in (0, 90, 180, 270):
-        every.append(_destination(chart.centre, bearing, FOCUS_MIN_NM / 2))
+        every.append(point_at(chart.centre, bearing, FOCUS_MIN_NM / 2))
     for group, _, segments, fixes, _ in routes:
         points = [p for a, b, _, _ in segments for p in (a, b)] + [p for p, _ in fixes]
         if group == "enroute":
@@ -88,7 +85,7 @@ def _fit_points(chart: ProcedureChart, routes) -> list:
             continue
         every += _hold_corners(hold, chart.variation)
     for nav in chart.navaids.values():
-        if nav.kind.startswith(("VOR", "NDB")) and _nm(chart.centre, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
+        if nav.kind.startswith(("VOR", "NDB")) and flat_nm(chart.centre, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
             every.append((nav.lat, nav.lon))
     return every
 
@@ -249,7 +246,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             if not visible or math.hypot(visible[1][0] - visible[0][0], visible[1][1] - visible[0][1]) < 50:
                 continue
             # Lengths flown from the earliest turn vary with where it's made
-            length = "" if kind in ("early", "joined") else f" {_nm(a, b):.1f}"
+            length = "" if kind in ("early", "joined") else f" {flat_nm(a, b):.1f}"
             if leg.path in ("CI", "VI") and leg.course is not None:
                 prefix = "HDG " if leg.path == "VI" else ""
                 labels.append((visible[0], visible[1], f"{prefix}{leg.course:03.0f}°{length}", colour))
@@ -257,7 +254,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             elif leg.path == "CF" and leg.course is not None:
                 course = leg.course
             elif leg.path == "TF":
-                course = (_bearing(a, b) - variation) % 360
+                course = (true_bearing(a, b) - variation) % 360
             else:
                 course = None
             if course is not None and leg.fix_kind == "VOR":

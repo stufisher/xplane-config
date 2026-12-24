@@ -5,9 +5,11 @@ from dataclasses import replace
 import math
 
 from ..core.cifp import Leg
-from .chart_view import OPEN_LEG_NM, _bearing, _destination, _leg_end, _nm
+from ..core.geo import flat_nm, point_at, true_bearing
 from .procedure import HOLD_PATHS, ProcedureChart
 
+# Legs without a fix, such as CA or VM, are drawn this long along their course, nm
+OPEN_LEG_NM = 2.5
 # Legs flown on a heading or course with no fix to end at
 STUB_PATHS = ("CA", "VA", "FA", "CI", "VI", "VM", "FM", "CR", "VR")
 # Legs ending at a DME distance
@@ -25,6 +27,29 @@ TURN_SPEED_KT = 250
 # within these multiples of the one flown
 FITTED_RADIUS = (0.5, 1.5)
 TURN_STEP_DEG = 10
+
+
+def leg_end(base, leg: Leg, variation):
+    """Where a leg flown on its course from base ends: an FD, CD or VD leg where
+    it reaches its DME distance from the navaid, an FC leg after its
+    distance; without the navaid the distance counts from base"""
+    bearing = leg.course + variation
+    distance = leg.distance or OPEN_LEG_NM
+    if leg.path in ("FD", "CD", "VD") and leg.navaid_lat is not None and leg.distance:
+        # Flat earth round base: solve |base + t * course - navaid| = distance
+        k = math.cos(math.radians(base[0]))
+        nx = (leg.navaid_lon - base[1]) * k * 60
+        ny = (leg.navaid_lat - base[0]) * 60
+        ux, uy = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
+        along = nx * ux + ny * uy
+        off = nx * nx + ny * ny - distance * distance
+        disc = along * along - off
+        if disc >= 0:
+            roots = [t for t in (along + math.sqrt(disc), along - math.sqrt(disc)) if t >= 0]
+            if roots:
+                # The nearest crossing ahead of base
+                return point_at(base, bearing, min(roots))
+    return point_at(base, bearing, distance)
 
 
 def leg_segments(legs: list[Leg], start, variation, stub_nm):
@@ -58,7 +83,7 @@ def leg_segments(legs: list[Leg], start, variation, stub_nm):
                 continue
             if here:
                 fixes.append((here, leg))
-            end = _leg_end(base, leg, variation)
+            end = leg_end(base, leg, variation)
             segments.append((base, end, leg, "dme"))
             position, after_stub = end, False
         elif meet is not None:
@@ -76,7 +101,7 @@ def leg_segments(legs: list[Leg], start, variation, stub_nm):
                 position, after_stub = turn, False
                 continue
             if base is not None and leg.course is not None:
-                end = _destination(base, leg.course + variation, stub_nm)
+                end = point_at(base, leg.course + variation, stub_nm)
                 segments.append((base, end, leg, "stub"))
             points = _early_turn(base, legs[i : i + 3], variation)
             if points:
@@ -92,7 +117,7 @@ def leg_segments(legs: list[Leg], start, variation, stub_nm):
                 segments.append((position, here, leg, kind))
             elif leg.path == "CF" and leg.course is not None:
                 back = leg.distance or OPEN_LEG_NM
-                begin = _destination(here, leg.course + variation + 180, back)
+                begin = point_at(here, leg.course + variation + 180, back)
                 segments.append((begin, here, leg, "inbound"))
             fixes.append((here, leg))
             position, after_stub, early = here, False, False
@@ -136,7 +161,7 @@ def _intercept(start, bearing, following: Leg | None, variation):
         return None
     if s >= 0:
         return following.lat, following.lon
-    return _destination(start, bearing, t)
+    return point_at(start, bearing, t)
 
 
 def _signed_turn(course, onto, direction) -> float:
@@ -177,7 +202,7 @@ def _climb_turn(start, legs: list[Leg], variation):
     climb, intercept, final = legs
     if not final.distance or final.distance_is_time:
         return None
-    join = _destination((final.lat, final.lon), final.course + variation + 180, final.distance)
+    join = point_at((final.lat, final.lon), final.course + variation + 180, final.distance)
     onto = replace(intercept, path="CF", lat=join[0], lon=join[1])
     turn = _intercept(start, climb.course + variation, onto, variation)
     # The intercept leg must also reach the CF from there
@@ -212,13 +237,13 @@ def _direct_degrees(start, legs: list[Leg], variation) -> float | None:
     radius = _turn_radius(legs)
     turns = []
     for side in {"R": (1,), "L": (-1,)}.get(direct.turn, (1, -1)):
-        middle = _destination(start, course + 90 * side, radius)
-        distance = _nm(middle, (direct.lat, direct.lon))
+        middle = point_at(start, course + 90 * side, radius)
+        distance = flat_nm(middle, (direct.lat, direct.lon))
         if distance <= radius:
             continue
         # The fix is ahead where the turn's circle has a tangent through it
         tangent = math.degrees(math.acos(radius / distance))
-        ahead = _bearing(middle, (direct.lat, direct.lon)) + side * (90 - tangent)
+        ahead = true_bearing(middle, (direct.lat, direct.lon)) + side * (90 - tangent)
         turns.append(side * ((side * (ahead - course)) % 360))
     return min(turns, key=abs, default=None)
 
@@ -242,8 +267,8 @@ def _onto_course(start, legs: list[Leg], variation) -> tuple[float, float] | Non
     degrees = _signed_turn(climb.course, final.course, final.turn)
     # How far start is off the course, on the side the turn comes from
     fix = (final.lat, final.lon)
-    angle = math.radians(_bearing(fix, start) - final.course - variation)
-    distance = _nm(fix, start)
+    angle = math.radians(true_bearing(fix, start) - final.course - variation)
+    distance = flat_nm(fix, start)
     side = 1 if degrees > 0 else -1
     off = side * distance * math.sin(angle)
     width = 1 - math.cos(math.radians(degrees))
@@ -279,10 +304,10 @@ def _early_turn(start, legs: list[Leg], variation) -> list:
         return []
     side = 90 if degrees > 0 else -90
     course = legs[0].course + variation
-    middle = _destination(start, course + side, radius)
+    middle = point_at(start, course + side, radius)
     steps = max(math.ceil(abs(degrees) / TURN_STEP_DEG), 1)
     points = [start] + [
-        _destination(middle, course - side + degrees * n / steps, radius)
+        point_at(middle, course - side + degrees * n / steps, radius)
         for n in range(1, steps + 1)
     ]
     if intercepts and _intercept(points[-1], legs[1].course + variation, legs[2], variation) is None:

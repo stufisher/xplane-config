@@ -4,9 +4,10 @@ from dataclasses import dataclass
 import math
 from types import SimpleNamespace
 
-from .generate import GRADIENT, course, nm
+from ..core.geo import nm, true_bearing
 from ..core.grib import WindsAloft
 from ..core.weather import Challenge, challenge
+from .generate import GRADIENT
 
 # Spacing of the points the route is sampled at, nm
 STEP_NM = 20
@@ -91,7 +92,7 @@ def route_points(waypoints, step=STEP_NM) -> list[RoutePoint]:
         leg = nm(pa, pb)
         if leg == 0:
             continue
-        track = course(pa, pb)
+        track = true_bearing(pa, pb)
         alt_a = a.altitude or 0
         alt_b = b.altitude or 0
         count = max(1, math.ceil(leg / step))

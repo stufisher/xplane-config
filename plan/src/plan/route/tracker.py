@@ -3,11 +3,12 @@ from typing import TYPE_CHECKING, Callable
 
 from nicegui import background_tasks, run, ui
 
+from ..core.geo import nm
 from ..core.plan import Plan
 from ..core.terrain import Ground
 from ..core.weather import metar_wind
 from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
-from ..planner.generate import Generator, nm
+from ..planner.generate import Generator
 from ..takeoff.airframe import a20n
 from ..ui.style import DIVERT_COLOUR
 from ..ui.text import track_text
