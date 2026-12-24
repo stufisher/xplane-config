@@ -21,11 +21,13 @@ from .chart_view import (
     REFERENCED_NAVAID_NM,
     STRIP_ROW,
     WIDTH,
+    _Html,
     _Projection,
     _altitude,
     _arrow,
     _box,
     _briefing_boxes,
+    _cell,
     _clip_segment,
     _curve,
     _edge_point,
@@ -42,7 +44,9 @@ from .chart_view import (
     _north_and_scale,
     _overlaps,
     _relief,
+    _svg,
     _symbol,
+    _table,
     _text,
     _transition,
 )
@@ -63,6 +67,7 @@ STUB_PX = 90
 ROUTE_LABEL_W = 86
 LINE_H = 14
 ROW_H = 18
+NOT_IN_NAVDATA = "MSA, climb gradients and chart notes"
 
 
 def _fit_points(chart: ProcedureChart, routes) -> list:
@@ -163,7 +168,7 @@ def _label_along(a, b, label, colour, taken, size=9) -> str:
     return ""
 
 
-def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
+def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> str:
     left, right = MARGIN, WIDTH - MARGIN
     top, bottom = PLAN_TOP, PLAN_BOTTOM
     box = (left, top, right, bottom)
@@ -177,7 +182,8 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
     parts = []
     if terrain:
         parts.append(_relief(project, left, top, right, bottom))
-    parts.append(_box(left, top, right - left, bottom - top))
+    if frame:
+        parts.append(_box(left, top, right - left, bottom - top))
     parts.append(
         f'<clipPath id="procedure-plan"><rect x="{left}" y="{top}" width="{right - left}" '
         f'height="{bottom - top}"/></clipPath><g clip-path="url(#procedure-plan)">'
@@ -411,24 +417,29 @@ def briefing(chart: ProcedureChart) -> list[tuple[str, str]]:
     return cells
 
 
-def _strip(chart: ProcedureChart) -> str:
-    left, right = MARGIN, WIDTH - MARGIN
-    y = MARGIN
+def _selected(chart: ProcedureChart) -> str:
+    """The highlighted runway and transition, e.g. "RWY 27 · DIN transition" """
     lit = [
         f"RWY {chart.runway.removeprefix('RW')}" if chart.runway_transition(chart.runway) else "",
         f"{chart.transition} transition" if chart.transition else "",
     ]
+    return " · ".join(w for w in lit if w)
+
+
+def _strip(chart: ProcedureChart) -> str:
+    left, right = MARGIN, WIDTH - MARGIN
+    y = MARGIN
     parts = [
         _text(left, y + 16, chart.icao, 16, weight="bold"),
         _text(right, y + 16, title_for(chart), 16, anchor="end", weight="bold"),
-        _text(right, y + 30, " · ".join(w for w in lit if w), 10, anchor="end", fill=MUTED),
+        _text(right, y + 30, _selected(chart), 10, anchor="end", fill=MUTED),
     ]
     y += 36
     parts.append(_briefing_boxes(briefing(chart), y))
     y += 34
     parts.append(_box(left, y, right - left, STRIP_ROW))
     parts.append(
-        _text(left + 4, y + 15, "MSA, climb gradients and chart notes: not in navdata", 10, fill=MUTED)
+        _text(left + 4, y + 15, f"{NOT_IN_NAVDATA}: not in navdata", 10, fill=MUTED)
     )
     return "".join(parts)
 
@@ -505,3 +516,48 @@ def procedure_svg(chart: ProcedureChart, terrain: bool = False) -> str:
         f"{_key(key_top, procedure=True)}</g>"
         "</svg>"
     )
+
+
+def procedure_plan_svg(chart: ProcedureChart, terrain: bool = False) -> str:
+    """The plan view alone and unframed, for the split chart"""
+    body = _plan(chart, terrain, frame=False)
+    return _svg(f"{chart.icao} {title_for(chart)}", PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, body)
+
+
+def procedure_briefing_html(chart: ProcedureChart) -> str:
+    """The briefing strip as HTML, its cells wrapping to the width they're
+    given"""
+    grid = "".join(_cell(label, value) for label, value in briefing(chart))
+    selected = _selected(chart)
+    if selected:
+        grid += _cell("Selected route", selected, wide=True)
+    grid += _cell(NOT_IN_NAVDATA, "not in navdata", wide=True)
+    return f'<div class="cs-grid">{grid}</div>'
+
+
+def _altitude_html(leg: Leg, transition_alt: int | None = None) -> _Html:
+    """The altitude constraint with the chart marks, as _altitude draws"""
+    if leg.alt1 is None:
+        return _Html("")
+    marks = {"+": "cs-above", "-": "cs-below", "@": "cs-above cs-below"}
+    if leg.alt_kind == "B":
+        values = [(leg.alt1, "cs-below"), (leg.alt2, "cs-above")]
+    else:
+        values = [(leg.alt1, marks.get(leg.alt_kind, ""))]
+    return _Html("<br>".join(
+        f'<span class="cs-alt {mark}">{_level(alt, transition_alt)}</span>' for alt, mark in values
+    ))
+
+
+def procedure_text_html(chart: ProcedureChart) -> str:
+    """The route in words per runway and transition and the constraints
+    table as HTML"""
+    route = "".join(_cell(label, text, wide=True) for label, text in route_texts(chart))
+    out = [f'<div class="cs-grid">{route}</div>']
+    rows = [
+        (name, [position, _altitude_html(leg, chart.transition_alt), speed.upper()])
+        for name, position, leg, speed in constraint_rows(chart)
+    ]
+    if rows:
+        out.append(_table([("Fix", ["Position", "Altitude", "Speed"]), *rows], True))
+    return "".join(out)

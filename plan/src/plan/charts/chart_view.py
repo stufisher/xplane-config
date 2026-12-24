@@ -1212,14 +1212,14 @@ def chart_svg(chart: ApproachChart, header: bool = True, terrain: bool = False) 
 
 
 
-def _svg(chart: ApproachChart, top, height, body) -> str:
+def _svg(title: str, top, height, body) -> str:
     """body in an SVG cropped to the box from top to top + height, with no
     paper margin round it"""
     width = WIDTH - 2 * MARGIN
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{MARGIN} {top} {width} {height}" '
         f'width="{width}" height="{height}" role="img">'
-        f"<title>{escape(chart.icao + ' ' + chart.title)}</title>"
+        f"<title>{escape(title)}</title>"
         f'<rect x="{MARGIN}" y="{top}" width="{width}" height="{height}" fill="{PAPER}"/>'
         f"{body}</svg>"
     )
@@ -1227,22 +1227,31 @@ def _svg(chart: ApproachChart, top, height, body) -> str:
 
 def plan_svg(chart: ApproachChart, terrain: bool = False) -> str:
     """The plan view alone and unframed, for the split chart"""
-    return _svg(chart, PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, _plan(chart, terrain, frame=False))
+    body = _plan(chart, terrain, frame=False)
+    return _svg(f"{chart.icao} {chart.title}", PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, body)
 
 
 def profile_svg(chart: ApproachChart) -> str:
     """The profile alone and unframed, for the split chart"""
-    return _svg(chart, PROFILE_TOP, PROFILE_BOTTOM - PROFILE_TOP, _profile(chart, split=True))
+    body = _profile(chart, split=True)
+    return _svg(f"{chart.icao} {chart.title}", PROFILE_TOP, PROFILE_BOTTOM - PROFILE_TOP, body)
+
+
+class _Html(str):
+    """A table value that is already HTML, so isn't escaped"""
 
 
 def _table(rows: list[tuple[str, list]], head: bool = False) -> str:
     """A full-width table with a label leading each row; with head the first
     row is its heading"""
 
+    def content(value):
+        return value if isinstance(value, _Html) else escape(str(value))
+
     def row(label, values, cell):
         return (
             f'<tr><th scope="row">{escape(str(label))}</th>'
-            + "".join(f"<{cell}>{escape(str(v))}</{cell}>" for v in values)
+            + "".join(f"<{cell}>{content(v)}</{cell}>" for v in values)
             + "</tr>"
         )
 
@@ -1292,14 +1301,15 @@ def profile_tables_html(chart: ApproachChart) -> str:
     return "".join(out)
 
 
-def key_html() -> str:
-    """The key as HTML, each symbol a small SVG beside its meaning"""
+def key_html(procedure: bool = False) -> str:
+    """The key as HTML, each symbol a small SVG beside its meaning, for an
+    approach chart or, with procedure, a SID or STAR"""
     return (
         '<div class="cs-key">'
         + "".join(
             f'<span><svg viewBox="-14 -8 28 16" width="28" height="16">{symbol(0, 0)}</svg>'
             f"{escape(meaning)}</span>"
-            for symbol, meaning in _key_entries()
+            for symbol, meaning in _key_entries(procedure)
         )
         + "</div>"
     )
