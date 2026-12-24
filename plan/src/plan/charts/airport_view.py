@@ -5,7 +5,7 @@ from html import escape
 import math
 
 from .airport_diagram import AirportDiagram, Node
-from .chart_view import INK, MUTED, PAPER, _arrow, _box, _line, _overlaps, _Projection, _text
+from .chart_view import INK, MUTED, PAPER, _airport_header, _arrow, _box, _line, _overlaps, _Projection, _text
 
 WIDTH = 760
 HEIGHT = 760
@@ -21,28 +21,6 @@ AIRCRAFT = "#ff7700"
 # Id of the aircraft symbol, moved by the page to the aircraft's position
 AIRCRAFT_ID = "aircraft"
 M_PER_DEG = 111_320
-
-
-def _header(diagram: AirportDiagram) -> str:
-    left, right = MARGIN, WIDTH - MARGIN
-    parts = [
-        _text(left, MARGIN + 16, diagram.icao, 16, weight="bold"),
-        _text(left + 60, MARGIN + 16, diagram.name, 12),
-        _text(right, MARGIN + 16, "AIRPORT", 16, "end", "bold"),
-    ]
-    services = {}
-    for service, mhz, _ in diagram.frequencies:
-        services.setdefault(service, f"{mhz:.3f}")
-    cells = [f"{s} {services[s]}" for s in ("ATIS", "DEL", "GND", "TWR") if s in services]
-    cells.append(f"Elev {diagram.elevation}" if diagram.elevation is not None else "Elev -")
-    y = MARGIN + 26
-    parts.append(_box(left, y, right - left, 24))
-    cell = (right - left) / len(cells)
-    for i, text in enumerate(cells):
-        if i:
-            parts.append(_line(left + i * cell, y, left + i * cell, y + 24))
-        parts.append(_text(left + i * cell + cell / 2, y + 16, text, 10, "middle"))
-    return "".join(parts)
 
 
 def _ring_path(ring: list[Node], project) -> str:
@@ -325,11 +303,12 @@ def _map(diagram: AirportDiagram) -> str:
 
 
 def airport_svg(diagram: AirportDiagram) -> str:
+    header = _airport_header(diagram, "AIRPORT", ("ATIS", "DEL", "GND", "TWR"))
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" '
         f'width="{WIDTH}" height="{HEIGHT}" role="img">'
         f"<title>{escape(diagram.icao + ' airport')}</title>"
         f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{PAPER}"/>'
-        f"{_header(diagram)}{_map(diagram)}"
+        f"{header}{_map(diagram)}"
         "</svg>"
     )

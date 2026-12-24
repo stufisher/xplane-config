@@ -24,6 +24,7 @@ from .chart_view import (
     _altitude,
     _arrow,
     _box,
+    _briefing_boxes,
     _clip_segment,
     _curve,
     _edge_point,
@@ -431,13 +432,7 @@ def _strip(chart: ProcedureChart) -> str:
         _text(right, y + 30, " · ".join(w for w in lit if w), 10, anchor="end", fill=MUTED),
     ]
     y += 36
-    cells = briefing(chart)
-    width = (right - left) / len(cells)
-    for i, (label, value) in enumerate(cells):
-        x = left + i * width
-        parts.append(_box(x, y, width, 34))
-        parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
-        parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
+    parts.append(_briefing_boxes(briefing(chart), y))
     y += 34
     parts.append(_box(left, y, right - left, STRIP_ROW))
     parts.append(

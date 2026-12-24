@@ -256,6 +256,43 @@ def briefing(
     return cells, comms, missed_text(chart)
 
 
+def _briefing_boxes(cells, y) -> str:
+    """A row of equal boxes across the chart, one per (label, value)"""
+    width = (WIDTH - 2 * MARGIN) / len(cells)
+    parts = []
+    for i, (label, value) in enumerate(cells):
+        x = MARGIN + i * width
+        parts.append(_box(x, y, width, 34))
+        parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
+        parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
+    return "".join(parts)
+
+
+def _airport_header(airport, title, services, extra=()) -> str:
+    """The airport's ICAO and name with the chart's title, over a row with the
+    first frequency of each of services, the elevation and the extra texts"""
+    left, right = MARGIN, WIDTH - MARGIN
+    parts = [
+        _text(left, MARGIN + 16, airport.icao, 16, weight="bold"),
+        _text(left + 60, MARGIN + 16, airport.name, 12),
+        _text(right, MARGIN + 16, title, 16, "end", "bold"),
+    ]
+    first = {}
+    for service, mhz, _ in airport.frequencies:
+        first.setdefault(service, f"{mhz:.3f}")
+    cells = [f"{s} {first[s]}" for s in services if s in first]
+    cells.append(f"Elev {airport.elevation}" if airport.elevation is not None else "Elev -")
+    cells += extra
+    y = MARGIN + 26
+    parts.append(_box(left, y, right - left, 24))
+    cell = (right - left) / len(cells)
+    for i, text in enumerate(cells):
+        if i:
+            parts.append(_line(left + i * cell, y, left + i * cell, y + 24))
+        parts.append(_text(left + i * cell + cell / 2, y + 16, text, 10, "middle"))
+    return "".join(parts)
+
+
 def _strip(chart: ApproachChart) -> str:
     """Title, navaid, course, glide path, elevations, frequencies, missed
     approach and minima"""
@@ -268,12 +305,7 @@ def _strip(chart: ApproachChart) -> str:
     ]
     y += 36
     cells, comms, missed = briefing(chart)
-    width = (right - left) / len(cells)
-    for i, (label, value) in enumerate(cells):
-        x = left + i * width
-        parts.append(_box(x, y, width, 34))
-        parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
-        parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
+    parts.append(_briefing_boxes(cells, y))
     y += 34
     # One equal cell per service, ruled apart, "+2" counting its other
     # frequencies
