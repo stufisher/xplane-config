@@ -43,7 +43,7 @@ def _runway(planned: PlannedLanding) -> str:
     name = planned.runway.name.removeprefix("RW")
     length = planned.runway.length_ft
     length_px = RWY_BOTTOM - RWY_TOP
-    parts = [runway_drawing(name, f"{length:,} ft", RWY_BOTTOM)]
+    parts = [runway_drawing(name, length, RWY_BOTTOM)]
     last_label_y = None
     # MED first: it stops sooner, so its label sits lower on the runway
     for mode in ("MED", "LO"):

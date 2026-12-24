@@ -64,9 +64,9 @@ def _threshold(y: float) -> str:
     return "".join(keys)
 
 
-def runway_drawing(name, length, bottom) -> str:
+def runway_drawing(name, length_ft, bottom) -> str:
     """The runway from RWY_TOP down to bottom, px, with name at the bottom
-    end, the opposite runway's at the top and its length, as text, alongside"""
+    end, the opposite runway's at the top and its length alongside"""
     parts = [
         f'<rect x="{RWY_LEFT}" y="{RWY_TOP}" width="{RWY_WIDTH}" height="{bottom - RWY_TOP}" '
         f'fill="{SURFACE}" stroke="{INK}" stroke-width="1.5"/>',
@@ -87,7 +87,7 @@ def runway_drawing(name, length, bottom) -> str:
         _text(
             RWY_LEFT - 12,
             (RWY_TOP + bottom) / 2,
-            length,
+            f"{length_ft:,} ft",
             12,
             MUTED,
             anchor="middle",
@@ -99,7 +99,7 @@ def runway_drawing(name, length, bottom) -> str:
 
 def _runway(takeoff: FlexVSpeeds) -> str:
     length_px = RWY_BOTTOM - RWY_TOP
-    parts = [runway_drawing(takeoff.runwayName, f"{takeoff.availRunway} ft", RWY_BOTTOM)]
+    parts = [runway_drawing(takeoff.runwayName, takeoff.availRunway, RWY_BOTTOM)]
 
     # Without speeds there's no stop point, just the runway
     if takeoff.requiredRunway is None:
@@ -110,13 +110,13 @@ def _runway(takeoff: FlexVSpeeds) -> str:
     stop_y = RWY_BOTTOM - length_px * min(fraction, 1)
     colour = CRITICAL if takeoff.invalid else GOOD
     margin = available - required
-    margin_text = f"Margin {margin} ft" if margin >= 0 else f"Short {-margin} ft"
+    margin_text = f"Margin {margin:,} ft" if margin >= 0 else f"Short {-margin:,} ft"
     parts += [
         f'<line x1="{RWY_LEFT - 6}" y1="{stop_y:.1f}" x2="{RWY_LEFT + RWY_WIDTH + 6}" '
         f'y2="{stop_y:.1f}" stroke="{colour}" stroke-width="3" stroke-linecap="round"/>',
         f'<line x1="{LABEL_X - 6}" y1="{RWY_TOP}" x2="{LABEL_X - 6}" y2="{stop_y:.1f}" '
         f'stroke="{colour}" stroke-width="2" stroke-dasharray="5 4"/>',
-        _text(LABEL_X, stop_y + 16, f"ASD {required} ft", 12),
+        _text(LABEL_X, stop_y + 16, f"ASD {required:,} ft", 12),
     ]
     # Keep the margin label clear of the ASD label when the margin is small
     margin_y = (RWY_TOP + stop_y) / 2 + 4 if stop_y - RWY_TOP >= 40 else stop_y + 32
