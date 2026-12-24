@@ -14,6 +14,7 @@ import numpy as np
 from ..core import terrain
 from ..core.apt import opposite_end, parse_airport_data
 from ..core.cifp import leg_from_row, procedure_rows
+from ..core.earth_nav import read_ils
 from ..core.units import FT_TO_M, M_TO_FT
 from ..core.xplane import XPlanePaths
 from .debrief import LIMITS, debrief
@@ -72,28 +73,11 @@ TERRAIN_UNIT_M = 0.5
 # Ideal landing values the viewer uses
 IDEAL_KEYS = ("t", "x_m", "y_m", "h_ft", "pitch", "bank", "hdg_rel", "ias_kt", "vs_fpm", "g", "thr1")
 
-_ils_index: dict[str, dict[tuple[str, str], tuple[float, float, float]]] = {}
-
 
 def _ils(paths: XPlanePaths, icao: str, runway: str):
-    """(lat, lon, angle) of runway's glideslope antenna in earth_nav.dat, or
-    None; the file's glideslopes are indexed once"""
-    if paths.earth_nav not in _ils_index:
-        index = {}
-        try:
-            with open(paths.earth_nav, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if not line.lstrip().startswith("6 "):
-                        continue
-                    p = line.split()
-                    if len(p) > 10:
-                        # Bearing field: angle × 100000 + true bearing
-                        angle = (float(p[6]) // 1000) / 100
-                        index[(p[8], p[10])] = (float(p[1]), float(p[2]), angle)
-        except OSError:
-            pass
-        _ils_index[paths.earth_nav] = index
-    return _ils_index[paths.earth_nav].get((icao, runway))
+    """(lat, lon, angle) of runway's glideslope antenna, or None"""
+    ils = read_ils(paths.earth_nav).get(icao, {}).get(runway)
+    return (*ils.antenna, ils.glideslope) if ils and ils.antenna else None
 
 
 def _cifp_angle(paths: XPlanePaths, icao: str, runway: str) -> float | None:

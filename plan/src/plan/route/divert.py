@@ -11,6 +11,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 from ..core import paths
 from ..core.apt import airport_positions, heading_and_length, opposite_end
 from ..core.cifp import procedure_legs
+from ..core.earth_nav import Ils, read_ils
 from ..core.geo import nm, true_bearing
 from ..core.terrain import CORRIDOR_STEP_NM
 from ..core.units import M_TO_FT, NM_TO_FT
@@ -102,16 +103,6 @@ MAX_FINAL_NM = 20
 DESCENT_LEG_NM = (5, 10, 15, 20)
 # Terrain loaded round the aircraft and runway, nm
 TERRAIN_AREA_NM = 50
-
-
-@dataclass
-class Ils:
-    ident: str
-    frequency: float
-    course_mag: float
-    course_true: float
-    glideslope: float | None
-    category: str
 
 
 @dataclass
@@ -313,40 +304,6 @@ class Vectors:
     # without one
     via_nm: float = 0.0
     via_heading_mag: float | None = None
-
-
-def read_ils(earth_nav_path) -> dict:
-    """ICAO -> runway -> Ils, from the localizer and glideslope rows.
-
-    A localizer's bearing field holds magnetic course x 360 plus the true
-    course, a glideslope's holds the angle x 100000 plus the true course.
-    """
-    localizers, glideslopes = {}, {}
-    with open(earth_nav_path) as f:
-        for line in f:
-            p = line.split()
-            if len(p) < 11 or p[0] not in ("4", "6"):
-                continue
-            key = (p[8], p[10])
-            value = float(p[6])
-            if p[0] == "4":
-                magnetic = int(value // 360)
-                category = p[11].removeprefix("ILS-cat-") if len(p) > 11 else ""
-                localizers[key] = Ils(
-                    ident=p[7],
-                    frequency=int(p[4]) / 100,
-                    course_mag=float(magnetic),
-                    course_true=value - magnetic * 360,
-                    glideslope=None,
-                    category=category,
-                )
-            else:
-                glideslopes[key] = int(value // 1000) / 100
-    ils = {}
-    for (icao, runway), loc in localizers.items():
-        loc.glideslope = glideslopes.get((icao, runway))
-        ils.setdefault(icao, {})[runway] = loc
-    return ils
 
 
 def to_local(origin, point):
@@ -891,7 +848,6 @@ class Divert:
 
     def __init__(self, generator: Generator):
         self._generator = generator
-        self._ils = None
         # ICAO -> (lat, lon, elevation ft) from the sim's apt.dat, read once
         self._positions = None
         self._positions_lock = threading.Lock()
@@ -957,12 +913,7 @@ class Divert:
         return iata, city, info.get("airport", "")
 
     def ils(self, icao):
-        if self._ils is None:
-            try:
-                self._ils = read_ils(self._generator.paths.earth_nav)
-            except OSError:
-                self._ils = {}
-        return self._ils.get(icao, {})
+        return read_ils(self._generator.paths.earth_nav).get(icao, {})
 
     def airport(
         self, icao, lat, lon, altitude_ft, ground_speed_kt=None

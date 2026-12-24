@@ -17,6 +17,7 @@ from airports.airport_data import airports as AIRPORTS
 
 from ..core.apt import heading_and_length, opposite_end, parse_airport_data
 from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row
+from ..core.earth_nav import read_ils, read_navaids
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
 from ..core.places import Places, download_missing
@@ -165,15 +166,12 @@ class NavDB:
 
         # DME rows only fill in where no VOR or NDB row exists
         self.navaids = {}
-        with open(paths.earth_nav) as f:
-            for line in f:
-                p = line.split()
-                if len(p) < 10 or p[0] not in ("2", "3", "12", "13"):
-                    continue
-                kind = KIND_NDB if p[0] == "2" else KIND_VOR
-                key = (p[7], p[9], kind)
-                if p[0] in ("2", "3") or key not in self.navaids:
-                    self.navaids[key] = (float(p[1]), float(p[2]))
+        for nav in read_navaids(paths.earth_nav):
+            if nav.type in ("ILS", "LOC"):
+                continue
+            key = (nav.ident, nav.region, KIND_NDB if nav.type == "NDB" else KIND_VOR)
+            if nav.type != "DME" or key not in self.navaids:
+                self.navaids[key] = (nav.lat, nav.lon)
 
         # node -> {neighbour: [(airway, base ft, top ft)]}; a segment can be
         # listed once as a low and once as a high airway with different bands
@@ -425,7 +423,6 @@ class Generator:
         self._places = places or Places()
         self._nav = None
         self._apt_runways = {}
-        self._ils = None
         # The UI plans from worker threads, the navdata must only load once
         self._nav_lock = threading.Lock()
         self._airports = {}
@@ -566,19 +563,12 @@ class Generator:
         return sorted(self.airport(icao).runways)
 
     def ils_categories(self, icao):
-        """Runway (26, 09L) -> ILS category from earth_nav.dat, read once"""
-        if self._ils is None:
-            ils = defaultdict(dict)
-            try:
-                with open(self._paths.earth_nav) as f:
-                    for line in f:
-                        p = line.split()
-                        if len(p) > 11 and p[0] == "4" and p[11].startswith("ILS-cat-"):
-                            ils[p[8]][p[10]] = p[11].removeprefix("ILS-cat-")
-            except OSError:
-                pass
-            self._ils = ils
-        return self._ils.get(icao, {})
+        """Runway (26, 09L) -> ILS category, leaving out an IGS or LDA"""
+        found = read_ils(self._paths.earth_nav).get(icao, {})
+        return {
+            runway: ils.category for runway, ils in found.items()
+            if ils.category in ("I", "II", "III")
+        }
 
     def approach_class(self, icao, approach):
         return classify_approach(approach, self.ils_categories(icao))
