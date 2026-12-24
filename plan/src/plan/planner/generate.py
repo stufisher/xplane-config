@@ -16,7 +16,8 @@ import threading
 from airports.airport_data import airports as AIRPORTS
 
 from ..core.apt import heading_and_length, parse_airport_data
-from ..core.fms import dms2deg, runway_matches
+from ..core.cifp import leg_from_row, read_rows, runway_from_row
+from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
 from ..core.places import Places, download_missing
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
@@ -43,6 +44,8 @@ BLOCK_ALLOWANCE_MIN = 20
 CRUISE_NM_PER_MIN = 7.5
 
 KIND_FIX, KIND_VOR, KIND_NDB = 11, 3, 2
+# Leg.fix_kind -> kind of the fix in the route graph
+NODE_KINDS = {"FIX": KIND_FIX, "VOR": KIND_VOR, "NDB": KIND_NDB, "RWY": "RWY"}
 
 # Approach types by the first letter of the CIFP approach name
 APPROACH_TYPES = {
@@ -246,55 +249,39 @@ class Airport:
         # kind -> name -> transition -> [(ident, region, kind)]
         self.procs = {"SID": {}, "STAR": {}, "APPCH": {}}
         self._nav = nav
-        path = os.path.join(cifp_dir, f"{icao}.dat")
-        if os.path.exists(path):
-            self._parse(path)
+        try:
+            self._read(cifp_dir)
+        except FileNotFoundError:
+            pass
         self.elev = max(self.runway_elevations.values(), default=0)
 
-    def _parse(self, path):
+    def _read(self, cifp_dir):
         complete = set()
-        with open(path) as f:
-            for line in f:
-                kind, _, rest = line.partition(":")
-                p = rest.split(",")
-                if kind == "RWY":
-                    name = p[0].strip()
-                    # Some runways have no threshold position, use the airport's
-                    coords = rest.split(";")[1].split(",")
-                    try:
-                        threshold = (dms2deg(coords[0]), dms2deg(coords[1]))
-                    except (ValueError, IndexError):
-                        threshold = (self.lat, self.lon)
-                    self.runways[name] = threshold
-                    if p[3].strip().isdigit():
-                        self.runway_elevations[name] = int(p[3])
-                    continue
-                if kind not in self.procs or len(p) < 9:
-                    continue
-                route_type, name, trans = p[1], p[2], p[3].strip()
-                # Engine-out SIDs are not a departure route
-                if kind == "SID" and route_type == "0":
-                    continue
-                if kind == "APPCH" and route_type != "A":
-                    trans = ""
-                key = (name, trans)
-                if key in complete:
-                    continue
-                ident, region, section, sub = p[4].strip(), p[5].strip(), p[6], p[7]
-                legs = self.procs[kind].setdefault(name, {}).setdefault(trans, [])
-                if ident and (not legs or legs[-1][0] != ident):
-                    if section == "P" and sub == "G":
-                        fix_kind = "RWY"
-                    elif section == "D":
-                        fix_kind = KIND_NDB if sub == "B" else KIND_VOR
-                    elif section == "P" and sub == "N":
-                        fix_kind = KIND_NDB
-                    else:
-                        fix_kind = KIND_FIX
-                    legs.append((ident, region, fix_kind))
-                # Legs after the missed approach point fly the miss
-                if kind == "APPCH" and p[8][3:4] == "M":
-                    complete.add(key)
+        for kind, row in read_rows(cifp_dir, self.icao):
+            if kind == "RWY":
+                runway = runway_from_row(row)
+                # Some runways have no threshold position, use the airport's
+                self.runways[runway.name] = runway.position or self.pos
+                if runway.elevation is not None and runway.elevation >= 0:
+                    self.runway_elevations[runway.name] = runway.elevation
+                continue
+            if kind not in self.procs:
+                continue
+            leg = leg_from_row(row)
+            # Engine-out SIDs are not a departure route
+            if kind == "SID" and leg.route == "0":
+                continue
+            name = row[2].strip()
+            trans = "" if kind == "APPCH" and leg.route != "A" else leg.transition
+            key = (name, trans)
+            if key in complete:
+                continue
+            legs = self.procs[kind].setdefault(name, {}).setdefault(trans, [])
+            if leg.fix and (not legs or legs[-1][0] != leg.fix):
+                legs.append((leg.fix, leg.region, NODE_KINDS[leg.fix_kind]))
+            # Legs after the missed approach point fly the miss
+            if kind == "APPCH" and leg.role == "MAPt":
+                complete.add(key)
 
     @property
     def pos(self):

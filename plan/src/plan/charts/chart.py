@@ -6,8 +6,15 @@ import mmap
 import os
 
 from ..core.apt import find_airport_rows
-from ..core.cifp import Leg, parse_int, procedure_legs
-from ..core.fms import dms2deg, get_waypoint
+from ..core.cifp import (
+    Leg,
+    parse_int,
+    procedure_legs,
+    procedure_names,
+    read_rows,
+    runway_from_row,
+)
+from ..core.fms import get_waypoint
 from ..core.geo import nm
 from ..core.xplane import XPlanePaths
 
@@ -153,24 +160,15 @@ def runway_rows(
     paths: XPlanePaths, icao: str
 ) -> dict[str, tuple[tuple[float, float], int | None]] | None:
     """Runway (RW27) -> (threshold (lat, lon), elevation ft) from icao's CIFP
-    RWY rows; None when the CIFP has no file for icao"""
-    path = os.path.join(paths.cifp, f"{icao}.dat")
-    runways: dict[str, tuple[tuple[float, float], int | None]] = {}
+    RWY rows, without those that carry no position; None when the CIFP has no
+    file for icao"""
     try:
-        with open(path) as f:
-            for line in f:
-                kind, _, rest = line.partition(":")
-                p = rest.split(",")
-                if kind == "RWY":
-                    coords = rest.split(";")[1].split(",") if ";" in rest else []
-                    if len(coords) >= 2 and coords[0].strip():
-                        runways[p[0].strip()] = (
-                            (dms2deg(coords[0]), dms2deg(coords[1])),
-                            parse_int(p[3]),
-                        )
+        runways = [
+            runway_from_row(row) for kind, row in read_rows(paths.cifp, icao) if kind == "RWY"
+        ]
     except OSError:
         return None
-    return runways
+    return {r.name: (r.position, r.elevation) for r in runways if r.position}
 
 
 def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
@@ -379,15 +377,7 @@ def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid 
 
 def approach_names(paths: XPlanePaths, icao: str) -> list[str]:
     """Every approach at icao in the CIFP, in file order"""
-    names = {}
-    try:
-        with open(os.path.join(paths.cifp, f"{icao}.dat")) as f:
-            for line in f:
-                if line.startswith("APPCH:"):
-                    names[line.split(",")[2].strip()] = None
-    except OSError:
-        return []
-    return list(names)
+    return list(procedure_names(paths.cifp, icao, "APPCH"))
 
 
 def approach_label(approach: str) -> str:

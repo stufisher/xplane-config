@@ -6,7 +6,6 @@ import base64
 import bisect
 import json
 import math
-import os
 from pathlib import Path
 from statistics import median
 
@@ -14,7 +13,7 @@ import numpy as np
 
 from ..core import terrain
 from ..core.apt import parse_airport_data
-from ..core.cifp import leg_from_row
+from ..core.cifp import leg_from_row, procedure_rows
 from ..core.xplane import XPlanePaths
 from .debrief import LIMITS, debrief
 from .replay import LandingRecording, LandingSample
@@ -100,17 +99,10 @@ def _ils(paths: XPlanePaths, icao: str, runway: str):
 
 def _cifp_angle(paths: XPlanePaths, icao: str, runway: str) -> float | None:
     """Vertical path angle coded at the runway fix of an approach to runway"""
-    try:
-        with open(os.path.join(paths.cifp, f"{icao}.dat")) as f:
-            for line in f:
-                kind, _, rest = line.partition(":")
-                p = rest.split(",")
-                if kind == "APPCH" and len(p) > 28:
-                    leg = leg_from_row(p)
-                    if leg.fix == f"RW{runway}" and leg.angle:
-                        return leg.angle
-    except OSError:
-        pass
+    for _, _, row in procedure_rows(paths.cifp, icao, ("APPCH",)):
+        leg = leg_from_row(row)
+        if leg.fix == f"RW{runway}" and leg.angle:
+            return leg.angle
     return None
 
 
