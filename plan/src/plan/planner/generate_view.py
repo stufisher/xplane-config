@@ -8,6 +8,7 @@ from nicegui import run, ui
 from ..route.divert import Brake, RunwayEnd, Speeds, landing, landing_distances_ft, runway_ends
 from .enroute import enroute_hazard, enroute_text, enroute_wind, route_points
 from .generate import Generator, block_minutes, runway_score
+from ..core.cifp import with_transition
 from ..map.route_map import RouteMap
 from ..takeoff.airframe import a20n
 from ..core.weather import challenge, is_wet, metar_temp, metar_wind, wind_components
@@ -146,7 +147,7 @@ CHANGE_COLOUR = "#f44336"
 def runway_change_text(generator, plan, change, wind) -> str:
     """Why the runway should change and the STAR, approach and runway proposed"""
     if change.star:
-        star = f"{change.star}.{change.star_trans}" if change.star_trans else change.star
+        star = with_transition(change.star, change.star_trans)
     else:
         star = "no STAR joins the route" if plan.STAR else "-"
     lines = [

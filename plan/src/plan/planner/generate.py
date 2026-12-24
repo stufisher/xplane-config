@@ -16,7 +16,7 @@ import threading
 from airports.airport_data import airports as AIRPORTS
 
 from ..core.apt import heading_and_length, opposite_end, parse_airport_data
-from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row
+from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row, with_transition
 from ..core.earth_nav import read_ils, read_navaids
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
@@ -1105,15 +1105,12 @@ class Generator:
             lines.append(f"{kind} {ident} {via} {alt:.6f} {p[0]:.6f} {p[1]:.6f}")
         lines.append(f"1 {des.icao} ADES {des.elev:.6f} {des.lat:.6f} {des.lon:.6f}")
 
-        def named(name, trans):
-            return f"{name}.{trans}" if trans else name
-
         summary = (
             f"{dep.icao} {dep_rwy or '-'} "
-            f"{named(sid_opt[0], sid_opt[3]) if sid_opt else '-'} "
+            f"{with_transition(sid_opt[0], sid_opt[3]) if sid_opt else '-'} "
             f"{route_string(filed)}{' ' + final[0] if final else ''} "
-            f"{named(star_opt[0], star_opt[3]) if star_opt else '-'} "
-            f"{named(app[1], app_trans) if app else '-'} {des_rwy or '-'} {des.icao}, "
+            f"{with_transition(star_opt[0], star_opt[3]) if star_opt else '-'} "
+            f"{with_transition(app[1], app_trans) if app else '-'} {des_rwy or '-'} {des.icao}, "
             f"{round(total)}nm FL{cruise // 100}"
         )
         return GeneratedPlan(

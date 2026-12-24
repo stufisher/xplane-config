@@ -30,6 +30,11 @@ APPROACH_TYPES = {
 CHART_APPROACH_TYPES = APPROACH_TYPES | {"R": "RNAV (GNSS)", "H": "RNAV (RNP)"}
 
 
+def with_transition(name: str | None, transition: str | None) -> str:
+    """A procedure and its transition as NAME.TRANS, "" without a name"""
+    return f"{name}.{transition}" if name and transition else name or ""
+
+
 @dataclass
 class Leg:
     # Route type: "A" for an approach transition, else the procedure's own

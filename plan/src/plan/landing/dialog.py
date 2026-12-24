@@ -2,6 +2,7 @@ from typing import Callable
 
 from nicegui import ui
 
+from ..core.cifp import with_transition
 from ..core.plan import Plan
 from ..core.weather import metar_wind
 from ..planner.generate import Generator
@@ -63,13 +64,10 @@ class LandingDialog:
                 name: approach_text(name, cls) for name, cls in runways.get(rwy, []) if name
             } or {None: "Visual"}
 
-        def star_key(name, trans):
-            return f"{name}.{trans}" if name and trans else name or ""
-
         def star_options(rwy):
             """STARs to rwy, with the planned one kept and "" for none"""
-            keys = [star_key(n, t) for n, t in self._generator.star_choices(plan.ADES, rwy)]
-            current = star_key(plan.STAR, plan.STARTRANS)
+            keys = [with_transition(n, t) for n, t in self._generator.star_choices(plan.ADES, rwy)]
+            current = with_transition(plan.STAR, plan.STARTRANS)
             if rwy == plan.DESRWY and current and current not in keys:
                 keys.insert(0, current)
             return {"": "No STAR", **{k: k for k in keys}}
@@ -78,8 +76,8 @@ class LandingDialog:
             """The STAR joining the planned route to rwy"""
             planned = self._plan.current
             if rwy == plan.DESRWY:
-                return star_key(plan.STAR, plan.STARTRANS)
-            return star_key(
+                return with_transition(plan.STAR, plan.STARTRANS)
+            return with_transition(
                 *self._generator.star_for(
                     planned.ADES,
                     planned.DESRWY,
@@ -117,7 +115,7 @@ class LandingDialog:
                 )
             stars = star_options(plan.DESRWY)
             star_select = (
-                ui.select(stars, value=star_key(plan.STAR, plan.STARTRANS), label="STAR")
+                ui.select(stars, value=with_transition(plan.STAR, plan.STARTRANS), label="STAR")
                 .props("dense")
                 .style("min-width: 180px")
             )
