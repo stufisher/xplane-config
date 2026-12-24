@@ -10,6 +10,7 @@ from ..core.fms import Waypoint
 from ..core.geo import flat_nm, point_at, true_bearing
 from ..core.terrain import relief
 from ..core.units import KT_TO_FPM, NM_TO_FT, NM_TO_M
+from .procedure import speed_words
 from .procedure_path import OPEN_LEG_NM, leg_end
 
 INK = "#000000"
@@ -520,8 +521,7 @@ def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> st
     for (x, y), leg in fixes:
         parts.append(_symbol(x, y, leg))
         positions = [dme_text(leg)] if dme_text(leg) else []
-        speed = f"MAX {leg.speed} KT" if leg.speed else ""
-        lines = _fix_lines(leg, chart.navaids, iaf_names.get(leg.fix, []), positions, speed)
+        lines = _fix_lines(leg, chart.navaids, iaf_names.get(leg.fix, []), positions)
         parts.append(_fix_label(x, y, leg, lines, taken))
 
     # The localizer's box beside the outer end of its feather
@@ -724,10 +724,10 @@ def _navaid_lines(nav) -> list[tuple[str, int, str, str]]:
     ]
 
 
-def _fix_lines(leg: Leg, navaids, transitions, positions, speed) -> list[tuple]:
+def _fix_lines(leg: Leg, navaids, transitions, positions) -> list[tuple]:
     """A fix's label lines for _fix_label: its name, or a navaid's name, boxed
     ident and frequency, and Morse code; its role and the transitions named
-    at it; positions; its altitude, as a None text; and speed"""
+    at it; positions; its altitude, as a None text; and speed limit"""
     nav = navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
     lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
     role = " ".join(([f"({leg.role})"] if leg.role else []) + transitions)
@@ -736,8 +736,8 @@ def _fix_lines(leg: Leg, navaids, transitions, positions, speed) -> list[tuple]:
     lines += [(text, 8, "normal", MUTED) for text in positions]
     if leg.alt1 is not None:
         lines.append((None, 9, "normal", INK))
-    if speed:
-        lines.append((speed, 8, "normal", INK))
+    if leg.speed:
+        lines.append((speed_words(leg).upper(), 8, "normal", INK))
     return lines
 
 

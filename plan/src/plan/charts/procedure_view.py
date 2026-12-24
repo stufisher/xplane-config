@@ -323,9 +323,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
 
     for (x, y), leg in fixes:
         parts.append(_symbol(x, y, leg))
-        lines = _fix_lines(
-            leg, chart.navaids, names.get(leg.fix, []), position_texts(chart, leg), speed_words(leg).upper()
-        )
+        lines = _fix_lines(leg, chart.navaids, names.get(leg.fix, []), position_texts(chart, leg))
         if leg.fix in chart.holds:
             hold = chart.holds[leg.fix]
             lines.append((_hold_text(hold) if hold else "HOLD", 8, "bold", INK))
