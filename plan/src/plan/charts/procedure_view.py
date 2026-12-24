@@ -2,6 +2,7 @@
 with each fix's constraints beside it, and the route in words with a table
 of its constraints, black on white, drawn from the sim's navdata."""
 
+from dataclasses import replace
 from html import escape
 import math
 
@@ -66,6 +67,11 @@ STUB_PATHS = ("CA", "VA", "FA", "CI", "VI", "VM", "FM", "CR", "VR")
 FOCUS_RADIUS_NM = 25
 # Legs ending at a DME distance
 DME_PATHS = ("CD", "FD", "VD")
+# Legs ending at an altitude
+CLIMB_PATHS = ("CA", "FA", "VA")
+# Sharpest turn after a climb that is placed, degrees; the width of a sharper
+# one, which the navdata leaves out, would put it far off
+CLIMB_TURN_MAX = 90
 # Text block under the plan view
 ROUTE_LABEL_W = 86
 LINE_H = 14
@@ -75,7 +81,8 @@ ROW_H = 18
 def _segments(legs: list[Leg], start, variation, stub_nm):
     """([(from, to, leg, kind)], [(position, leg)] of fixes, end) for legs
     flown from start; kind is "leg" between fixes or to an intercept, "dme"
-    for a leg ending at a DME distance, "stub" for one with no end point and
+    for a leg ending at a DME distance, "climb" for one to an altitude ending
+    at the turn _climb_turn finds, "stub" for one with no end point and
     "inbound" for the course into a fix after a stub. An intercept leg
     followed by a CF ends where it meets that course; other stubs leave a
     gap, the next leg starting at its own fix."""
@@ -107,6 +114,11 @@ def _segments(legs: list[Leg], start, variation, stub_nm):
             base = here if leg.path in ("FA", "FM") and here else position
             if here and leg.path in ("FA", "FM"):
                 fixes.append((here, leg))
+            turn = _climb_turn(base, legs[i : i + 3], variation)
+            if turn is not None:
+                segments.append((base, turn, leg, "climb"))
+                position, after_stub = turn, False
+                continue
             if base is not None and leg.course is not None:
                 end = _destination(base, leg.course + variation, stub_nm)
                 segments.append((base, end, leg, "stub"))
@@ -158,6 +170,37 @@ def _intercept(start, bearing, following: Leg | None, variation):
     if not 0 < t <= INTERCEPT_MAX_NM or s >= 0:
         return None
     return _destination(start, bearing, t)
+
+
+def _climb_turn(start, legs: list[Leg], variation):
+    """Where a climb to an altitude from start turns onto the intercept leg
+    after it, so that leg joins the following CF at its coded length from the
+    fix. The altitude itself gives no position. None when the legs aren't
+    such a sequence, turn too sharply or don't meet."""
+    if start is None or len(legs) < 3:
+        return None
+    climb, intercept, final = legs
+    if (
+        climb.path not in CLIMB_PATHS
+        or climb.course is None
+        or intercept.path not in ("CI", "VI")
+        or intercept.course is None
+        or final.path != "CF"
+        or final.course is None
+        or final.lat is None
+        or not final.distance
+        or final.distance_is_time
+    ):
+        return None
+    if abs((intercept.course - climb.course + 180) % 360 - 180) > CLIMB_TURN_MAX:
+        return None
+    join = _destination((final.lat, final.lon), final.course + variation + 180, final.distance)
+    onto = replace(intercept, path="CF", lat=join[0], lon=join[1])
+    turn = _intercept(start, climb.course + variation, onto, variation)
+    # The intercept leg must also reach the CF from there
+    if turn is None or _intercept(turn, intercept.course + variation, final, variation) is None:
+        return None
+    return turn
 
 
 def _runway_start(chart: ProcedureChart, transition: str | None):
@@ -339,6 +382,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
     # once the fixes are, clear of them
     labels = []
     dme_ends = []
+    climb_ends = []
     # Every line drawn, on screen, which fix labels keep off
     segments_drawn = []
     for group, name, segments, fixes, lit in sorted(routes, key=lambda r: r[4]):
@@ -354,10 +398,16 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
                     f'stroke-width="{width}"/>'
                 )
                 continue
-            parts.append(_line(px, py, x, y, width, "5 3" if kind == "stub" else "", colour))
+            parts.append(_line(px, py, x, y, width, "5 3" if kind in ("stub", "climb") else "", colour))
             if kind == "stub":
                 parts.append(_arrow(px, py, x, y).replace(f'fill="{INK}"', f'fill="{colour}"'))
                 labels.append(((px, py), (x, y), stub_label(leg), colour))
+                continue
+            if kind == "climb":
+                parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>')
+                labels.append(((px, py), (x, y), stub_label(replace(leg, alt1=None)), colour))
+                if leg.alt1 is not None and _inside((x, y), box):
+                    climb_ends.append(((x, y), leg))
                 continue
             if kind == "dme":
                 parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>')
@@ -468,6 +518,10 @@ def _plan(chart: ProcedureChart, terrain: bool = False) -> str:
             lines.append((None, 9, "normal", INK))
         if leg.speed:
             lines.append((speed_words(leg).upper(), 8, "normal", INK))
+        parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box))
+    # Where a climb turns, labelled with the altitude that sets it
+    for (x, y), leg in climb_ends:
+        lines = [(f"at {leg.alt1}", 9, "bold", INK)]
         parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box))
     for a, b, label, colour in labels:
         parts.append(_label_along(a, b, label, colour, taken))
