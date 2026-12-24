@@ -62,10 +62,6 @@ PLAN_BOTTOM = 640
 STUB_PX = 90
 # Legs flown on a heading or course with no fix to end at
 STUB_PATHS = ("CA", "VA", "FA", "CI", "VI", "VM", "FM", "CR", "VR")
-# A SID's plan view frames what lies within this of the airport, nm; routes
-# going further leave the frame, labelled where they cross it. A STAR is
-# framed whole.
-FOCUS_RADIUS_NM = 25
 # Legs ending at a DME distance
 DME_PATHS = ("CD", "FD", "VD")
 # Legs ending at an altitude
@@ -395,9 +391,7 @@ def _routes(chart: ProcedureChart, stub_nm: float):
 def _fit_points(chart: ProcedureChart, routes) -> list:
     """Points the plan view frames: the runways and a readable area round
     them, the runway transitions and common route, the en-route transitions'
-    legs nearest the airport, holds and nearby navaids; for a SID each
-    within FOCUS_RADIUS_NM of the airport"""
-    sid = chart.kind == "SID"
+    legs nearest the airport, holds and nearby navaids"""
     every = []
     for threshold, far_end in chart.runways.values():
         every.append(threshold)
@@ -411,12 +405,11 @@ def _fit_points(chart: ProcedureChart, routes) -> list:
             fix_points = [p for p, _ in fixes]
             near = fix_points[:FOCUS_TRANSITION_LEGS] if chart.kind == "SID" else fix_points[-FOCUS_TRANSITION_LEGS:]
             points = near + [a for a, _, _, kind in segments if kind != "leg"]
-        every += [p for p in points if not sid or _nm(chart.centre, p) <= FOCUS_RADIUS_NM]
+        every += points
     for hold in chart.holds.values():
         if hold is None or hold.course is None:
             continue
-        if not sid or _nm(chart.centre, (hold.lat, hold.lon)) <= FOCUS_RADIUS_NM:
-            every += _hold_corners(hold, chart.variation)
+        every += _hold_corners(hold, chart.variation)
     for nav in chart.navaids.values():
         if nav.kind.startswith(("VOR", "NDB")) and _nm(chart.centre, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
             every.append((nav.lat, nav.lon))
