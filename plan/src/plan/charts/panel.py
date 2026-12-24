@@ -184,6 +184,19 @@ class ChartPanel:
         self._dialog.open()
         await start()
 
+    async def show_procedure(self, which: str):
+        """Chart of the SID or STAR (which) in use, any other chart or airport
+        pickable; nothing without one"""
+        plan = self._shown_arrival() if self._shown_arrival else None
+        if not plan or not getattr(plan, which):
+            return
+        await self._load_airports()
+        self._card.clear()
+        icao, approach = (plan.ADEP, None) if which == "SID" else (plan.ADES, plan.APP)
+        start = self._fill(self._card, plan, icao, approach, True, self._dialog.close, kind=which)
+        self._dialog.open()
+        await start()
+
     async def fill(
         self,
         container,

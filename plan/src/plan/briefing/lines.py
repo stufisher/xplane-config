@@ -37,6 +37,7 @@ class RouteLines:
         on_arrival: Callable,
         on_depart_here: Callable,
         on_airport: Callable,
+        on_procedure: Callable,
     ):
         self._plan = plan
         self._generator = generator
@@ -49,14 +50,17 @@ class RouteLines:
         self._on_depart_here = on_depart_here
         # Opens an airport's chart
         self._on_airport = on_airport
+        # Opens the chart of the route's "SID" or "STAR"
+        self._on_procedure = on_procedure
         self._dep_link = None
         self._dep_rwy = None
         self._dep_tip = None
-        self._dep_end = None
+        self._sid = None
         self._dep_changed = None
         self._dep_changed_tip = None
         self._arr_link = None
         self._arr = None
+        self._arr_dot = None
         self._app = None
         self._app_tip = None
         self._des_rwy = None
@@ -95,7 +99,9 @@ class RouteLines:
                     self._dep_tip = ui.tooltip("").style(
                         "white-space: pre-line; font-size: 0.85rem"
                     )
-                self._dep_end = ui.label("")
+                ui.label("·")
+                # A click opens the SID's chart
+                self._sid = ui.label("").on("click", lambda: self._on_procedure("SID"))
                 # Marks a departure changed in the takeoff popup
                 self._dep_changed = ui.label("↻").style(
                     f"color: {OVERRIDE_COLOUR}"
@@ -113,7 +119,9 @@ class RouteLines:
                     .classes("cursor-pointer underline")
                     .on("click", lambda: self._open_airport(self._in_use.shown(), "ADES"))
                 )
-                self._arr = ui.label("")
+                # The STAR, a click opening its chart, or the diversion airport
+                self._arr = ui.label("").on("click", lambda: self._on_procedure("STAR"))
+                self._arr_dot = ui.label("·")
                 # A click opens the approach chart
                 self._app = (
                     ui.label("")
@@ -157,9 +165,10 @@ class RouteLines:
         plan = self._in_use.arrival()
         if not plan:
             return
-        (_, dep_rwy, dep_end), _ = plan_detail(plan)
+        (_, dep_rwy, sid), _ = plan_detail(plan)
         self._dep_rwy.set_text(dep_rwy)
-        self._dep_end.set_text(dep_end)
+        self._sid.set_text(sid)
+        self._set_link(self._sid, bool(plan.SID))
         self._dep_tip.set_text(
             wind_tip(self._generator, plan.ADEP, metar_wind(self._metar(plan.ADEP)))
         )
@@ -175,9 +184,9 @@ class RouteLines:
         )
         self._dep_changed.set_visibility(changed)
         if changed:
-            (start, rwy, end), _ = plan_detail(planned)
+            (start, rwy, sid), _ = plan_detail(planned)
             self._dep_changed_tip.set_text(
-                f"Changed for the weather, in plan only\nPlanned: {start} {rwy} {end}"
+                f"Changed for the weather, in plan only\nPlanned: {start} {rwy} · {sid}"
             )
 
     def update(self):
@@ -194,10 +203,10 @@ class RouteLines:
         _, (arr_start, app, des_rwy, arr_end) = plan_detail(plan)
         # Diverting, the line names the diversion airport in the divert colour
         if self._divert_target():
-            link, arr_start = "DIVERT", f"{plan.ADES} ·"
+            link, arr_start = "DIVERT", plan.ADES
             colour = DIVERT_COLOUR
         else:
-            link, arr_start = "ARR", arr_start.removeprefix("ARR ")
+            link = "ARR"
             colour = "inherit"
         self._arr_link.set_text(link)
         self._arr_link.style(f"color: {colour}")
@@ -205,6 +214,8 @@ class RouteLines:
         wind = metar_wind(self._metar(plan.ADES))
         approach = self._generator.approach_class(plan.ADES, plan.APP)
         self._arr.set_text(arr_start)
+        self._set_link(self._arr, bool(plan.STAR))
+        self._arr_dot.set_visibility(True)
         self._app.set_text(f"{app} {approach.kind}" if plan.APP else approach.kind)
         self._app.style(f"color: {approach_colour(approach.tier)}")
         self._app_tip.set_text(
@@ -221,9 +232,9 @@ class RouteLines:
         changed = not self._divert_target() and arrival_fields(plan) != arrival_fields(planned)
         self._arr_changed.set_visibility(changed)
         if changed:
-            _, (start, app, rwy, _) = plan_detail(planned)
+            _, (star, app, rwy, _) = plan_detail(planned)
             self._arr_changed_tip.set_text(
-                f"Changed for the weather, in plan only\nPlanned: {start} {app} · {rwy}"
+                f"Changed for the weather, in plan only\nPlanned: ARR {star} · {app} · {rwy}"
             )
 
     def _update_brake(self, plan):
@@ -239,6 +250,14 @@ class RouteLines:
         self._brake.style(f"color: {BRAKE_COLOURS[landing.brake.mode]}")
         self._brake_tip.set_text(tip)
 
+    @staticmethod
+    def _set_link(label, linked: bool):
+        """Style label as a link only when there's a chart to open"""
+        if linked:
+            label.classes("cursor-pointer underline")
+        else:
+            label.classes(remove="cursor-pointer underline")
+
     async def _open_airport(self, plan, field):
         """Chart of the plan's ADEP or ADES, nothing without one"""
         icao = getattr(plan, field, None) if plan else None
@@ -251,6 +270,8 @@ class RouteLines:
         self._arr_link.style("color: inherit")
         self._arr.set_text("no destination")
         self._arr.style("color: inherit")
+        self._set_link(self._arr, False)
+        self._arr_dot.set_visibility(False)
         self._app.set_text("")
         self._app_tip.set_text("")
         self._des_rwy.set_text("")
