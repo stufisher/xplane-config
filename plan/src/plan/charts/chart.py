@@ -2,13 +2,20 @@
 approach with its constraints, the localizer and the airport's frequencies."""
 
 from dataclasses import dataclass, field
-import math
 import mmap
 import os
 
 from ..core.apt import find_airport_rows
-from ..core.cifp import Leg, parse_int, procedure_legs
-from ..core.fms import dms2deg, get_waypoint
+from ..core.cifp import (
+    Leg,
+    parse_int,
+    procedure_legs,
+    procedure_names,
+    read_rows,
+    runway_from_row,
+)
+from ..core.fms import get_waypoint
+from ..core.geo import nm
 from ..core.xplane import XPlanePaths
 
 # Approach ident letter -> the type a chart title names
@@ -153,24 +160,15 @@ def runway_rows(
     paths: XPlanePaths, icao: str
 ) -> dict[str, tuple[tuple[float, float], int | None]] | None:
     """Runway (RW27) -> (threshold (lat, lon), elevation ft) from icao's CIFP
-    RWY rows; None when the CIFP has no file for icao"""
-    path = os.path.join(paths.cifp, f"{icao}.dat")
-    runways: dict[str, tuple[tuple[float, float], int | None]] = {}
+    RWY rows, without those that carry no position; None when the CIFP has no
+    file for icao"""
     try:
-        with open(path) as f:
-            for line in f:
-                kind, _, rest = line.partition(":")
-                p = rest.split(",")
-                if kind == "RWY":
-                    coords = rest.split(";")[1].split(",") if ";" in rest else []
-                    if len(coords) >= 2 and coords[0].strip():
-                        runways[p[0].strip()] = (
-                            (dms2deg(coords[0]), dms2deg(coords[1])),
-                            parse_int(p[3]),
-                        )
+        runways = [
+            runway_from_row(row) for kind, row in read_rows(paths.cifp, icao) if kind == "RWY"
+        ]
     except OSError:
         return None
-    return runways
+    return {r.name: (r.position, r.elevation) for r in runways if r.position}
 
 
 def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
@@ -339,7 +337,7 @@ def vor_dmes_near(
             if row[0] != "3":
                 continue
             position = (float(row[1]), float(row[2]))
-            if _nm(near, position) > radius_nm:
+            if nm(near, position) > radius_nm:
                 continue
             nav = navaid(paths, ident, position)
             if nav and nav.kind == "VOR/DME":
@@ -347,7 +345,7 @@ def vor_dmes_near(
                     found.append((nav, float(row[6])))
                 except ValueError:
                     found.append((nav, 0.0))
-    found.sort(key=lambda f: _nm(near, (f[0].lat, f[0].lon)))
+    found.sort(key=lambda f: nm(near, (f[0].lat, f[0].lon)))
     return found
 
 
@@ -356,12 +354,12 @@ def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid 
     earth_nav.dat is indexed by ident once"""
     rows = [
         r for r in _nav_rows(paths).get(ident, [])
-        if _nm(near, (float(r[1]), float(r[2]))) <= NAVAID_RANGE_NM
+        if nm(near, (float(r[1]), float(r[2]))) <= NAVAID_RANGE_NM
     ]
     main = [r for r in rows if r[0] in ("2", "3", "4", "5")]
     if not main and not rows:
         return None
-    row = min(main or rows, key=lambda r: _nm(near, (float(r[1]), float(r[2]))))
+    row = min(main or rows, key=lambda r: nm(near, (float(r[1]), float(r[2]))))
     kind = NAV_TYPES[row[0]]
     if kind != "DME" and any(r[0] in ("12", "13") for r in rows):
         kind = f"{kind}/DME"
@@ -379,15 +377,7 @@ def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid 
 
 def approach_names(paths: XPlanePaths, icao: str) -> list[str]:
     """Every approach at icao in the CIFP, in file order"""
-    names = {}
-    try:
-        with open(os.path.join(paths.cifp, f"{icao}.dat")) as f:
-            for line in f:
-                if line.startswith("APPCH:"):
-                    names[line.split(",")[2].strip()] = None
-    except OSError:
-        return []
-    return list(names)
+    return list(procedure_names(paths.cifp, icao, "APPCH"))
 
 
 def approach_label(approach: str) -> str:
@@ -455,16 +445,7 @@ def along_final(chart: ApproachChart) -> list[tuple[Leg, float]]:
     distance = 0.0
     previous = chart.threshold
     for leg in reversed(fixes):
-        distance += _nm(previous, (leg.lat, leg.lon))
+        distance += nm(previous, (leg.lat, leg.lon))
         previous = (leg.lat, leg.lon)
         result.append((leg, distance))
     return list(reversed(result))
-
-
-def _nm(a, b) -> float:
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    h = (
-        math.sin((la2 - la1) / 2) ** 2
-        + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    )
-    return 3440.065 * 2 * math.asin(math.sqrt(h))

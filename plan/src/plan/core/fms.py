@@ -10,7 +10,7 @@ from airports.airport_data import get_airport_by_icao
 from nicegui import run
 
 from .apt import APT
-from .cifp import Leg, leg_from_row
+from .cifp import PROCEDURE_KINDS, Leg, leg_from_row, read_rows, runway_from_row
 from .places import Places
 from .xplane import XPlanePaths
 
@@ -300,53 +300,41 @@ def parse_procedure(
     the transition identifier, which holds either a runway (RW04) or the fix the
     transition ends at, so the caller can pick the route actually being flown.
     """
-    file_path = os.path.join(cifp_dir, f"{icao_code}.dat")
     transitions = {}
     complete = set()
     runways = {}
     at_airport = []
     found_procedure_type = None
-    with open(file_path) as cifp_file:
-        for line in cifp_file:
-            procedure_type, procedure_details_orig = line.split(":")
-            procedure_details = procedure_details_orig.split(",")
+    for kind, row in read_rows(cifp_dir, icao_code):
+        if kind == "RWY":
+            runway = runway_from_row(row)
+            position = runway.position
+            # Some rows carry no threshold position, e.g. EGLC RW09; the
+            # airport's own position stands in for it
+            if position is None:
+                position = airport_position(icao_code)
+                if position is None:
+                    logger.debug(f"No position for {icao_code} {runway.name}")
+                    continue
+                at_airport.append(runway.name)
+            runways[runway.name] = Waypoint(
+                type_id=1, name=runway.name, latitude=position[0], longitude=position[1]
+            )
+            continue
 
-            if procedure_type == "RWY":
-                runway_name = procedure_details[0].strip()
-                runway_details = procedure_details_orig.split(";")
-                runway_coords = runway_details[1].split(",")
-                # Some rows carry no threshold position, e.g. EGLC RW09; the
-                # airport's own position stands in for it
-                if len(runway_coords) < 2 or not runway_coords[0].strip():
-                    position = airport_position(icao_code)
-                    if position is None:
-                        logger.debug(f"No position for {icao_code} {runway_name}")
-                        continue
-                    latitude, longitude = position
-                    at_airport.append(runway_name)
-                else:
-                    latitude = dms2deg(runway_coords[0])
-                    longitude = dms2deg(runway_coords[1])
-                runways[runway_name] = Waypoint(
-                    type_id=1, name=runway_name, latitude=latitude, longitude=longitude
-                )
-                continue
+        if kind not in PROCEDURE_KINDS or row[2].strip() != procedure_name:
+            continue
 
-            if procedure_details[2] != procedure_name:
-                continue
+        found_procedure_type = kind
+        leg = leg_from_row(row)
+        if leg.transition in complete:
+            continue
+        transitions.setdefault(leg.transition, []).append(leg)
 
-            found_procedure_type = procedure_type
-            transition = procedure_details[3].strip()
-            if transition in complete:
-                continue
-
-            leg = leg_from_row(procedure_details)
-            transitions.setdefault(transition, []).append(leg)
-
-            # An approach ends at the missed approach point, flagged in the
-            # waypoint description code; the legs after it fly the miss
-            if procedure_type == "APPCH" and leg.role == "MAPt":
-                complete.add(transition)
+        # An approach ends at the missed approach point, flagged in the
+        # waypoint description code; the legs after it fly the miss
+        if kind == "APPCH" and leg.role == "MAPt":
+            complete.add(leg.transition)
 
     return transitions, runways, found_procedure_type, at_airport
 
@@ -531,24 +519,6 @@ def airport_position(icao_code: str):
     if not found:
         return None
     return found[0]["latitude"], found[0]["longitude"]
-
-
-def dms2deg(dms: str):
-    # N46134023
-    if dms.startswith("N") or dms.startswith("S"):
-        deg = int(dms[1:3])
-        min = int(dms[3:5])
-        sec = float(f"{dms[5:7]}.{dms[7:9]}")
-        deg = (deg + min / 60 + sec / 3600) * (-1 if dms[0] == "S" else 1)
-
-    # E006053824
-    else:
-        deg = int(dms[1:4])
-        min = int(dms[4:6])
-        sec = float(f"{dms[6:8]}.{dms[8:10]}")
-        deg = (deg + min / 60 + sec / 3600) * (-1 if dms[0] == "W" else 1)
-
-    return float(deg)
 
 
 def decdeg2dms(dd):

@@ -12,10 +12,11 @@ from ..checklist import phase
 from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, airport_here
 from ..checklist.model import dref_key
 from ..core.feature import BaseFeature
+from ..core.geo import nm
 from ..core.location import ALTITUDE_DREF, LAT_DREF, LON_DREF
 from ..core.plan import Plan
 from ..fuel import drefs as fuel_drefs
-from ..planner.generate import Generator, nm
+from ..planner.generate import Generator
 from ..takeoff.airframe import a20n
 from ..touchdown.replay import LandingRecording
 from ..touchdown.synthetic import recording_on

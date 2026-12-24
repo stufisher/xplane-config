@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from fastapi.responses import HTMLResponse
 from nicegui import app, ui
 
-from ..charts.panel import ChartPanel
+from ..charts.panel import CHART_KINDS, ChartPanel
 from ..core.places import download_missing
 from ..core.xplane import XPlanePaths
 from ..log.dialog import GRADES, flight_log_page, flight_page, landings_page, named_airports
@@ -96,9 +96,17 @@ def _open_replay(flight_id: int, at: float | None = None):
     ui.navigate.to(f"/flight/{flight_id}/replay" + (f"?at={at:.2f}" if at is not None else ""))
 
 
+def _charts_url(icao: str | None, kind: str = "Approach", approach: str | None = None,
+                runway: str | None = None, procedure: str | None = None) -> str:
+    """The charts page on a chart; an approach chart's kind is left out"""
+    params = {"icao": icao, "chart": kind if kind != "Approach" else None,
+              "approach": approach, "runway": runway, "procedure": procedure}
+    params = {key: value for key, value in params.items() if value}
+    return "/charts" + (f"?{urlencode(params)}" if params else "")
+
+
 def _open_charts(icao: str, approach: str | None):
-    query = {"icao": icao, **({"approach": approach} if approach else {})}
-    ui.navigate.to(f"/charts?{urlencode(query)}")
+    ui.navigate.to(_charts_url(icao, approach=approach))
 
 
 def register(review: Review):
@@ -167,9 +175,11 @@ def register(review: Review):
         replay_frame(flight_id, at)
 
     @ui.page("/charts")
-    async def charts_page(icao: str | None = None, approach: str | None = None):
+    async def charts_page(icao: str | None = None, chart: str | None = None, approach: str | None = None,
+                          runway: str | None = None, procedure: str | None = None):
         """Charts filling the window, on any airport and chart type, starting
-        on icao's approach when given"""
+        on the one in the URL, which follows each chart picked so a reload
+        keeps it"""
         _page_setup(f"Charts {icao}" if icao else "Charts", "charts")
         charts = Path(__file__).parent.parent / "charts"
         ui.add_css(charts / "pan_zoom.css")
@@ -181,7 +191,11 @@ def register(review: Review):
         await ui.context.client.connected()
         # Each browser gets its own panel, as it keeps its widgets
         panel = ChartPanel(None, review.paths, review.generator, review.divert)
-        await panel.fill(container, icao.upper() if icao else None, approach)
+        await panel.fill(
+            container, icao.upper() if icao else None, approach,
+            chart if chart in CHART_KINDS else "Approach", runway, procedure,
+            lambda *picked: ui.navigate.history.replace(_charts_url(*picked)),
+        )
 
     # Plain handlers, so FastAPI runs them in its thread pool and one
     # replay's file reads and terrain fetches don't hold up other browsers

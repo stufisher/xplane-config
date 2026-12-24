@@ -3,10 +3,11 @@
 import logging
 from typing import Callable
 
+from ..core.geo import nm
 from ..core.location import ELEVATION_DREF, LAT_DREF, LON_DREF, M_TO_FT
 from ..core.plan import FLAP_LEVER_DREF, VLS_DREF, Plan
 from ..checklist.checks import IAS_DREF
-from ..planner.generate import Generator, nm
+from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
 from ..touchdown.drefs import AGL_DREF, BANK_DREF, VS_DREF

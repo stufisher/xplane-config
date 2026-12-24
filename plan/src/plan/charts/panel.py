@@ -58,6 +58,9 @@ def _cached_svg(path: str, build: Callable[[], str]) -> tuple[str, bool]:
     return svg, False
 
 
+CHART_KINDS = ("Approach", "SID", "STAR", "VFR", "Airport")
+
+
 class AirportSelect(ui.select):
     """Airport select whose pick is the ICAO starting the picked label, as
     the options change while typing and the browser's index may be stale"""
@@ -181,11 +184,26 @@ class ChartPanel:
         self._dialog.open()
         await start()
 
-    async def fill(self, container, icao: str | None = None, approach: str | None = None):
+    async def fill(
+        self,
+        container,
+        icao: str | None = None,
+        approach: str | None = None,
+        kind: str = "Approach",
+        runway: str | None = None,
+        procedure: str | None = None,
+        shown: Callable | None = None,
+    ):
         """The charts drawn into container, filling it, starting on icao's
-        approach when given; the header wraps on narrow screens"""
+        approach, or its chart of another kind for runway (27) and the SID or
+        STAR procedure, when given; the header wraps on narrow screens.
+        shown(icao, kind, approach, runway, procedure) is called with each
+        chart picked, the last three None when the kind has none"""
         await self._load_airports()
-        start = self._fill(container, None, icao, approach, True, None, wrap=True)
+        start = self._fill(
+            container, None, icao, approach, True, None, wrap=True, kind=kind,
+            start_runway=runway, start_procedure=procedure, shown=shown,
+        )
         await start()
 
     async def _load_airports(self):
@@ -196,12 +214,14 @@ class ChartPanel:
             self._airports = _airports[root]
 
     def _fill(
-        self, container, plan, start_airport, start_approach, choose, close=None, wrap=False, kind="Approach"
+        self, container, plan, start_airport, start_approach, choose, close=None, wrap=False, kind="Approach",
+        start_runway=None, start_procedure=None, shown=None,
     ):
         """Builds the header and chart area in container; returns the
         coroutine function that draws the first chart. plan is the shown
         arrival, close a button's action when given, wrap lets the header
-        wrap and kind is the first chart's type"""
+        wrap and kind is the first chart's type, on start_runway and
+        start_procedure when given; shown is told of each chart picked"""
         start_kind = kind
         options = self._airport_options(start_airport)
         if start_airport and start_airport not in options:
@@ -238,7 +258,7 @@ class ChartPanel:
                 here_button.tooltip("Airport chart of the airport nearest the aircraft")
                 kind = (
                     ui.select(
-                        ["Approach", "SID", "STAR", "VFR", "Airport"], value=start_kind, label="Chart"
+                        list(CHART_KINDS), value=start_kind, label="Chart"
                     )
                     .props("dense")
                     .classes("shrink-0")
@@ -299,6 +319,14 @@ class ChartPanel:
             split = kind.value == "Approach" and layout.value
             runway_select.set_visibility(choose and (vfr or which is not None))
             procedure_select.set_visibility(choose and which is not None)
+            if shown:
+                shown(
+                    icao,
+                    kind.value,
+                    approach if kind.value == "Approach" else None,
+                    runway_select.value if vfr or which else None,
+                    procedure if which else None,
+                )
             # A spinner while the chart is read and drawn, which can take a
             # few seconds with new relief tiles or the airspace file to read
             if icao:
@@ -458,6 +486,8 @@ class ChartPanel:
             )
             options = {name: name for name in names}
             wanted = planned(which, icao)[1]
+            if (icao, which) == (start_airport, start_kind) and start_runway in (None, runway_select.value):
+                wanted = start_procedure or wanted
             value = wanted if wanted in options else next(iter(options), None)
             changed = value != procedure_select.value
             procedure_select.set_options(options, value=value)
@@ -477,10 +507,10 @@ class ChartPanel:
             if not await procedures_changed():
                 await draw()
 
-        async def airport_picked(wanted=None):
+        async def airport_picked(wanted=None, wanted_runway=None):
             icao = airport_select.value
             runways, start = await run.io_bound(runways_for, icao)
-            runway = planned(kind.value, icao)[0]
+            runway = wanted_runway or planned(kind.value, icao)[0]
             start = runway if runway in runways else start
             runway_select.set_options(runways, value=start)
             names = await run.io_bound(approach_names, self._paths, icao) if icao else []
@@ -530,7 +560,7 @@ class ChartPanel:
         layout.on_value_change(draw)
         procedure_select.on_value_change(draw)
         runway_select.on_value_change(runway_changed)
-        return lambda: airport_picked(start_approach)
+        return lambda: airport_picked(start_approach, start_runway)
 
     def _airport_diagram(self, icao):
         """icao's airport diagram from apt.dat, named from airports-py"""

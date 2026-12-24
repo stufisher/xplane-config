@@ -7,7 +7,9 @@ import math
 from ..core.cifp import Leg
 from .chart import TCH_FT, ApproachChart, along_final, dme_text, missed_text
 from ..core.fms import Waypoint
+from ..core.geo import flat_nm, point_at, true_bearing
 from ..core.terrain import relief
+from .procedure_path import OPEN_LEG_NM, leg_end
 
 INK = "#000000"
 PAPER = "#ffffff"
@@ -33,8 +35,6 @@ PROFILE_TOP = 510
 PROFILE_BOTTOM = HEIGHT - MARGIN - KEY_HEIGHT - 6 - SPEED_HEIGHT - 6
 # Distance / altitude table along the profile's foot
 PROFILE_TABLE_HEIGHT = 36
-# Legs without a fix, such as CA or VM, are drawn this long along their course, nm
-OPEN_LEG_NM = 2.5
 # The plan view frames the final, missed approach and the last legs of each
 # transition, at least this wide, nm; transitions from further out enter at
 # its edge, labelled
@@ -62,21 +62,28 @@ def _box(x, y, w, h):
     return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" fill="none" stroke="{INK}" stroke-width="1"/>'
 
 
-def _altitude(x, y, leg: Leg, size=10, anchor="middle") -> str:
+def _level(alt: int, transition_alt: int | None = None) -> str:
+    """e.g. "3000", or "FL200" above the transition altitude when given"""
+    return f"FL{alt // 100:03d}" if transition_alt and alt > transition_alt else str(alt)
+
+
+def _altitude(x, y, leg: Leg, size=10, anchor="middle", transition_alt=None) -> str:
     """Altitude constraint with the chart marks: a line under for at or
-    above, over for at or below, both for at; between stacks the two"""
+    above, over for at or below, both for at; between stacks the two. Flight
+    levels above transition_alt when given."""
     if leg.alt1 is None:
         return ""
-    width = len(str(leg.alt1)) * size * 0.58
+    upper = _level(leg.alt1, transition_alt)
+    width = len(upper) * size * 0.58
     left = {"middle": x - width / 2, "start": x, "end": x - width}[anchor]
     parts = []
     if leg.alt_kind == "B":
-        parts.append(_text(x, y, leg.alt1, size, anchor))
+        parts.append(_text(x, y, upper, size, anchor))
         parts.append(_line(left, y - size - 1, left + width, y - size - 1))
-        parts.append(_text(x, y + size + 2, leg.alt2, size, anchor))
+        parts.append(_text(x, y + size + 2, _level(leg.alt2, transition_alt), size, anchor))
         parts.append(_line(left, y + size + 5, left + width, y + size + 5))
         return "".join(parts)
-    parts.append(_text(x, y, leg.alt1, size, anchor))
+    parts.append(_text(x, y, upper, size, anchor))
     if leg.alt_kind in ("+", "@"):
         parts.append(_line(left, y + 3, left + width, y + 3))
     if leg.alt_kind in ("-", "@"):
@@ -131,57 +138,15 @@ def _arrow(x1, y1, x2, y2, size=6) -> str:
     )
 
 
-def _destination(p, bearing, distance):
-    """(lat, lon) distance nm from p on a true bearing"""
-    d = distance / 3440.065
-    b = math.radians(bearing)
-    la1, lo1 = math.radians(p[0]), math.radians(p[1])
-    la2 = math.asin(math.sin(la1) * math.cos(d) + math.cos(la1) * math.sin(d) * math.cos(b))
-    lo2 = lo1 + math.atan2(
-        math.sin(b) * math.sin(d) * math.cos(la1), math.cos(d) - math.sin(la1) * math.sin(la2)
-    )
-    return math.degrees(la2), math.degrees(lo2)
-
-
-def _bearing(a, b) -> float:
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    y = math.sin(lo2 - lo1) * math.cos(la2)
-    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(lo2 - lo1)
-    return math.degrees(math.atan2(y, x)) % 360
-
-
 def _variation(chart: ApproachChart) -> float:
     """True minus magnetic, from the last final leg's course against the
     bearing it actually flies"""
     fixes = [leg for leg in chart.final if leg.lat is not None]
     for before, leg in zip(fixes, fixes[1:]):
         if leg.course is not None and leg.fix_kind == "RWY":
-            true = _bearing((before.lat, before.lon), chart.threshold)
+            true = true_bearing((before.lat, before.lon), chart.threshold)
             return (true - leg.course + 180) % 360 - 180
     return 0.0
-
-
-def _leg_end(base, leg: Leg, variation):
-    """Where a leg flown on its course from base ends: an FD, CD or VD leg where
-    it reaches its DME distance from the navaid, an FC leg after its
-    distance; without the navaid the distance counts from base"""
-    bearing = leg.course + variation
-    distance = leg.distance or OPEN_LEG_NM
-    if leg.path in ("FD", "CD", "VD") and leg.navaid_lat is not None and leg.distance:
-        # Flat earth round base: solve |base + t * course - navaid| = distance
-        k = math.cos(math.radians(base[0]))
-        nx = (leg.navaid_lon - base[1]) * k * 60
-        ny = (leg.navaid_lat - base[0]) * 60
-        ux, uy = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
-        along = nx * ux + ny * uy
-        off = nx * nx + ny * ny - distance * distance
-        disc = along * along - off
-        if disc >= 0:
-            roots = [t for t in (along + math.sqrt(disc), along - math.sqrt(disc)) if t >= 0]
-            if roots:
-                # The nearest crossing ahead of base
-                return _destination(base, bearing, min(roots))
-    return _destination(base, bearing, distance)
 
 
 def _route(legs: list[Leg], start, variation):
@@ -197,13 +162,13 @@ def _route(legs: list[Leg], start, variation):
             # A transition starting with the leg out of its fix starts at the fix
             if position is None:
                 points.append((base, leg, True))
-            position = _leg_end(base, leg, variation)
+            position = leg_end(base, leg, variation)
             points.append((position, leg, False))
         elif leg.lat is not None and leg.path not in ("FA", "CA", "VA", "VM", "VI", "CI", "CR"):
             position = (leg.lat, leg.lon)
             points.append((position, leg, True))
         elif leg.course is not None and position:
-            position = _destination(position, leg.course + variation, OPEN_LEG_NM)
+            position = point_at(position, leg.course + variation, OPEN_LEG_NM)
             points.append((position, leg, False))
     return points
 
@@ -371,11 +336,11 @@ def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> st
         every.append(chart.far_end)
     # Navaids the approach refers to, near enough to be on the chart
     for nav in chart.navaids.values():
-        if nav.kind.startswith(("VOR", "NDB")) and _nm(chart.threshold, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
+        if nav.kind.startswith(("VOR", "NDB")) and flat_nm(chart.threshold, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
             every.append((nav.lat, nav.lon))
     # A small approach still gets a readable area round the runway
     for bearing in (0, 90, 180, 270):
-        every.append(_destination(chart.threshold, bearing, FOCUS_MIN_NM / 2))
+        every.append(point_at(chart.threshold, bearing, FOCUS_MIN_NM / 2))
     # Holds reach out from their fix, so their far corners count too
     for leg in [leg for legs in chart.transitions.values() for leg in legs] + chart.missed:
         if leg.path in ("HF", "HM", "HA") and leg.lat is not None and leg.course is not None:
@@ -580,11 +545,35 @@ def _north_and_scale(project, left, top, right, bottom, variation) -> str:
     return "".join(parts)
 
 
-def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None) -> str:
+# A label further than this from its fix has a leader back to it, px
+LEADER_GAP = 20
+# How far out a label is tried when nowhere beside its fix is clear, px
+FURTHER_OUT = (10, 25, 40, 60, 80)
+
+
+def _further_places(x, y, width, height) -> list:
+    """Places for a label of width by height all round x, y, nearest first,
+    each (box, dx, dy, anchor) as _fix_label's own"""
+    places = []
+    for d in FURTHER_OUT:
+        for dx, dy, anchor in (
+            (d, -height / 2, "start"), (-d, -height / 2, "end"),
+            (d, d, "start"), (-d, d, "end"),
+            (d, -d - height, "start"), (-d, -d - height, "end"),
+            (-width / 2, d, "start"), (-width / 2, -d - height, "start"),
+        ):
+            x0 = x + dx if anchor == "start" else x + dx - width
+            places.append(((x0, y + dy, x0 + width, y + dy + height), dx, dy, anchor))
+    return places
+
+
+def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None, transition_alt=None) -> str:
     """Label lines beside the fix at x, y, in the first place round it inside
     frame (left, top, right, bottom) and clear of taken, which it's added
-    to, and of the drawn segments ((x1, y1), (x2, y2)); failing that clear
-    of taken alone, then just inside frame. A None line is the leg's
+    to, and of the drawn segments ((x1, y1), (x2, y2)). With a frame, a label
+    clear nowhere there goes further out, with a leader back to the fix.
+    Failing that clear of taken alone, then just inside frame. A None line is
+    the leg's
     altitude."""
     width = max(len(t or str(leg.alt1)) * size * 0.62 for t, size, _, _ in lines)
     height = sum(size + 3 for _, size, _, _ in lines) + (leg.alt_kind == "B") * 12
@@ -605,8 +594,9 @@ def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None) -> str:
     def off_lines(box):
         return not any(_clip_segment(a, b, box) for a, b in segments)
 
+    further = [] if frame is None else _further_places(x, y, width, height)
     box, dx, dy, anchor = next(
-        (p for p in places if inside(p[0]) and clear(p[0]) and off_lines(p[0])),
+        (p for p in places + further if inside(p[0]) and clear(p[0]) and off_lines(p[0])),
         next(
             (p for p in places if inside(p[0]) and clear(p[0])),
             next((p for p in places if inside(p[0])), places[-1]),
@@ -614,10 +604,18 @@ def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None) -> str:
     )
     taken.append(box)
     parts = []
+    # The nearest point of the label to the fix, and how far off it is
+    near_x, near_y = min(max(x, box[0]), box[2]), min(max(y, box[1]), box[3])
+    gap = math.hypot(near_x - x, near_y - y)
+    if gap > LEADER_GAP:
+        start = 8 / gap
+        parts.append(
+            _line(x + (near_x - x) * start, y + (near_y - y) * start, near_x, near_y, 0.6, "2 2", MUTED)
+        )
     line_y = y + dy + 10
     for text, size, weight, colour in lines:
         if text is None:
-            parts.append(_altitude(x + dx, line_y, leg, size, anchor))
+            parts.append(_altitude(x + dx, line_y, leg, size, anchor, transition_alt))
             line_y += 13 + (leg.alt_kind == "B") * 12
         else:
             parts.append(_line_text(x + dx, line_y, text, size, anchor, weight, colour))
@@ -666,14 +664,14 @@ def _hold_corners(leg: Leg, variation):
     length_nm = leg.distance if leg.distance and not leg.distance_is_time else 4.0
     inbound = leg.course + variation
     fix = (leg.lat, leg.lon)
-    outbound_start = _destination(fix, inbound + 180, length_nm)
+    outbound_start = point_at(fix, inbound + 180, length_nm)
     side = -90 if leg.turn == "L" else 90
     width_nm = length_nm / 3
     return (
         fix,
         outbound_start,
-        _destination(outbound_start, inbound + side, width_nm),
-        _destination(fix, inbound + side, width_nm),
+        point_at(outbound_start, inbound + side, width_nm),
+        point_at(fix, inbound + side, width_nm),
     )
 
 
@@ -688,11 +686,6 @@ def _navaid_fix(nav) -> Leg:
     leg.role, leg.alt1, leg.alt2, leg.alt_kind = "", None, None, ""
     leg.speed, leg.dme, leg.navaid = None, None, ""
     return leg
-
-
-def _nm(a, b) -> float:
-    k = math.cos(math.radians(a[0]))
-    return math.hypot(b[0] - a[0], (b[1] - a[1]) * k) * 60
 
 
 # Marks a label line drawn in a box, as a navaid's ident and frequency are
@@ -908,7 +901,7 @@ def _edge_point(outside, inside, box):
     return x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
 
 
-def _entry_label(x, y, name, first: Leg, box, taken, nav=None, word="from") -> str:
+def _entry_label(x, y, name, first: Leg, box, taken, nav=None, word="from", transition_alt=None) -> str:
     """Transition name, its first fix and altitude in a box just inside the
     frame where the transition enters, slid along the edge clear of other
     labels and fixes, with a leader back to the entry when moved; a navaid
@@ -957,7 +950,7 @@ def _entry_label(x, y, name, first: Leg, box, taken, nav=None, word="from") -> s
     if len(lines) > 1:
         out.append(_text(bx + 4, by + 24, lines[1], 8, fill=MUTED))
     if first.alt1 is not None:
-        out.append(_altitude(bx + 4, by + 14 + 12 * len(lines), first, 9, "start"))
+        out.append(_altitude(bx + 4, by + 14 + 12 * len(lines), first, 9, "start", transition_alt))
     return "".join(out)
 
 
@@ -1277,22 +1270,14 @@ def missed_path(chart: ApproachChart) -> list[Waypoint]:
 HOLD_ARC_POINTS = 12
 
 
-def _bearing_from(a, b) -> float:
-    """True bearing, degrees, from a to b"""
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    y = math.sin(lo2 - lo1) * math.cos(la2)
-    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(lo2 - lo1)
-    return math.degrees(math.atan2(y, x)) % 360
-
-
 def _half_circle(start, end, turn) -> list[tuple[float, float]]:
     """Points on the half circle from start to end, turning right unless
     turn is "L" """
     centre = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
-    radius = _nm(centre, start)
-    begin = _bearing_from(centre, start)
+    radius = flat_nm(centre, start)
+    begin = true_bearing(centre, start)
     step = (180 if turn != "L" else -180) / HOLD_ARC_POINTS
-    return [_destination(centre, begin + step * i, radius) for i in range(1, HOLD_ARC_POINTS + 1)]
+    return [point_at(centre, begin + step * i, radius) for i in range(1, HOLD_ARC_POINTS + 1)]
 
 
 def hold_paths(chart: ApproachChart) -> list[list[Waypoint]]:

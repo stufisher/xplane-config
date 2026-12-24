@@ -11,8 +11,9 @@ from numpy.lib.stride_tricks import sliding_window_view
 from ..core import paths
 from ..core.apt import airport_positions, heading_and_length
 from ..core.cifp import procedure_legs
+from ..core.geo import nm, true_bearing
 from ..core.terrain import CORRIDOR_STEP_NM
-from ..planner.generate import Generator, course, nm
+from ..planner.generate import Generator
 
 # Final approach length, nm: the intercept point is this far from the threshold
 FINAL_NM = 10
@@ -693,7 +694,7 @@ def vectors(
         lead = max(abs(off_right) / math.tan(math.radians(INTERCEPT_ANGLE)), MIN_LEAD_NM)
         aim_out = max(out - lead, 0)
         aim = centreline(aim_out)
-        intercept_heading = (course(here, aim) + variation) % 360
+        intercept_heading = (true_bearing(here, aim) + variation) % 360
         to_intercept = nm(here, aim)
         to_threshold = aim_out
     else:
@@ -702,9 +703,9 @@ def vectors(
         # Off the centreline on final: steer for it a little ahead
         if abs(off_right) >= ON_CENTRELINE_NM:
             aim = centreline(max(out - FINAL_LEAD_NM, 0))
-            steer_mag = (course(here, aim) + variation) % 360
+            steer_mag = (true_bearing(here, aim) + variation) % 360
     legs = [
-        Leg("Direct", (course(here, via or route.join) + variation) % 360, to_join),
+        Leg("Direct", (true_bearing(here, via or route.join) + variation) % 360, to_join),
         Leg("Intercept", intercept_heading, to_intercept),
         Leg("Final", runway.heading_mag(variation), to_threshold),
     ]
@@ -786,7 +787,7 @@ def vectors(
         steer_mag=steer_mag,
         off_centreline_nm=off_right,
         via_nm=via_nm,
-        via_heading_mag=(course(via, route.join) + variation) % 360 if via else None,
+        via_heading_mag=(true_bearing(via, route.join) + variation) % 360 if via else None,
     )
 
 
@@ -992,7 +993,7 @@ class Divert:
             city=city,
             name=name,
             distance=distance,
-            bearing_true=course(here, there),
+            bearing_true=true_bearing(here, there),
             elevation_ft=elevation,
             too_high_nm=max(0, needed - available),
         )

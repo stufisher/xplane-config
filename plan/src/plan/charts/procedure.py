@@ -3,15 +3,14 @@ transition's legs with their fix positions, the holds at their holding
 fixes, the runways and the airport's frequencies."""
 
 from dataclasses import dataclass, field, replace
-import math
 
 from ..core.cifp import Leg, hold_legs, procedure_legs, procedure_names
 from ..core.fms import runway_matches
+from ..core.geo import nm, true_bearing
 from ..core.xplane import XPlanePaths
 from ..planner.generate import reciprocal_runway
 from .chart import (
     Navaid,
-    _nm,
     airport_details,
     locate_legs,
     navaid,
@@ -208,29 +207,22 @@ def _references(paths: XPlanePaths, legs: list[Leg], centre, navaids: dict):
     if not wanted:
         return {}
     on_route = {leg.fix for leg in legs if leg.fix_kind == "VOR"}
-    reach = max(_nm(centre, p) for p in wanted.values()) + REFERENCE_NM
+    reach = max(nm(centre, p) for p in wanted.values()) + REFERENCE_NM
     vors = [(nav, var) for nav, var in vor_dmes_near(paths, centre, reach) if nav.ident not in on_route]
     references = {}
     for fix, position in wanted.items():
         near = sorted(
-            (v for v in vors if _nm((v[0].lat, v[0].lon), position) <= REFERENCE_NM),
-            key=lambda v: _nm((v[0].lat, v[0].lon), position),
+            (v for v in vors if nm((v[0].lat, v[0].lon), position) <= REFERENCE_NM),
+            key=lambda v: nm((v[0].lat, v[0].lon), position),
         )[:REFERENCES_PER_FIX]
         texts = []
         for nav, var in near:
-            radial = (_true_bearing((nav.lat, nav.lon), position) - var) % 360
-            texts.append(f"{nav.ident} R{round(radial) % 360:03d} D{_nm((nav.lat, nav.lon), position):.1f}")
+            radial = (true_bearing((nav.lat, nav.lon), position) - var) % 360
+            texts.append(f"{nav.ident} R{round(radial) % 360:03d} D{nm((nav.lat, nav.lon), position):.1f}")
             navaids.setdefault(nav.ident, nav)
         if texts:
             references[fix] = texts
     return references
-
-
-def _true_bearing(a, b) -> float:
-    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    y = math.sin(lo2 - lo1) * math.cos(la2)
-    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(lo2 - lo1)
-    return math.degrees(math.atan2(y, x)) % 360
 
 
 def _holds(paths: XPlanePaths, icao: str, legs: list[Leg], runway: str | None):
