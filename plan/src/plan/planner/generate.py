@@ -29,6 +29,8 @@ from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 PREVAILING_WIND = 250
 # Below this many knots the wind does not decide the runway
 MIN_WIND_KT = 5
+# Below this many knots of tailwind a planned runway is kept
+MIN_TAILWIND_KT = 5
 # Climb and descent gradient for the altitude profile, ft per nm (~3 degrees)
 GRADIENT = 318
 # Direct legs between waypoints bridge free route airspace where the data has
@@ -682,12 +684,12 @@ class Generator:
 
     def _better_runway(self, icao, runway, wind, arrival):
         """(airport, the runway to use instead, tailwind on runway in kt) when
-        wind of MIN_WIND_KT or more gives runway a tailwind and another suits
-        it better, else None"""
-        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+        wind gives runway a tailwind of MIN_TAILWIND_KT or more and another
+        suits it better, else None"""
+        if not runway or not wind or wind[0] is None:
             return None
         tail = -self._headwind(icao, runway, wind)
-        if tail <= 0:
+        if tail < MIN_TAILWIND_KT:
             return None
         apt = self._procedures(icao)
         best = self._pick_runway(apt, arrival, wind) if apt else None
@@ -696,8 +698,8 @@ class Generator:
         return apt, best, tail
 
     def runway_change(self, icao, runway, star, star_trans, wind, route=()):
-        """RunwayChange when wind of MIN_WIND_KT or more gives the planned
-        arrival runway a tailwind and another runway suits it better, else None.
+        """RunwayChange when wind gives the planned arrival runway a tailwind
+        of MIN_TAILWIND_KT or more and another runway suits it better, else None.
 
         The proposed STAR is the planned one to the new runway, else one from
         the same entry fix, else one entered at a fix on route (names of the
@@ -744,9 +746,9 @@ class Generator:
         return next(((n, t) for n, t in choices if n[:-2] == fix), (None, None))
 
     def departure_change(self, icao, runway, sid, sid_trans, wind):
-        """DepartureChange when wind of MIN_WIND_KT or more gives the planned
-        departure runway a tailwind and another runway suits it better, else
-        None"""
+        """DepartureChange when wind gives the planned departure runway a
+        tailwind of MIN_TAILWIND_KT or more and another runway suits it better,
+        else None"""
         better = self._better_runway(icao, runway, wind, arrival=False)
         if better is None:
             return None
