@@ -8,6 +8,8 @@ import re
 
 from nicegui import run
 
+from .geo import point_at, true_bearing
+from .units import NM_TO_M
 from .xplane import XPlanePaths
 
 logger = logging.getLogger(__name__)
@@ -193,6 +195,16 @@ def opposite_end(ends: dict[str, Runway], end: Runway) -> Runway | None:
     return next(
         (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
     )
+
+
+def threshold(ends: dict[str, Runway], end: Runway) -> tuple[float, float]:
+    """(lat, lon) of end's landing threshold, displaced along its runway"""
+    position = end.lat, end.lon
+    other = opposite_end(ends, end)
+    if not end.displaced_m or not other:
+        return position
+    bearing = true_bearing(position, (other.lat, other.lon))
+    return point_at(position, bearing, end.displaced_m / NM_TO_M)
 
 
 def heading_and_length(runway: Runway, opposite_runway: Runway) -> HeadingLength:

@@ -6,7 +6,7 @@ from functools import cache
 import mmap
 import os
 
-from ..core.apt import find_airport_rows
+from ..core.apt import find_airport_rows, parse_airport_data, threshold
 from ..core.cifp import (
     CHART_APPROACH_TYPES,
     Leg,
@@ -147,15 +147,27 @@ def runway_rows(
     paths: XPlanePaths, icao: str
 ) -> dict[str, tuple[tuple[float, float], int | None]] | None:
     """Runway (RW27) -> (threshold (lat, lon), elevation ft) from icao's CIFP
-    RWY rows, without those that carry no position; None when the CIFP has no
-    file for icao"""
+    RWY rows, a position they lack taken from apt.dat; without those in
+    neither, None when the CIFP has no file for icao"""
     try:
         runways = [
             runway_from_row(row) for kind, row in read_rows(paths.cifp, icao) if kind == "RWY"
         ]
     except OSError:
         return None
-    return {r.name: (r.position, r.elevation) for r in runways if r.position}
+    ends = {}
+    if any(r.position is None for r in runways):
+        try:
+            ends, _ = parse_airport_data(paths.apt, icao)
+        except OSError:
+            pass
+    found = {}
+    for r in runways:
+        end = ends.get(r.name.removeprefix("RW"))
+        position = r.position or (threshold(ends, end) if end else None)
+        if position:
+            found[r.name] = position, r.elevation
+    return found
 
 
 def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
