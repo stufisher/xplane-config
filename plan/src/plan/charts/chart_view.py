@@ -587,11 +587,35 @@ def _north_and_scale(project, left, top, right, bottom, variation) -> str:
     return "".join(parts)
 
 
+# A label further than this from its fix has a leader back to it, px
+LEADER_GAP = 20
+# How far out a label is tried when nowhere beside its fix is clear, px
+FURTHER_OUT = (10, 25, 40, 60, 80)
+
+
+def _further_places(x, y, width, height) -> list:
+    """Places for a label of width by height all round x, y, nearest first,
+    each (box, dx, dy, anchor) as _fix_label's own"""
+    places = []
+    for d in FURTHER_OUT:
+        for dx, dy, anchor in (
+            (d, -height / 2, "start"), (-d, -height / 2, "end"),
+            (d, d, "start"), (-d, d, "end"),
+            (d, -d - height, "start"), (-d, -d - height, "end"),
+            (-width / 2, d, "start"), (-width / 2, -d - height, "start"),
+        ):
+            x0 = x + dx if anchor == "start" else x + dx - width
+            places.append(((x0, y + dy, x0 + width, y + dy + height), dx, dy, anchor))
+    return places
+
+
 def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None, transition_alt=None) -> str:
     """Label lines beside the fix at x, y, in the first place round it inside
     frame (left, top, right, bottom) and clear of taken, which it's added
-    to, and of the drawn segments ((x1, y1), (x2, y2)); failing that clear
-    of taken alone, then just inside frame. A None line is the leg's
+    to, and of the drawn segments ((x1, y1), (x2, y2)). With a frame, a label
+    clear nowhere there goes further out, with a leader back to the fix.
+    Failing that clear of taken alone, then just inside frame. A None line is
+    the leg's
     altitude."""
     width = max(len(t or str(leg.alt1)) * size * 0.62 for t, size, _, _ in lines)
     height = sum(size + 3 for _, size, _, _ in lines) + (leg.alt_kind == "B") * 12
@@ -612,8 +636,9 @@ def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None, transition
     def off_lines(box):
         return not any(_clip_segment(a, b, box) for a, b in segments)
 
+    further = [] if frame is None else _further_places(x, y, width, height)
     box, dx, dy, anchor = next(
-        (p for p in places if inside(p[0]) and clear(p[0]) and off_lines(p[0])),
+        (p for p in places + further if inside(p[0]) and clear(p[0]) and off_lines(p[0])),
         next(
             (p for p in places if inside(p[0]) and clear(p[0])),
             next((p for p in places if inside(p[0])), places[-1]),
@@ -621,6 +646,14 @@ def _fix_label(x, y, leg: Leg, lines, taken, segments=(), frame=None, transition
     )
     taken.append(box)
     parts = []
+    # The nearest point of the label to the fix, and how far off it is
+    near_x, near_y = min(max(x, box[0]), box[2]), min(max(y, box[1]), box[3])
+    gap = math.hypot(near_x - x, near_y - y)
+    if gap > LEADER_GAP:
+        start = 8 / gap
+        parts.append(
+            _line(x + (near_x - x) * start, y + (near_y - y) * start, near_x, near_y, 0.6, "2 2", MUTED)
+        )
     line_y = y + dy + 10
     for text, size, weight, colour in lines:
         if text is None:
