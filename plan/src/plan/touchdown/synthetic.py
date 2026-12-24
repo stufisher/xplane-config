@@ -7,6 +7,7 @@ import math
 import random
 
 from ..core.units import FT_TO_M, KT_TO_MS
+from .geometry import GEAR_X_M, MAINS, REF_HEIGHT_M, lowest_main, wheel_z
 from .replay import LandingRecording, LandingSample
 from .touchdown import _offsets
 
@@ -19,14 +20,6 @@ RUNWAY = {
 VAPP_KT = 137
 HEADWIND_KT = 10
 XWIND_KT = 15  # from the left
-
-# Mock A320 geometry, metres from the reference point (fuselage axis, near
-# the CG): x forward, y right. Gear order matches GEAR.
-GEAR = ["N", "L", "R"]
-REF_HEIGHT_M = 4.0  # reference point above ground, struts extended, level
-GEAR_X_M = [11.43, -1.2, -1.2]
-GEAR_Y_M = [0.0, -3.8, 3.8]
-MAINS = (1, 2)
 
 DT = 0.01
 OUT_EVERY = 10  # 10 Hz samples
@@ -53,21 +46,6 @@ AUTOBRAKE_MED = 3.0  # m/s²
 def smooth(u):
     u = min(max(u, 0.0), 1.0)
     return u * u * (3 - 2 * u)
-
-
-def wheel_z(h, pitch, bank, i):
-    """Height of gear i's uncompressed wheel bottom above the runway, m.
-
-    Bank is applied first, then pitch: the same order the viewer uses.
-    """
-    th, ph = math.radians(pitch), math.radians(bank)
-    x, y, z = GEAR_X_M[i], GEAR_Y_M[i], -REF_HEIGHT_M
-    z1 = z * math.cos(ph) - y * math.sin(ph)
-    return h + x * math.sin(th) + z1 * math.cos(th)
-
-
-def mains_height(h, pitch, bank):
-    return min(wheel_z(h, pitch, bank, i) for i in MAINS)
 
 
 class Wobble:
@@ -126,7 +104,7 @@ def simulate(
         events.setdefault(label, round(t, 2))
 
     while True:
-        ra_ft = mains_height(h, pitch, bank) / FT_TO_M
+        ra_ft = lowest_main(h, pitch, bank) / FT_TO_M
         if phase == "approach":
             gs = approach_gs + w_gs(t)
             dev = w_dev(t) * min(1.0, ra_ft / 300)

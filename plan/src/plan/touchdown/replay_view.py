@@ -18,22 +18,20 @@ from ..core.earth_nav import read_ils
 from ..core.units import FT_TO_M, M_TO_FT
 from ..core.xplane import XPlanePaths
 from .debrief import LIMITS, debrief
+from .geometry import GEAR, GEAR_X_M, GEAR_Y_M, MAINS, REF_HEIGHT_M, lowest_main, wheel_z
 from .replay import LandingRecording, LandingSample
 from .synthetic import simulate
 from .touchdown import _offsets, runway_at
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
 
-# The viewer's A320: metres from its reference point on the fuselage axis,
-# x forward, y right, gear in GEAR order
-GEAR = ["N", "L", "R"]
+# The viewer's A320, its gear in GEAR order
 AIRCRAFT = {
     "type": "A320",
-    "ref_height_m": 4.0,
-    "gear_x_m": [11.43, -1.2, -1.2],
-    "gear_y_m": [0.0, -3.8, 3.8],
+    "ref_height_m": REF_HEIGHT_M,
+    "gear_x_m": GEAR_X_M,
+    "gear_y_m": GEAR_Y_M,
 }
-MAINS = (1, 2)
 # Strut index of the nose, left and right main; the nose's reads 0
 GEAR_INDEX = (0, 1, 2)
 # A strut compressed more than this carries weight, m; to check on a real landing
@@ -97,12 +95,10 @@ def _markings(length_m: float) -> tuple[int, int]:
     return aim, pairs * 150
 
 
-def _wheel_z(h, pitch, bank, i):
-    """Height of gear i's uncompressed wheel bottom above the runway with the
-    reference point at h, m; bank applied first, then pitch, as the viewer does"""
-    th, ph = math.radians(pitch), math.radians(bank)
-    x, y, z = AIRCRAFT["gear_x_m"][i], AIRCRAFT["gear_y_m"][i], -AIRCRAFT["ref_height_m"]
-    return h + x * math.sin(th) + (z * math.cos(ph) - y * math.sin(ph)) * math.cos(th)
+def _lowest_main(sample: dict) -> float:
+    """The lower main wheel's height above the runway at a sample, m"""
+    height = lowest_main(sample["h_ft"] * FT_TO_M, sample["pitch"], sample["bank"], sample["strut_m"])
+    return round(height, 3)
 
 
 def _filled(samples: list[LandingSample], name: str, default=0.0) -> list:
@@ -247,7 +243,7 @@ def replay_data(
     # the mains' wheels, struts compressed, on it while they're down on the
     # runway; without struts, while X-Plane has the aircraft on the ground
     def wheels_at(i):
-        return above[i] + max(_wheel_z(0, pitch[i], bank[i], k) + struts[k][i] for k in MAINS)
+        return above[i] + max(wheel_z(0, pitch[i], bank[i], k) + struts[k][i] for k in MAINS)
 
     if all(reported[k] for k in MAINS):
         down = [i for i in range(len(samples)) if mains_down[i] and on_runway[i]]
@@ -283,7 +279,7 @@ def replay_data(
     for i, s in enumerate(samples):
         h_m = above[i] - offset_m
         strut = [
-            struts[k][i] if reported[k] else min(MAX_STRUT_M, max(0.0, -_wheel_z(h_m, pitch[i], bank[i], k)))
+            struts[k][i] if reported[k] else min(MAX_STRUT_M, max(0.0, -wheel_z(h_m, pitch[i], bank[i], k)))
             for k in range(3)
         ]
         strut = [max(0.0, v) for v in strut]
@@ -316,6 +312,7 @@ def replay_data(
             "gs_dev_dots": s.gs_dev_dots,
             "loc_dev_dots": s.loc_dev_dots,
         })
+        out[-1]["wheel_m"] = _lowest_main(out[-1])
 
     ground_msl = [alt_m[i] - agl_m[i] for i in range(len(samples))]
     # Matched to X-Plane's ground where the aircraft was on the runway, else
@@ -450,7 +447,7 @@ def _ideal(samples: list[dict], gs_deg, tch_ft, vapp_kt, wind) -> dict:
         "estimated": est,
         "contact_t": contact,
         "events": events,
-        "samples": [{k: s[k] for k in IDEAL_KEYS} for s in ideal],
+        "samples": [{**{k: s[k] for k in IDEAL_KEYS}, "wheel_m": _lowest_main(s)} for s in ideal],
     }
 
 

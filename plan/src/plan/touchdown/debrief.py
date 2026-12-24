@@ -10,6 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from ..approach.gate import MAX_BANK_DEG, MAX_SINK_FPM, VAPP_ABOVE_KT, VAPP_BELOW_KT, Gate
 from ..approach.gate import checks as gate_checks
 from ..core.units import FT_TO_M, KT_TO_FPM
+from .geometry import wheel_z
 
 D2R = math.pi / 180
 
@@ -90,19 +91,18 @@ def worst(grades) -> str:
 
 
 class _Landing:
-    """The replay's samples as columns, with the viewer's wheel geometry"""
+    """The replay's samples as columns"""
 
     def __init__(self, data: dict):
         self.s = data["samples"]
         self.n = len(self.s)
         self.gear = data["gear"]
-        self.ac = data["aircraft"]
-        self.mains = [k for k, name in enumerate(self.gear) if name != "N"]
         col = lambda k: [v if (v := s.get(k)) is not None else 0.0 for s in self.s]
         self.t, self.x, self.y, self.h = col("t"), col("x_m"), col("y_m"), col("h_ft")
         self.pitch, self.bank, self.hdg = col("pitch"), col("bank"), col("hdg_rel")
         self.ias, self.gs, self.vs, self.g = col("ias_kt"), col("gs_kt"), col("vs_fpm"), col("g")
         self.thr1, self.thr2, self.flap = col("thr1"), col("thr2"), col("flap")
+        self.wheels = col("wheel_m")
         self.gs_dev = [s.get("gs_dev_dots") for s in self.s]
         self.loc_dev = [s.get("loc_dev_dots") for s in self.s]
         self.gear_lever = [s.get("gear_lever") for s in self.s]
@@ -114,14 +114,8 @@ class _Landing:
         self.contacts = self._contacts()
         self.first_td = self.contacts[0]["t"] if self.contacts else None
 
-    def wheel_z(self, h_m, pitch, bank, k) -> float:
-        """Uncompressed wheel bottom above the runway, m. Bank first, then pitch"""
-        th, ph = pitch * D2R, bank * D2R
-        x, y, z = self.ac["gear_x_m"][k], self.ac["gear_y_m"][k], -self.ac["ref_height_m"]
-        return h_m + x * math.sin(th) + (z * math.cos(ph) - y * math.sin(ph)) * math.cos(th)
-
     def wheel_z_at(self, i, k) -> float:
-        return self.wheel_z(self.h[i] * FT_TO_M, self.pitch[i], self.bank[i], k)
+        return wheel_z(self.h[i] * FT_TO_M, self.pitch[i], self.bank[i], k)
 
     def _contacts(self) -> list[dict]:
         """Every 0→1 contact per gear, timed between samples from the wheel geometry"""
@@ -171,7 +165,7 @@ class _Landing:
 
     def wheels_at(self, i) -> float:
         """Lowest main wheel above the runway, ft"""
-        return max(0.0, min(self.wheel_z_at(i, k) + self.strut[k][i] for k in self.mains)) / FT_TO_M
+        return max(0.0, self.wheels[i]) / FT_TO_M
 
     def height_at(self, t) -> float:
         return self.wheels_at(self.locate(t)[0])

@@ -126,14 +126,15 @@
 // ---------- data ----------
 const FT = 0.3048, D2R = Math.PI / 180;
 const RW = DATA.runway, S = DATA.samples, N = S.length, GEAR = DATA.gear;
-const AC = Object.assign({ ref_height_m: 4.0, gear_x_m: [11.43, -1.2, -1.2], gear_y_m: [0, -3.8, 3.8] },
-  DATA.aircraft || {});
+const AC = DATA.aircraft;
 const EVENTS = (DATA.events || []).slice().sort((a, b) => a.t - b.t);
 const col = k => Float64Array.from(S, s => s[k] ?? 0);
 const C = {
   t: col("t"), x: col("x_m"), y: col("y_m"), h: col("h_ft"), pitch: col("pitch"), bank: col("bank"),
   hdg: col("hdg_rel"), ias: col("ias_kt"), gs: col("gs_kt"), vs: col("vs_fpm"), g: col("g"),
   thr1: col("thr1"), thr2: col("thr2"), sb: col("speedbrake"), gearDown: col("gear_down"), flap: col("flap"),
+  // Lower main wheel above the runway, m
+  wheels: col("wheel_m"),
 };
 // Gear: per-gear indicator 0 up, 1 in transit, 2 down (gear_ind), door flags (gear_door)
 // and the lever (gear_lever, 1 down) when recorded; otherwise all follow gear_down.
@@ -211,7 +212,7 @@ function stateAt(t) {
   const [i, f] = locate(t);
   return {
     t, i, f,
-    x: lerp(C.x, i, f), y: lerp(C.y, i, f), h: lerp(C.h, i, f) * FT,
+    x: lerp(C.x, i, f), y: lerp(C.y, i, f), h: lerp(C.h, i, f) * FT, wheels: lerp(C.wheels, i, f),
     pitch: lerp(C.pitch, i, f), bank: lerp(C.bank, i, f), hdg: lerpAngle(C.hdg, i, f),
     ias: lerp(C.ias, i, f), gs: lerp(C.gs, i, f), vs: lerp(C.vs, i, f), g: lerp(C.g, i, f),
     thr1: lerp(C.thr1, i, f), thr2: lerp(C.thr2, i, f), gearPos: GEAR_POS.map(a => lerp(a, i, f)),
@@ -220,14 +221,6 @@ function stateAt(t) {
     strut: STRUT.map(a => lerp(a, i, f)), gnd: GND.map(a => a[i]),
   };
 }
-const MAINS = GEAR.map((n, k) => (n === "N" ? -1 : k)).filter(k => k >= 0);
-
-// Uncompressed wheel bottom above the runway, m. Bank first, then pitch.
-function wheelZ(h, pitch, bank, k) {
-  const th = pitch * D2R, ph = bank * D2R, x = AC.gear_x_m[k], y = AC.gear_y_m[k], z = -AC.ref_height_m;
-  return h + x * Math.sin(th) + (z * Math.cos(ph) - y * Math.sin(ph)) * Math.cos(th);
-}
-const wheelZAt = (i, k) => wheelZ(C.h[i] * FT, C.pitch[i], C.bank[i], k);
 
 // Every 0→1 contact per gear, timed by the app from the wheel geometry.
 const CONTACTS = DATA.contacts || [];
@@ -579,8 +572,7 @@ const [pathMesh, curtainMesh] = (() => {
   const idx = [];
   for (let i = 0; i < N; i++) {
     // Along the lower main wheel, just clear of the runway, so it meets the ground at touchdown.
-    const wheels = Math.min(...MAINS.map(k => wheelZAt(i, k) + STRUT[k][i]));
-    const x = C.x[i], y = Math.max(0.08, wheels), z = C.y[i];
+    const x = C.x[i], y = Math.max(0.08, C.wheels[i]), z = C.y[i];
     rib.set([x, y, z - 1.2, x, y, z + 1.2], i * 6);
     cur.set([x, y, z, x, terrainAt(x, z), z], i * 6);
     const c = vsColour(i);
@@ -1051,7 +1043,7 @@ function gearIndicator(st, ph) {
   return `<div class="gear">${arrows.join("")}${contact.join("")}</div>`;
 }
 function drawHud(st) {
-  const ht = Math.max(0, Math.min(...MAINS.map(k => wheelZ(st.h, st.pitch, st.bank, k) + st.strut[k]))) / FT;
+  const ht = Math.max(0, st.wheels) / FT;
   const ev = lastEvent(st.t);
   const ph = phaseOf(st, ht);
   const g = name => grade(name, st, ph);
@@ -1434,8 +1426,7 @@ scene.add(ghostPath);
 function setGhostPath() {
   const G = GSRC ? GSRC.samples : [];
   // Along the lower main wheel, as the flown path
-  const pts = G.map(s => new THREE.Vector3(s.x_m,
-    Math.max(0.1, Math.min(...MAINS.map(k => wheelZ(s.h_ft * FT, s.pitch, s.bank, k)))), s.y_m));
+  const pts = G.map(s => new THREE.Vector3(s.x_m, Math.max(0.1, s.wheel_m), s.y_m));
   ghostPath.geometry.dispose();
   ghostPath.geometry = new THREE.BufferGeometry().setFromPoints(pts);
   ghostPath.computeLineDistances();
