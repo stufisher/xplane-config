@@ -16,7 +16,7 @@ import threading
 from airports.airport_data import airports as AIRPORTS
 
 from ..core.apt import heading_and_length, parse_airport_data
-from ..core.cifp import leg_from_row, read_rows, runway_from_row
+from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
 from ..core.places import Places, download_missing
@@ -48,13 +48,6 @@ KIND_FIX, KIND_VOR, KIND_NDB = 11, 3, 2
 # Leg.fix_kind -> kind of the fix in the route graph
 NODE_KINDS = {"FIX": KIND_FIX, "VOR": KIND_VOR, "NDB": KIND_NDB, "RWY": "RWY"}
 
-# Approach types by the first letter of the CIFP approach name
-APPROACH_TYPES = {
-    "I": "ILS", "J": "GLS", "R": "RNAV", "H": "RNP AR", "P": "GPS",
-    "L": "LOC", "B": "LOC BC", "G": "IGS", "X": "LDA", "U": "SDF",
-    "D": "VOR/DME", "S": "VOR/DME", "V": "VOR", "N": "NDB", "Q": "NDB/DME",
-    "T": "TACAN",
-}
 # Difficulty added by each approach tier, from coupled ILS to flown by hand
 APPROACH_SCORES = {1: 0, 2: 1, 3: 2, 4: 3, 5: 5}
 

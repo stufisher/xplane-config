@@ -7,6 +7,7 @@ import os
 
 from ..core.apt import find_airport_rows
 from ..core.cifp import (
+    CHART_APPROACH_TYPES,
     Leg,
     parse_int,
     procedure_legs,
@@ -18,22 +19,6 @@ from ..core.fms import get_waypoint
 from ..core.geo import nm
 from ..core.xplane import XPlanePaths
 
-# Approach ident letter -> the type a chart title names
-APPROACH_TYPES = {
-    "I": "ILS",
-    "L": "LOC",
-    "B": "LOC BC",
-    "X": "LDA",
-    "J": "GLS",
-    "R": "RNAV (GNSS)",
-    "H": "RNAV (RNP)",
-    "P": "GPS",
-    "D": "VOR/DME",
-    "V": "VOR",
-    "S": "VOR",
-    "N": "NDB",
-    "Q": "NDB/DME",
-}
 # apt.dat frequency rows, in kHz
 FREQUENCY_ROWS = {
     "1050": "ATIS",
@@ -98,7 +83,7 @@ class ApproachChart:
 
 def title_for(approach: str, runway: str) -> str:
     """Chart title, e.g. I26 -> "ILS RWY 26", R27-Y -> "RNAV (GNSS) Y RWY 27" """
-    kind = APPROACH_TYPES.get(approach[:1], approach[:1])
+    kind = CHART_APPROACH_TYPES.get(approach[:1], approach[:1])
     variant = approach.split("-", 1)[1] if "-" in approach else ""
     name = runway.removeprefix("RW")
     # Circling approaches, e.g. VDM-A, name no runway
