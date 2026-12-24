@@ -13,14 +13,12 @@ from ..takeoff.view import (
     RWY_TOP,
     RWY_WIDTH,
     SOCK_REACH,
-    SURFACE,
     WIDTH,
     WIND_X,
     WIND_Y,
     _text,
-    _threshold,
     _windsock,
-    opposite_runway,
+    runway_drawing,
 )
 
 CRITICAL = BRAKE_COLOURS[""]
@@ -45,33 +43,7 @@ def _runway(planned: PlannedLanding) -> str:
     name = planned.runway.name.removeprefix("RW")
     length = planned.runway.length_ft
     length_px = RWY_BOTTOM - RWY_TOP
-    parts = [
-        f'<rect x="{RWY_LEFT}" y="{RWY_TOP}" width="{RWY_WIDTH}" height="{length_px}" '
-        f'fill="{SURFACE}" stroke="{INK}" stroke-width="1.5"/>',
-        _threshold(RWY_BOTTOM - 36),
-        _threshold(RWY_TOP + 8),
-        f'<line x1="{RWY_CENTER}" y1="{RWY_TOP + 90}" x2="{RWY_CENTER}" '
-        f'y2="{RWY_BOTTOM - 90}" stroke="{INK}" stroke-width="2" stroke-dasharray="14 10"/>',
-        _text(RWY_CENTER, RWY_BOTTOM - 50, name, 22, anchor="middle", weight="bold"),
-        _text(
-            RWY_CENTER,
-            RWY_TOP + 50,
-            opposite_runway(name),
-            22,
-            anchor="middle",
-            weight="bold",
-            extra=f'transform="rotate(180 {RWY_CENTER} {RWY_TOP + 43})"',
-        ),
-        _text(
-            RWY_LEFT - 12,
-            (RWY_TOP + RWY_BOTTOM) / 2,
-            f"{length:,} ft",
-            12,
-            MUTED,
-            anchor="middle",
-            extra=f'transform="rotate(-90 {RWY_LEFT - 12} {(RWY_TOP + RWY_BOTTOM) / 2})"',
-        ),
-    ]
+    parts = [runway_drawing(name, f"{length:,} ft", RWY_BOTTOM)]
     last_label_y = None
     # MED first: it stops sooner, so its label sits lower on the runway
     for mode in ("MED", "LO"):

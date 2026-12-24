@@ -64,20 +64,21 @@ def _threshold(y: float) -> str:
     return "".join(keys)
 
 
-def _runway(takeoff: FlexVSpeeds) -> str:
-    length_px = RWY_BOTTOM - RWY_TOP
+def runway_drawing(name, length, bottom) -> str:
+    """The runway from RWY_TOP down to bottom, px, with name at the bottom
+    end, the opposite runway's at the top and its length, as text, alongside"""
     parts = [
-        f'<rect x="{RWY_LEFT}" y="{RWY_TOP}" width="{RWY_WIDTH}" height="{length_px}" '
+        f'<rect x="{RWY_LEFT}" y="{RWY_TOP}" width="{RWY_WIDTH}" height="{bottom - RWY_TOP}" '
         f'fill="{SURFACE}" stroke="{INK}" stroke-width="1.5"/>',
-        _threshold(RWY_BOTTOM - 36),
+        _threshold(bottom - 36),
         _threshold(RWY_TOP + 8),
         f'<line x1="{RWY_CENTER}" y1="{RWY_TOP + 90}" x2="{RWY_CENTER}" '
-        f'y2="{RWY_BOTTOM - 90}" stroke="{INK}" stroke-width="2" stroke-dasharray="14 10"/>',
-        _text(RWY_CENTER, RWY_BOTTOM - 50, takeoff.runwayName, 22, anchor="middle", weight="bold"),
+        f'y2="{bottom - 90}" stroke="{INK}" stroke-width="2" stroke-dasharray="14 10"/>',
+        _text(RWY_CENTER, bottom - 50, name, 22, anchor="middle", weight="bold"),
         _text(
             RWY_CENTER,
             RWY_TOP + 50,
-            opposite_runway(takeoff.runwayName),
+            opposite_runway(name),
             22,
             anchor="middle",
             weight="bold",
@@ -85,14 +86,20 @@ def _runway(takeoff: FlexVSpeeds) -> str:
         ),
         _text(
             RWY_LEFT - 12,
-            (RWY_TOP + RWY_BOTTOM) / 2,
-            f"{takeoff.availRunway} ft",
+            (RWY_TOP + bottom) / 2,
+            length,
             12,
             MUTED,
             anchor="middle",
-            extra=f'transform="rotate(-90 {RWY_LEFT - 12} {(RWY_TOP + RWY_BOTTOM) / 2})"',
+            extra=f'transform="rotate(-90 {RWY_LEFT - 12} {(RWY_TOP + bottom) / 2})"',
         ),
     ]
+    return "".join(parts)
+
+
+def _runway(takeoff: FlexVSpeeds) -> str:
+    length_px = RWY_BOTTOM - RWY_TOP
+    parts = [runway_drawing(takeoff.runwayName, f"{takeoff.availRunway} ft", RWY_BOTTOM)]
 
     # Without speeds there's no stop point, just the runway
     if takeoff.requiredRunway is None:
