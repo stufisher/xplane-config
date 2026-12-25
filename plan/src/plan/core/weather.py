@@ -1,6 +1,7 @@
 import csv
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import gzip
 import io
 from itertools import islice
@@ -41,6 +42,12 @@ def get_lines_iterator(filename, n=3):
     with open(filename) as fp:
         for line in fp:
             yield [line] + list(islice(fp, n - 1))
+
+
+@lru_cache(maxsize=16384)
+def parse_metar(report: str, month: int | None, year: int | None) -> Metar.Metar:
+    """The parsed report, kept as every station's is read again and again"""
+    return Metar.Metar(report, month=month, year=year)
 
 
 class Weather:
@@ -92,7 +99,7 @@ class Weather:
             if day and int(day.group(1)) > self._file_time.day:
                 month, year = (12, year - 1) if month == 1 else (month - 1, year)
         try:
-            metar = Metar.Metar("METAR " + metar_string, month=month, year=year)
+            metar = parse_metar("METAR " + metar_string, month, year)
         except Metar.ParserError:
             # Some stations send reports with missing groups the parser rejects
             logger.debug(f"Could not parse weather for {airport}")
@@ -162,7 +169,7 @@ class LiveWeather:
         if not raw.startswith(("METAR ", "SPECI ")):
             raw = "METAR " + raw
         try:
-            return Metar.Metar(raw, month=observed.month, year=observed.year)
+            return parse_metar(raw, observed.month, observed.year)
         except Metar.ParserError:
             logger.debug(f"Could not parse weather for {airport}")
             return None

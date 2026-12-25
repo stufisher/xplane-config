@@ -1,0 +1,76 @@
+"""Airport METARs as dots for the map's precipitation layer."""
+
+import hashlib
+import json
+
+from fastapi import Response
+
+from .weather_tiles import CACHE_HEADERS, CB_COLOURS, RAIN_COLOURS, SNOW_COLOURS
+
+DOTS_ROUTE = "/weather/metars/{version}.json"
+
+# Dot kinds, mildest first within each of rain, snow and CB; DRY is hollow
+DRY = 0
+LIGHT_RAIN, MODERATE_RAIN, HEAVY_RAIN = 1, 2, 3
+LIGHT_SNOW, MODERATE_SNOW, HEAVY_SNOW = 4, 5, 6
+SOME_CB, MUCH_CB = 7, 8
+
+
+def _css(colour) -> str:
+    _, r, g, b, _ = colour
+    return f"rgb({r}, {g}, {b})"
+
+
+# Colour of each kind, the layer's own; METARs have no trace of rain to match
+# the rain's first colour
+DOT_COLOURS = ["#444", *map(_css, RAIN_COLOURS[1:] + SNOW_COLOURS + CB_COLOURS)]
+FROZEN = ("SN", "SG", "PL", "GR", "GS")
+# Snow lifted off the ground by wind, not falling
+LIFTED = ("BL", "DR")
+INTENSITY = {"-": 0, "+": 2}
+
+
+def dot_kind(metar) -> int:
+    """The kind of dot for a parsed METAR: CB before snow before rain"""
+    thunder = any(descriptor == "TS" for _, descriptor, *_ in metar.weather)
+    cb = [cover for cover, _, cloud in metar.sky if cloud == "CB"]
+    if thunder or any(cover in ("BKN", "OVC") for cover in cb):
+        return MUCH_CB
+    if cb:
+        return SOME_CB
+    rain = snow = DRY
+    for intensity, descriptor, precip, _, _ in metar.weather:
+        if not precip or intensity == "VC" or descriptor in LIFTED:
+            continue
+        strength = INTENSITY.get(intensity, 1)
+        if descriptor == "FZ":
+            snow = HEAVY_SNOW
+        elif any(p in precip for p in FROZEN):
+            snow = max(snow, LIGHT_SNOW + strength)
+        else:
+            rain = max(rain, LIGHT_RAIN + strength)
+    return snow or rain
+
+
+class MetarDots:
+    """Serves the dots on the map"""
+
+    def __init__(self):
+        self._version = None
+        self._body = b""
+
+    def set(self, reports) -> str:
+        """The address of the dots for [((lat, lon), parsed METAR)], which
+        changes with them"""
+        dots = [
+            [round(lat, 4), round(lon, 4), dot_kind(metar), metar.code.removeprefix("METAR ")]
+            for (lat, lon), metar in reports
+        ]
+        self._body = json.dumps(dots).encode()
+        self._version = hashlib.blake2b(self._body, digest_size=8).hexdigest()
+        return DOTS_ROUTE.replace("{version}", self._version)
+
+    def dots(self, version: str) -> Response:
+        if version != self._version:
+            return Response(status_code=404)
+        return Response(self._body, media_type="application/json", headers=CACHE_HEADERS)

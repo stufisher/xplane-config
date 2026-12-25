@@ -89,6 +89,8 @@ def page_setup():
     charts = Path(__file__).parent.parent / "charts"
     ui.add_css(charts / "pan_zoom.css")
     ui.add_head_html(f"<script>{(charts / 'pan_zoom.js').read_text()}</script>")
+    map_dir = Path(__file__).parent.parent / "map"
+    ui.add_head_html(f"<script>{(map_dir / 'metar_dots.js').read_text()}</script>")
     ui.query(".nicegui-content").classes("flex-row")
 
 

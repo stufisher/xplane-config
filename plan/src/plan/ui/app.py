@@ -26,6 +26,7 @@ from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
 from ..planner.generate_view import PlannerDialog, hours_minutes
 from ..core.places import download_missing
+from ..map.metar_dots import DOTS_ROUTE, MetarDots
 from ..map.view import MapView
 from ..map.weather_layer import WeatherLayer
 from ..map.weather_tiles import TILE_ROUTE, WeatherTiles
@@ -166,6 +167,7 @@ class UI:
         )
         # Tiles of the map's weather layer, served to the browser
         self.weather_tiles = WeatherTiles()
+        self.metar_dots = MetarDots()
         # Map with the route and the aircraft
         self._map = MapView(
             self._plan,
@@ -178,6 +180,8 @@ class UI:
                 lambda: self._plan.weather.ground_temperature(self._plan.zulu_now),
                 lambda: self._plan.weather.storms(self._plan.zulu_now),
                 lambda: self._plan.zulu_now,
+                self.metar_dots,
+                self._metar_reports,
             ),
         )
         # Enroute weather line and the route progress bar
@@ -354,6 +358,12 @@ class UI:
             codes = [code for code in codes if code in self._generator.sim_airports]
         return self._generator.positions(codes)
 
+    def _metar_reports(self):
+        """[((lat, lon), METAR)] of every airport with a current report; slow,
+        so it runs off the UI thread"""
+        reports = ((at, self._plan.weather.metar(icao)) for icao, at in self.metar_stations().items())
+        return [(at, metar) for at, metar in reports if metar]
+
     async def open_planner(self):
         await self._planner.open()
 
@@ -380,6 +390,7 @@ class UI:
         self._weather.update()
         self._progress.update_enroute()
         self._lines.update()
+        await self._map.weather.update()
 
     async def _background_task(self):
         if self._plan.live_weather:
@@ -708,6 +719,7 @@ def main(reload=False, show=True):
     app.get("/replay/{flight_id}")(ui_inst.replays.page)
     app.get("/replay/{flight_id}/data")(ui_inst.replays.json)
     app.get(TILE_ROUTE)(ui_inst.weather_tiles.tile)
+    app.get(DOTS_ROUTE)(ui_inst.metar_dots.dots)
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally

@@ -1,9 +1,11 @@
 from datetime import datetime
+import json
 from typing import Callable
 
 from nicegui import run, ui
 
 from ..core.forecast import Forecast, Storms
+from .metar_dots import DOT_COLOURS, MetarDots
 from .route_map import remove_layers
 from .weather_tiles import CB_COLOURS, MAX_ZOOM, RAIN_COLOURS, SNOW_COLOURS, PrecipMap, WeatherTiles
 
@@ -17,6 +19,8 @@ TILE_OPTIONS = {
     "maxZoom": MAX_ZOOM,
 }
 SCALE_BLOCK_PX = 28
+# Map zoom from which airports reporting no precipitation or CB have a dot too
+HOLLOW_ZOOM = 7
 # Over the map, above Leaflet's own controls
 OVER_MAP = "position: absolute; z-index: 1000"
 # Just below the zoom buttons, lined up with them
@@ -52,12 +56,17 @@ class WeatherLayer:
         temperature: Callable[[], Forecast | None],
         storms: Callable[[], Storms | None],
         now: Callable[[], datetime],
+        dots: MetarDots,
+        reports: Callable[[], list],
     ):
         self._tiles = tiles
         self._precipitation = precipitation
         self._temperature = temperature
         self._storms = storms
         self._now = now
+        self._dots = dots
+        # [((lat, lon), parsed METAR)] of every airport reporting
+        self._reports = reports
         self._choice = OFF
         self._leaflet = None
         self._button = None
@@ -67,6 +76,8 @@ class WeatherLayer:
         self._layers = []
         # Version of the forecast on the map, None without one
         self._version = None
+        # Address of the METAR dots on the map, None without them
+        self._dots_url = None
 
     def _build_button(self):
         self._choice = OFF
@@ -89,6 +100,10 @@ class WeatherLayer:
         self._leaflet = leaflet
         self._layers = []
         self._version = None
+        self._dots_url = None
+        # The dots are not among the map's saved layers, so they are drawn
+        # again each time it initialises
+        leaflet.on("init", self._draw_dots)
         self._build_button()
         with ui.element("div").classes("left-2 bottom-6 px-2 py-1 rounded text-xs").style(
             f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
@@ -102,21 +117,25 @@ class WeatherLayer:
             ).classes("flex gap-3")
         self._key.set_visibility(False)
 
-    def _read(self) -> PrecipMap | None:
+    def _read(self) -> tuple[PrecipMap | None, str]:
+        """The forecast, None without one, and the address of the METAR dots"""
         rain, storms = self._precipitation(), self._storms()
-        return PrecipMap(rain, self._temperature(), storms) if rain or storms else None
+        forecast = PrecipMap(rain, self._temperature(), storms) if rain or storms else None
+        return forecast, self._dots.set(self._reports())
 
     async def update(self):
         """Show the chosen layer's forecast for now, redrawn only when it changes"""
-        forecast = None
+        forecast = dots_url = None
         if self._choice == PRECIP:
-            forecast = await run.io_bound(self._read)
+            forecast, dots_url = await run.io_bound(self._read)
         # Turned off while the forecast was read
         if self._choice == OFF:
             self._show(None)
+            self._show_dots(None)
             self._key.set_visibility(False)
             return
         self._show(forecast)
+        self._show_dots(dots_url)
         self._time.set_text(
             forecast_text(forecast, self._now()) if forecast else "No forecast from X-Plane"
         )
@@ -136,3 +155,12 @@ class WeatherLayer:
                 )
             )
         self._version = version
+
+    def _show_dots(self, url: str | None):
+        if url != self._dots_url:
+            self._dots_url = url
+            self._draw_dots()
+
+    def _draw_dots(self):
+        args = json.dumps([self._leaflet.id, self._dots_url, DOT_COLOURS, HOLLOW_ZOOM])[1:-1]
+        self._leaflet.client.run_javascript(f"metarDots({args})")
