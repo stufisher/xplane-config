@@ -4,9 +4,12 @@ from dataclasses import dataclass
 import math
 from types import SimpleNamespace
 
+import numpy as np
+
+from ..core.forecast import CB_FROM, Storms
 from ..core.geo import nm, true_bearing
 from ..core.grib import WindsAloft
-from ..core.weather import Challenge, challenge
+from ..core.weather import ICON_GAP, Challenge, challenge
 from .generate import GRADIENT
 
 # Spacing of the points the route is sampled at, nm
@@ -19,6 +22,10 @@ STRONGEST_FROM_FT = 10000
 ENROUTE_HAZARDS = ("⛈", "❄", "💨")
 # The aircraft counts as on the route within this distance of it, nm
 ON_ROUTE_NM = 50
+# Forecast CB along the route closer together than this is one area, nm
+JOIN_STORMS_NM = 20
+# Cover from which a forecast CB scores as a reported thunderstorm, not a CB
+MUCH_CB = 0.6
 
 
 def path_waypoints(plan):
@@ -185,8 +192,61 @@ def enroute_hazards(points, stations, metar) -> list[EnrouteHazard]:
     return sorted(found, key=lambda h: h.along)
 
 
-def enroute_text(wind: EnrouteWind | None, hazard: EnrouteHazard | None) -> str:
-    """e.g. "head 35kt, max 260/99 at 140nm · ⛈ TS LFPG at 210nm" """
+@dataclass
+class EnrouteStorm:
+    """An area of forecast CB the route crosses"""
+
+    # Highest top as a flight level, and whether tops reach the planned height
+    level: int
+    reached: bool
+    # Severity as challenge() scores a reported CB, 0 when the route is above
+    score: int
+    # Distance from departure where the area, or the part reached, starts, nm
+    along: float
+    # Length of the route in the area, nm
+    length: float
+
+    @property
+    def text(self) -> str:
+        return f"CB FL{self.level:03d}{'' if self.reached else ' below'}"
+
+
+def enroute_storms(points: list[RoutePoint], storms: Storms | None) -> list[EnrouteStorm]:
+    """Areas of forecast CB on the route, in route order"""
+    if not points or not storms:
+        return []
+    covers, levels = storms.at(
+        np.array([p.lat for p in points]), np.array([p.lon for p in points])
+    )
+    areas = []
+    for point, cover, level in zip(points, covers, levels):
+        if cover < CB_FROM:
+            continue
+        if not areas or point.along - areas[-1][-1][0].along > JOIN_STORMS_NM:
+            areas.append([])
+        areas[-1].append((point, float(cover), int(level)))
+    found = []
+    for area in areas:
+        reached = [a for a in area if a[2] * 100 >= a[0].altitude]
+        part = reached or area
+        much = max(cover for _, cover, _ in part) >= MUCH_CB
+        found.append(
+            EnrouteStorm(
+                level=max(level for *_, level in part),
+                reached=bool(reached),
+                score=(3 if much else 2) if reached else 0,
+                along=part[0][0].along,
+                length=part[-1][0].along - part[0][0].along,
+            )
+        )
+    return found
+
+
+def enroute_text(
+    wind: EnrouteWind | None, hazard: EnrouteHazard | None, storm: EnrouteStorm | None = None
+) -> str:
+    """e.g. "head 35kt, max 260/99 at 140nm · ⛈ TS LFPG at 210nm ·
+    ⛈ CB FL230 at 140nm (forecast)" """
     parts = []
     if wind:
         kind = "tail" if wind.component >= 0 else "head"
@@ -198,4 +258,7 @@ def enroute_text(wind: EnrouteWind | None, hazard: EnrouteHazard | None) -> str:
         parts.append(
             f"{hazard.challenge.summary} {hazard.station} at {hazard.along:.0f}nm"
         )
+    if storm:
+        icon = f"⛈{ICON_GAP}" if storm.reached else ""
+        parts.append(f"{icon}{storm.text} at {storm.along:.0f}nm (forecast)")
     return " · ".join(parts)

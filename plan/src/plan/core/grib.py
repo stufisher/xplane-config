@@ -253,6 +253,14 @@ class ScalarField:
             message.run, grid, np.array(values, dtype=np.float32).reshape(grid.nj, grid.ni)
         )
 
+    def nearest(self, lats, lons):
+        """Values at the grid point nearest each (lat, lon) pair"""
+        g = self.grid
+        y = (g.lat1 - lats) / g.dj if g.south else (lats - g.lat1) / g.dj
+        j = np.clip(np.rint(y).astype(int), 0, g.nj - 1)
+        i = np.rint((lons - g.lon1) % 360 / g.di).astype(int) % g.ni
+        return self.values[j, i]
+
     def sample(self, lats, lons):
         """Values at every lat, as rows, and lon, as columns: smooth through
         the grid points, and never beyond the four around each position"""

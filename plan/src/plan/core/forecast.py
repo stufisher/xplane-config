@@ -114,12 +114,17 @@ class Storms:
         self._labels: dict[int, list] = {}
         self._lock = threading.Lock()
         # The files label tops as metres but the values are feet
-        top = np.maximum.reduce([field.values for field in tops])
-        self._peaks = _peaks(grid, cover, np.round(top / 1000) * 10)
+        levels = np.round(np.maximum.reduce([field.values for field in tops]) / 1000) * 10
+        self._levels = ScalarField(runs[-1], grid, levels)
+        self._peaks = _peaks(grid, cover, levels)
 
     def sample(self, lats, lons):
         """Cover, 0 to 1, at every lat, as rows, and lon, as columns"""
         return self._cover.sample(lats, lons)
+
+    def at(self, lats, lons):
+        """(cover, top as a flight level) at each (lat, lon) pair"""
+        return self._cover.nearest(lats, lons), self._levels.nearest(lats, lons)
 
     def labels(self, zoom: int) -> list[tuple[float, float, int]]:
         """(lat, lon, top as a flight level) of the tops to show at a map zoom,
@@ -167,6 +172,7 @@ class SimForecast:
         # Kind -> path -> (modified time, field) of the files in use
         self._fields: dict[str, dict[str, tuple[int, ScalarField]]] = {}
         self._lock = threading.Lock()
+        self._storms: Storms | None = None
 
     def precipitation(self, now: datetime) -> Forecast | None:
         """Precipitation rate, mm/h, at now (UTC), None without a readable file"""
@@ -197,13 +203,18 @@ class SimForecast:
             return None
         valid, version, covers = cover
         _, tops_version, tops = tops
-        return Storms(
+        version = f"{version}-{tops_version}"
+        known = self._storms
+        if known and known.version == version:
+            return known
+        self._storms = storms = Storms(
             valid=valid,
             runs=sorted({field.run for _, field in covers}),
-            version=f"{version}-{tops_version}",
+            version=version,
             covers=[field for _, field in covers],
             tops=[field for _, field in tops],
         )
+        return storms
 
     def _read(self, kind: str, now: datetime):
         """(valid time, version, [(weight, field)]) of the kind at now, None

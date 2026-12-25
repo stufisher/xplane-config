@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import base64
+from datetime import timedelta
 import logging
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from nicegui import Client, background_tasks, ui, app, run
 from ..core.plan import Plan
 from ..core.apt import APT
 from ..core.fms import LOCAL_PREFIX
+from ..core.forecast import Storms
 from ..core.weather import metar_wind
 from ..checklist.checks import airport_here
 from ..briefing.in_use import RouteInUse
@@ -52,6 +54,8 @@ DEFAULT_WINDOW_SIZE = "956x652"
 EXIT_GRACE_S = 5
 # Seconds between checks for a new forecast for the map
 WEATHER_LAYER_S = 60
+# Forecast CB for a time further from now than this is not used on the enroute line
+STORMS_MAX_AGE = timedelta(hours=6)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -191,8 +195,11 @@ class UI:
             self._plan.weather.metar,
             self.metar_stations,
             self._plan.weather.winds_aloft,
+            lambda: self._storms,
             lambda: self._tracker.target is not None,
         )
+        # Forecast CB for the enroute line, None without a current forecast
+        self._storms: Storms | None = None
         # Vectors to a diversion runway
         self._tracker = DivertTracker(
             self._plan,
@@ -392,7 +399,13 @@ class UI:
         self._lines.update()
         await self._map.weather.update()
 
+    def _current_storms(self) -> Storms | None:
+        now = self._plan.zulu_now
+        storms = self._plan.weather.storms(now)
+        return storms if storms and abs(storms.valid - now) <= STORMS_MAX_AGE else None
+
     async def _background_task(self):
+        self._storms = await run.io_bound(self._current_storms)
         if self._plan.live_weather:
             await run.io_bound(self._plan.refresh_live_weather)
         self._weather.update()
