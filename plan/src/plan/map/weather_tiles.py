@@ -101,8 +101,9 @@ class PrecipMap:
         parts = (self.rain, self.temperature, self.storms)
         return "_".join(part.version if part else "none" for part in parts)
 
-    # Always the sim's
-    live = False
+    @property
+    def live(self) -> bool:
+        return self._main.live
 
     def draw(self, z: int, x: int, y: int) -> Image.Image:
         return precip_tile(self, z, x, y)
@@ -151,14 +152,12 @@ class CloudMap:
     """What the Cloud layer draws: one level of cloud, or all of them so that
     it is brighter where more levels are overcast"""
 
-    # Always the sim's
-    live = False
-
     def __init__(self, clouds: dict[int, Forecast], level: int | None):
         self._shown = list(clouds.values()) if level is None else [clouds[level]]
         self._alpha = EACH_CLOUD_ALPHA if level is None else ONE_CLOUD_ALPHA
         self.valid = self._shown[0].valid
         self.runs = self._shown[0].runs
+        self.live = self._shown[0].live
         self.version = f"cloud_{self._shown[0].version}_{level or 'all'}"
 
     def draw(self, z: int, x: int, y: int) -> Image.Image:

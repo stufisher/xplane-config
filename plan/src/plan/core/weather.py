@@ -1,4 +1,5 @@
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -15,7 +16,7 @@ from typing import Callable
 import httpx
 from metar import Metar
 
-from .forecast import SimForecast
+from .forecast import LiveFields, LiveForecast, SimForecast
 from .grib import LiveWinds, Winds
 from .xplane import XPlanePaths
 
@@ -193,8 +194,9 @@ class WeatherSource:
         self.sim = Weather(real_weather)
         self._live_metars = LiveWeather()
         self._live_winds = LiveWinds()
+        self._live_forecast = LiveForecast()
         self._sim_forecast = SimForecast(real_weather)
-        # Live METARs replace the sim's real weather for display and planning
+        # Live weather replaces the sim's for display and planning
         self.live = False
 
     @property
@@ -202,10 +204,11 @@ class WeatherSource:
         return self._live_metars if self.live else self.sim
 
     def refresh(self, force: bool = False) -> bool:
-        """Fetch live METARs and winds when due; False when there are no
-        METARs to use"""
-        self._live_metars.refresh(force)
-        self._live_winds.refresh(force)
+        """Fetch live METARs, winds and forecast when due; False when there are
+        no METARs to use"""
+        with ThreadPoolExecutor() as pool:
+            sources = (self._live_metars, self._live_winds, self._live_forecast)
+            list(pool.map(lambda source: source.refresh(force), sources))
         return self._live_metars.ready
 
     def forecast(self, icao: str):
@@ -227,32 +230,41 @@ class WeatherSource:
     def winds_aloft(self) -> Winds | None:
         """Live GFS winds while live weather is on, else those of the sim's
         real weather for now, None without either"""
-        if self.live and self._live_winds.winds:
-            return self._live_winds.winds
+        if self.live and self._live_winds.current:
+            return self._live_winds.current
         return self._sim_forecast.winds(self._now())
 
+    @property
+    def _live_fields(self) -> LiveFields | None:
+        """The live forecast while live weather is on, None without one"""
+        return self._live_forecast.current if self.live else None
+
     def precipitation(self, now: datetime):
-        """Forecast precipitation rate, mm/h, at now (UTC) from the sim's real
-        weather, None without one; slow when files change, so it runs off the
-        UI thread"""
-        return self._sim_forecast.precipitation(now)
+        """Forecast precipitation rate, mm/h: NOAA's latest while live weather
+        is on, else the sim's real weather at now (UTC), None without either;
+        slow when files change, so it runs off the UI thread"""
+        live = self._live_fields
+        return live.precipitation if live else self._sim_forecast.precipitation(now)
 
     def turbulence(self, now: datetime):
-        """Forecast turbulence aloft, as precipitation() gives the rain"""
+        """Forecast turbulence aloft at now (UTC), always the sim's"""
         return self._sim_forecast.turbulence(now)
 
     def clouds(self, now: datetime):
         """Forecast low, middle and high cloud, as precipitation() gives the rain"""
-        return self._sim_forecast.clouds(now)
+        live = self._live_fields
+        return live.clouds if live else self._sim_forecast.clouds(now)
 
     def ground_temperature(self, now: datetime):
         """Forecast temperature 2 m above the ground, K, as precipitation()
         gives the rain"""
-        return self._sim_forecast.temperature(now)
+        live = self._live_fields
+        return live.temperature if live else self._sim_forecast.temperature(now)
 
     def storms(self, now: datetime):
         """Forecast CB cover and tops, as precipitation() gives the rain"""
-        return self._sim_forecast.storms(now)
+        live = self._live_fields
+        return live.storms if live else self._sim_forecast.storms(now)
 
 
 def is_wet(metar) -> bool:

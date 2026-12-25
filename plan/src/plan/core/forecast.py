@@ -1,5 +1,5 @@
 """Forecast fields from X-Plane's real weather GRIB2 files, blended by time
-between the files either side of now, as the sim does."""
+between the files either side of now, as the sim does, and live ones from NOAA."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,22 +14,33 @@ import numpy as np
 
 from .grib import (
     ABOVE_GROUND,
+    AVERAGE,
     CB_COVER,
     CLOUD,
+    CONVECTIVE_BASE,
+    CONVECTIVE_RATE,
+    CONVECTIVE_TOP,
+    GROUND,
     HEIGHT,
+    HIGH_CLOUD,
     INSTANT,
+    LOW_CLOUD,
     MASS,
+    MIDDLE_CLOUD,
     MOISTURE,
     PRECIP_RATE,
+    PRESSURE,
     TEMPERATURE,
     THERMAL,
     TURB_STEPS,
     BlendedWinds,
     CloudCover,
     Grid,
+    LiveGfs,
     ScalarField,
     TurbulenceAloft,
     WindsAloft,
+    pressure_altitude_ft,
     read_messages,
 )
 
@@ -56,6 +67,9 @@ Aloft = ScalarField | WindsAloft | TurbulenceAloft | CloudCover
 # Kinds with several levels -> the (level type, level) used
 LEVELS = {"temp-v2": (ABOVE_GROUND, 2)}
 
+# Level of cloud -> its level type
+CLOUD_LAYERS = {LOW_CLOUD: 214, MIDDLE_CLOUD: 224, HIGH_CLOUD: 234}
+
 # Cover from which there is CB to show
 CB_FROM = 0.25
 # Eddy dissipation rate from which turbulence is moderate and severe, for a
@@ -67,6 +81,12 @@ MODERATE_TURB, SEVERE_TURB = 0.20, 0.45
 # match NOAA, False takes them as feet
 SCALE_CB_TOPS = True
 CB_TOP_FT = 1.55 if SCALE_CB_TOPS else 1
+# NOAA's recipe for CB, cb_cover() in its post-processor's CLDRAD.f: cover from
+# the average convective precipitation, 1e-6 kg/m²/s, on a log scale
+CB_RATES = (1.6, 3.6, 8.1, 18.5, 39, 89, 197, 440, 984)
+CB_COVERS = (0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
+# and only in cloud that tops out above, and is deeper than, these, Pa
+CB_TOP_PA, CB_DEPTH_PA = 40000, 30000
 # Least distance between labelled tops, on the ground and on screen
 LABEL_SPACING_NM = 120
 LABEL_SPACING_PX = 90
@@ -89,6 +109,8 @@ class Forecast:
     # (weight, field)
     parts: list[tuple[float, ScalarField]]
     scale: float
+    # Whether it is NOAA's, not the sim's
+    live: bool = False
 
     def sample(self, lats, lons):
         """Values at every lat, as rows, and lon, as columns"""
@@ -119,9 +141,12 @@ def files_for(directory: str, kind: str, now: datetime):
 
 class Storms:
     """CB cover and tops, the higher of the files at each point, as averaging
-    thins out storms that move between them"""
+    thins out storms that move between them. Tops are in feet."""
 
-    def __init__(self, valid: datetime, runs: list[datetime], version: str, covers, tops):
+    def __init__(
+        self, valid: datetime, runs: list[datetime], version: str, covers, tops, live=False
+    ):
+        self.live = live
         self.valid = valid
         self.runs = runs
         self.version = version
@@ -131,8 +156,7 @@ class Storms:
         self._cover = ScalarField(runs[-1], grid, cover)
         self._labels: dict[int, list] = {}
         self._lock = threading.Lock()
-        highest = np.maximum.reduce([field.values for field in tops]) * CB_TOP_FT
-        levels = np.round(highest / 1000) * 10
+        levels = np.round(np.maximum.reduce(tops) / 1000) * 10
         self._levels = ScalarField(runs[-1], grid, levels)
         self._peaks = _peaks(grid, cover, levels)
 
@@ -297,7 +321,7 @@ class SimForecast:
             runs=sorted({field.run for _, field in covers}),
             version=version,
             covers=[field for _, field in covers],
-            tops=[field for _, field in tops],
+            tops=[field.values * CB_TOP_FT for _, field in tops],
         )
         return storms
 
@@ -337,3 +361,87 @@ class SimForecast:
             if LEVELS.get(kind) in (None, (message.level_type, message.level)):
                 return modified, ScalarField.decode(message)
         raise ValueError(f"nothing to use in {os.path.basename(path)}")
+
+
+@dataclass
+class LiveFields:
+    """One live forecast, as SimForecast's methods give the sim's"""
+
+    precipitation: Forecast
+    temperature: Forecast
+    clouds: dict[int, Forecast]
+    storms: Storms
+
+
+class LiveForecast(LiveGfs):
+    """Live precipitation, temperature, cloud, and CB estimated by NOAA's recipe"""
+
+    name, prefix, grid = "forecast", "weather", "0p25"
+    params = {
+        name: "on"
+        for name in (
+            "var_PRATE",
+            "var_CPRAT",
+            "var_TMP",
+            "var_LCDC",
+            "var_MCDC",
+            "var_HCDC",
+            "var_PRES",
+            "lev_surface",
+            "lev_2_m_above_ground",
+            "lev_low_cloud_layer",
+            "lev_middle_cloud_layer",
+            "lev_high_cloud_layer",
+            "lev_convective_cloud_bottom_level",
+            "lev_convective_cloud_top_level",
+        )
+    }
+
+    def _read(self, path: str) -> LiveFields:
+        messages = {
+            (m.template, m.category, m.parameter, m.level_type): m for m in read_messages(path)
+        }
+
+        def field(*key) -> ScalarField:
+            if key not in messages:
+                raise ValueError(f"{key} missing in {os.path.basename(path)}")
+            return ScalarField.decode(messages[key])
+
+        rain = field(INSTANT, MOISTURE, PRECIP_RATE, GROUND)
+        valid = messages[INSTANT, MOISTURE, PRECIP_RATE, GROUND].valid
+        version = "live_" + os.path.splitext(os.path.basename(path))[0]
+
+        def forecast(values: ScalarField, scale: float = 1) -> Forecast:
+            return Forecast(valid, [rain.run], version, [(1.0, values)], scale, live=True)
+
+        cover, tops = estimated_cb(
+            field(AVERAGE, MOISTURE, CONVECTIVE_RATE, GROUND).values,
+            field(INSTANT, MASS, PRESSURE, CONVECTIVE_BASE).values,
+            field(INSTANT, MASS, PRESSURE, CONVECTIVE_TOP).values,
+        )
+        return LiveFields(
+            precipitation=forecast(rain, MM_PER_HOUR),
+            temperature=forecast(field(INSTANT, THERMAL, TEMPERATURE, ABOVE_GROUND)),
+            clouds={
+                level: forecast(field(INSTANT, CLOUD, level, layer), 0.01)
+                for level, layer in CLOUD_LAYERS.items()
+            },
+            storms=Storms(
+                valid,
+                [rain.run],
+                version,
+                covers=[ScalarField(rain.run, rain.grid, cover)],
+                tops=[tops],
+                live=True,
+            ),
+        )
+
+
+def estimated_cb(rate, base, top):
+    """(cover, top in feet) of CB from the average convective precipitation,
+    kg/m²/s, and the convective cloud's base and top, Pa, NaN without any; both
+    0 where there is no CB"""
+    cover = np.interp(np.log(np.maximum(rate, 1e-12) * 1e6), np.log(CB_RATES), CB_COVERS)
+    storm = (cover > 0) & (top < CB_TOP_PA) & (base - top > CB_DEPTH_PA)
+    height = pressure_altitude_ft(np.where(storm, top, 101325) / 100)
+    return np.where(storm, cover, 0).astype(np.float32), np.where(storm, height, 0)

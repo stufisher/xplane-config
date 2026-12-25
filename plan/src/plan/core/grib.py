@@ -1,9 +1,8 @@
 """Winds aloft and single fields from X-Plane's real weather GRIB2 files, and
-the same GFS winds fetched from NOAA NOMADS.
+live GFS forecasts fetched from NOAA NOMADS.
 
 Only what those files use is supported: a regular lat/lon grid (template 3.0),
-complex packing with spatial differencing (template 5.3) or JPEG 2000 (5.40),
-and no bitmap.
+complex packing with spatial differencing (template 5.3) or JPEG 2000 (5.40).
 """
 
 from dataclasses import dataclass
@@ -30,6 +29,9 @@ logger = logging.getLogger(__name__)
 U_WIND, V_WIND = 2, 3
 # Discipline 0 category 1: precipitation rate, kg/m²/s
 MOISTURE, PRECIP_RATE = 1, 7
+# Category 1 too: the part of it from convection, under NOAA's own number as its
+# averages are
+CONVECTIVE_RATE = 196
 # Category 6: cumulonimbus cover, a fraction; category 3: height
 CLOUD, CB_COVER = 6, 25
 # Category 6 too: cover of low, middle and high cloud, %
@@ -41,25 +43,31 @@ TURB_STEPS = 200
 # Category 0: temperature, K
 THERMAL, TEMPERATURE = 0, 0
 MASS, HEIGHT = 3, 3
+# Category 3 too: pressure, Pa
+PRESSURE = 0
 # Data template of JPEG 2000 packing
 JPEG2000 = 40
 # Product template of a value at one moment, not over a period
 INSTANT = 0
+# and of its average over a period
+AVERAGE = 8
+# Level types of the ground, and of the base and top of convective cloud
+GROUND, CONVECTIVE_BASE, CONVECTIVE_TOP = 1, 242, 243
 # Level type of isobaric surfaces, in Pa
 ISOBARIC = 100
 # Level type of heights above the ground, in m
 ABOVE_GROUND = 103
 
 # GFS 1° wind as X-Plane's real weather downloads it, from NOMADS
-NOMADS_URL = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_1p00.pl"
+NOMADS_URL = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_{grid}.pl"
 NOMADS_LEVELS_MB = (100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 950)
 # A run is published a few hours after its time; older runs are tried in turn
 GFS_RUN_HOURS = 6
 GFS_RUNS_TRIED = 4
 # Forecasts are every 3 hours; the one valid nearest now is used
 GFS_STEP_HOURS = 3
-LIVE_WINDS_REFRESH_S = 1800
-LIVE_WINDS_DIR = os.path.join(CACHE_DIR, "gfs")
+LIVE_REFRESH_S = 1800
+LIVE_DIR = os.path.join(CACHE_DIR, "gfs")
 
 
 def pressure_altitude_ft(hpa: float) -> float:
@@ -135,6 +143,8 @@ class Message:
     grid: Grid
     section5: bytes
     section7: bytes
+    # Which grid points have a value, None when all do
+    bitmap: np.ndarray | None
 
 
 def read_messages(path: str) -> list[Message]:
@@ -148,7 +158,7 @@ def read_messages(path: str) -> list[Message]:
         end = pos + total
         p = pos + 16
         run = valid = template = category = parameter = level_type = level = None
-        grid = section5 = section7 = None
+        grid = section5 = section7 = bitmap = None
         while p < end - 4:
             length, number = struct.unpack(">IB", data[p : p + 5])
             body = data[p : p + length]
@@ -169,12 +179,25 @@ def read_messages(path: str) -> list[Message]:
                 level = struct.unpack(">I", body[24:28])[0]
             elif number == 5:
                 section5 = body
+            elif number == 6 and body[5] == 0:
+                bits = np.unpackbits(np.frombuffer(body[6:], dtype=np.uint8))
+                bitmap = bits[: grid.ni * grid.nj].astype(bool)
             elif number == 7:
                 section7 = body
             p += length
         messages.append(
             Message(
-                run, valid, template, category, parameter, level_type, level, grid, section5, section7
+                run,
+                valid,
+                template,
+                category,
+                parameter,
+                level_type,
+                level,
+                grid,
+                section5,
+                section7,
+                bitmap,
             )
         )
         pos = data.find(b"GRIB", end)
@@ -268,7 +291,13 @@ class ScalarField:
         grid = message.grid
         template = struct.unpack(">H", message.section5[9:11])[0]
         unpack = unpack_jpeg2000 if template == JPEG2000 else unpack_complex
-        values = unpack(message.section5, message.section7, grid.ni * grid.nj)
+        points = grid.ni * grid.nj
+        if message.bitmap is None:
+            values = unpack(message.section5, message.section7, points)
+        else:
+            values = np.full(points, np.nan, dtype=np.float32)
+            present = np.count_nonzero(message.bitmap)
+            values[message.bitmap] = unpack(message.section5, message.section7, present)
         return cls(
             message.run, grid, np.array(values, dtype=np.float32).reshape(grid.nj, grid.ni)
         )
@@ -483,19 +512,31 @@ class BlendedWinds(Winds):
         ]
 
 
-class LiveWinds:
-    """GFS winds from NOMADS for the forecast time nearest now, from the newest
-    run published. refresh() downloads and is slow, so it runs off the UI
-    thread; winds holds the last one fetched."""
+class LiveGfs:
+    """A GFS forecast from NOMADS for the time nearest now, from the newest run
+    published. refresh() downloads and is slow, so it runs off the UI thread;
+    current holds the last one fetched, None without one."""
 
-    def __init__(self, directory: str = LIVE_WINDS_DIR):
+    # What it is in the log, and its files' prefix, which no other's starts with
+    name = prefix = ""
+    # As in NOMADS' file names
+    grid = ""
+    # Variables and levels to download
+    params: dict[str, str] = {}
+
+    def __init__(self, directory: str = LIVE_DIR):
         self._directory = directory
-        self.winds: WindsAloft | None = None
+        self.current = None
+        self._path = None
         self._last_update = 0
 
+    def _read(self, path: str):
+        """What current holds, from a downloaded file"""
+        raise NotImplementedError
+
     def refresh(self, force: bool = False):
-        """Fetch winds once they are LIVE_WINDS_REFRESH_S old, or now"""
-        if not force and time.time() - self._last_update < LIVE_WINDS_REFRESH_S:
+        """Fetch the forecast once it is LIVE_REFRESH_S old, or now"""
+        if not force and time.time() - self._last_update < LIVE_REFRESH_S:
             return
         self._last_update = time.time()
         now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -506,37 +547,35 @@ class LiveWinds:
         for _ in range(GFS_RUNS_TRIED):
             path = self._fetch(run, int((valid - run).total_seconds() // 3600))
             if path:
-                if self.winds is None or self.winds.path != path:
+                if self._path != path:
                     try:
-                        self.winds = WindsAloft(path, live=True)
+                        self.current = self._read(path)
                     except (OSError, ValueError, IndexError, struct.error):
-                        logger.warning(f"Could not read live winds from {path}")
+                        logger.warning(f"Could not read live {self.name} from {path}")
                         os.remove(path)
                         return
-                    logger.info(f"Live winds from {os.path.basename(path)}")
+                    self._path = path
+                    logger.info(f"Live {self.name} from {os.path.basename(path)}")
                     self._remove_others(path)
                 return
             run -= timedelta(hours=GFS_RUN_HOURS)
-        logger.warning("Could not fetch live winds")
+        logger.warning(f"Could not fetch live {self.name}")
 
     def _fetch(self, run: datetime, hour: int) -> str | None:
         """Path of the run's forecast for hour, downloaded unless already
         cached; None when NOMADS does not have it yet"""
-        path = os.path.join(self._directory, f"gfs-{run:%Y%m%d-%H}z-f{hour:03d}.grib")
+        path = os.path.join(self._directory, f"{self.prefix}-{run:%Y%m%d-%H}z-f{hour:03d}.grib")
         if os.path.exists(path):
             return path
         params = {
             "dir": f"/gfs.{run:%Y%m%d}/{run:%H}/atmos",
-            "file": f"gfs.t{run:%H}z.pgrb2.1p00.f{hour:03d}",
-            "var_UGRD": "on",
-            "var_VGRD": "on",
-            "lev_10_m_above_ground": "on",
-            **{f"lev_{level}_mb": "on" for level in NOMADS_LEVELS_MB},
+            "file": f"gfs.t{run:%H}z.pgrb2.{self.grid}.f{hour:03d}",
+            **self.params,
         }
         try:
-            response = httpx.get(NOMADS_URL, params=params, timeout=60)
+            response = httpx.get(NOMADS_URL.format(grid=self.grid), params=params, timeout=60)
         except httpx.HTTPError as e:
-            logger.warning(f"Could not fetch live winds: {e}")
+            logger.warning(f"Could not fetch live {self.name}: {e}")
             return None
         # A run not yet published answers 404 with an HTML page
         if response.status_code != 200 or not response.content.startswith(b"GRIB"):
@@ -551,9 +590,24 @@ class LiveWinds:
         return path
 
     def _remove_others(self, keep: str):
-        for path in glob.glob(os.path.join(self._directory, "gfs-*.grib")):
+        for path in glob.glob(os.path.join(self._directory, f"{self.prefix}-*.grib")):
             if path != keep:
                 try:
                     os.remove(path)
                 except OSError:
                     logger.debug(f"Could not remove {path}")
+
+
+class LiveWinds(LiveGfs):
+    """Live winds aloft"""
+
+    name, prefix, grid = "winds", "gfs", "1p00"
+    params = {
+        "var_UGRD": "on",
+        "var_VGRD": "on",
+        "lev_10_m_above_ground": "on",
+        **{f"lev_{level}_mb": "on" for level in NOMADS_LEVELS_MB},
+    }
+
+    def _read(self, path: str) -> WindsAloft:
+        return WindsAloft(path, live=True)

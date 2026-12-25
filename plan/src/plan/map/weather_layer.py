@@ -150,6 +150,7 @@ class WeatherLayer:
         self._updates = 0
         self._leaflet = None
         self._button = None
+        self._radio = None
         self._key = None
         # The layer's part of the key, and the route wind's
         self._layer_key = None
@@ -196,7 +197,8 @@ class WeatherLayer:
                 self._route_wind_on = e.value
                 await self.update()
 
-            ui.radio(LAYERS, value=self._choice, on_change=choose).classes("pr-3")
+            self._radio = ui.radio(self._offered(), value=self._choice, on_change=choose)
+            self._radio.classes("pr-3")
             level = ui.select(
                 LEVELS, value=self._level, label="Level", on_change=choose_level
             ).props("dense").classes("mx-3 mb-2")
@@ -207,6 +209,18 @@ class WeatherLayer:
             cloud.set_visibility(False)
             ui.separator()
             ui.checkbox("Route wind", on_change=toggle_route_wind).classes("pr-3")
+
+    def _offered(self) -> dict[str, str]:
+        """The layers to choose from; turbulence has no live source"""
+        return {k: name for k, name in LAYERS.items() if k != TURB or not self._weather.live}
+
+    def _offer_layers(self):
+        """Follow the live weather button, turning off a layer it takes away"""
+        offered = self._offered()
+        if self._radio.options != offered:
+            if self._choice not in offered:
+                self._choice = OFF
+            self._radio.set_options(offered, value=self._choice)
 
     def build(self, leaflet: ui.leaflet):
         """The layers button, and the forecast's time and scale above the
@@ -285,6 +299,7 @@ class WeatherLayer:
     async def update(self):
         """Show the chosen layer's forecast and the route wind for now, redrawn
         only when they change"""
+        self._offer_layers()
         self._updates += 1
         update, choice, auto = self._updates, self._choice, self._level == AUTO
         cloud, route_wind_on = self._cloud, self._route_wind_on
@@ -329,7 +344,9 @@ class WeatherLayer:
             return f"{LAYERS[choice]} FL{forecast.level:03d}{' (auto)' if auto else ''} · {text}"
         if choice == CLOUD:
             return f"Cloud · {text}"
-        # The dots follow the live weather button though the forecast doesn't
+        if forecast.live:
+            return f"{text} · CB estimated"
+        # The dots are live even when the forecast could not be fetched
         return f"{text}, live METARs" if self._weather.live else text
 
     def _show(self, forecast: WeatherMap | None):

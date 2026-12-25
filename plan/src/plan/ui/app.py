@@ -202,7 +202,8 @@ class UI:
             self.metar_stations,
             self._plan.weather.winds_aloft,
             lambda: self._storms,
-            lambda: self._turbulence,
+            # It has no live source
+            lambda: None if self._plan.live_weather else self._turbulence,
             lambda: self._tracker.target is not None,
         )
         # Forecast CB and turbulence for the enroute line, None without a current
@@ -412,6 +413,7 @@ class UI:
                 self._controls.live_weather.toggle()
                 return
         self._plan.live_weather = live
+        self._storms = await run.io_bound(self._current_storms)
         self._weather.update()
         self._progress.update_enroute()
         self._lines.update()
@@ -420,7 +422,10 @@ class UI:
     def _current_storms(self) -> Storms | None:
         now = self._plan.zulu_now
         storms = self._plan.weather.storms(now)
-        return storms if storms and abs(storms.valid - now) <= FORECAST_MAX_AGE else None
+        # Live ones are for the real time, whatever the sim's is
+        if storms and (storms.live or abs(storms.valid - now) <= FORECAST_MAX_AGE):
+            return storms
+        return None
 
     def _current_turbulence(self) -> Turbulence | None:
         """With the levels the plan needs loaded, which is slow"""
