@@ -61,9 +61,12 @@ CB_FROM = 0.25
 # Eddy dissipation rate from which turbulence is moderate and severe, for a
 # medium-sized aircraft
 MODERATE_TURB, SEVERE_TURB = 0.20, 0.45
-# The files label CB tops as metres, but NOAA's pressures for the same clouds
-# put them at this many feet for each unit
-CB_TOP_FT = 1.55
+# TODO: confirm the unit of the CB tops in X-Plane's files by flying past one.
+# They are labelled as metres, which is far too high, and read as feet they are
+# about a third below NOAA's pressures for the same clouds. True scales them to
+# match NOAA, False takes them as feet
+SCALE_CB_TOPS = True
+CB_TOP_FT = 1.55 if SCALE_CB_TOPS else 1
 # Least distance between labelled tops, on the ground and on screen
 LABEL_SPACING_NM = 120
 LABEL_SPACING_PX = 90
