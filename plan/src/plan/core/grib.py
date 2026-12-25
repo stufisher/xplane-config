@@ -65,6 +65,19 @@ def signed(value: int, bits: int) -> int:
     return -(value & (sign - 1)) if value & sign else value
 
 
+def unpack_bits(data: bytes, starts, widths):
+    """Unsigned values from the bit each starts at and its width, up to 32"""
+    # Eight bytes from the one each value starts in, as one number
+    padded = np.frombuffer(data + bytes(8), dtype=np.uint8)
+    first = starts // 8
+    word = np.zeros(len(starts), dtype=np.uint64)
+    for n in range(8):
+        word = (word << np.uint64(8)) | padded[first + n]
+    shift = (64 - starts % 8 - widths).astype(np.uint64)
+    mask = (np.uint64(1) << np.asarray(widths, dtype=np.uint64)) - np.uint64(1)
+    return ((word >> shift) & mask).astype(np.int64)
+
+
 class BitReader:
     def __init__(self, data: bytes, pos: int = 0):
         self._data = data
@@ -78,11 +91,15 @@ class BitReader:
         self._bit = end
         return (chunk >> (-end % 8)) & ((1 << bits) - 1)
 
-    def read_many(self, count: int, bits: int) -> list:
-        return [self.read(bits) for _ in range(count)]
+    def read_many(self, count: int, bits: int):
+        """count values of the same width, then on to the next whole byte"""
+        values = unpack_bits(self._data, self._bit + np.arange(count) * bits, bits)
+        self._bit = (self._bit + count * bits + 7) // 8 * 8
+        return values
 
-    def align(self):
-        self._bit = (self._bit + 7) // 8 * 8
+    @property
+    def position(self) -> int:
+        return self._bit
 
 
 @dataclass
@@ -154,7 +171,7 @@ def read_messages(path: str) -> list[Message]:
     return messages
 
 
-def unpack_complex(section5: bytes, section7: bytes, npoints: int) -> list[float]:
+def unpack_complex(section5: bytes, section7: bytes, npoints: int):
     """Values of a template 5.3 message: complex packing, spatial differencing"""
     reference = struct.unpack(">f", section5[11:15])[0]
     binary_scale = signed(struct.unpack(">H", section5[15:17])[0], 16)
@@ -177,37 +194,30 @@ def unpack_complex(section5: bytes, section7: bytes, npoints: int) -> list[float
     overall_min = signed(bits.read(extra_octets * 8), extra_octets * 8)
 
     references = bits.read_many(ngroups, nbits)
-    bits.align()
-    widths = [w + width_reference for w in bits.read_many(ngroups, width_bits)]
-    bits.align()
-    lengths = [
-        length_reference + n * length_increment
-        for n in bits.read_many(ngroups, length_bits)
-    ]
+    widths = bits.read_many(ngroups, width_bits) + width_reference
+    lengths = length_reference + bits.read_many(ngroups, length_bits) * length_increment
     lengths[-1] = last_length
-    bits.align()
 
-    values = []
-    for reference_value, width, length in zip(references, widths, lengths):
-        if width == 0:
-            values.extend([reference_value] * length)
-        else:
-            values.extend(reference_value + v for v in bits.read_many(length, width))
+    # Each value's width, and the bit it starts at after all those before it
+    each_width = np.repeat(widths, lengths)
+    starts = bits.position + np.cumsum(each_width) - each_width
+    values = np.repeat(references, lengths) + unpack_bits(section7, starts, each_width)
     values = values[:npoints]
 
     # Undo the spatial differencing; the first values are stored separately
-    for i, value in enumerate(first_values):
-        values[i] = value
+    values[order:] += overall_min
+    values[:order] = first_values
     if order == 1:
-        for i in range(1, len(values)):
-            values[i] = values[i] + overall_min + values[i - 1]
+        values = np.cumsum(values)
     elif order == 2:
-        for i in range(2, len(values)):
-            values[i] = values[i] + overall_min + 2 * values[i - 1] - values[i - 2]
+        # First differences, then the values
+        values[1] -= values[0]
+        values[1:] = np.cumsum(values[1:])
+        values = np.cumsum(values)
 
     scale = 2.0**binary_scale
     divisor = 10.0**decimal_scale
-    return [(reference + v * scale) / divisor for v in values]
+    return (reference + values * scale) / divisor
 
 
 def unpack_jpeg2000(section5: bytes, section7: bytes, npoints: int):
