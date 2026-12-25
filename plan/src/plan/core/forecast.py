@@ -23,8 +23,10 @@ from .grib import (
     PRECIP_RATE,
     TEMPERATURE,
     THERMAL,
+    BlendedWinds,
     Grid,
     ScalarField,
+    WindsAloft,
     read_messages,
 )
 
@@ -44,6 +46,8 @@ KINDS = {
     "cbtp-v2": (INSTANT, MASS, HEIGHT),
     "temp-v2": (INSTANT, THERMAL, TEMPERATURE),
 }
+# File kind read whole, as WindsAloft
+WINDS = "wind-v2"
 # Kinds with several levels -> the (level type, level) used
 LEVELS = {"temp-v2": (ABOVE_GROUND, 2)}
 
@@ -170,7 +174,7 @@ class SimForecast:
     def __init__(self, directory: str):
         self._directory = directory
         # Kind -> path -> (modified time, field) of the files in use
-        self._fields: dict[str, dict[str, tuple[int, ScalarField]]] = {}
+        self._fields: dict[str, dict[str, tuple[int, ScalarField | WindsAloft]]] = {}
         self._lock = threading.Lock()
         self._storms: Storms | None = None
 
@@ -195,6 +199,11 @@ class SimForecast:
             parts=weighted,
             scale=scale,
         )
+
+    def winds(self, now: datetime) -> BlendedWinds | None:
+        """Winds aloft at now (UTC), None without a readable file"""
+        found = self._read(WINDS, now)
+        return BlendedWinds(found[2]) if found else None
 
     def storms(self, now: datetime) -> Storms | None:
         """CB cover and tops at now (UTC), None without readable files"""
@@ -235,11 +244,13 @@ class SimForecast:
         )
         return valid, version, [(weight, fields[path][1]) for weight, path in weighted]
 
-    def _field(self, kind: str, path: str) -> tuple[int, ScalarField]:
+    def _field(self, kind: str, path: str) -> tuple[int, ScalarField | WindsAloft]:
         modified = os.stat(path).st_mtime_ns
         known = self._fields.get(kind, {}).get(path)
         if known and known[0] == modified:
             return known
+        if kind == WINDS:
+            return modified, WindsAloft(path)
         for message in read_messages(path):
             if (message.template, message.category, message.parameter) != KINDS[kind]:
                 continue

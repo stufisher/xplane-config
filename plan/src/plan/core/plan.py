@@ -77,7 +77,7 @@ class Plan:
         )
         # Subscribed datarefs come over UDP, or the REST websocket
         self._drefs = self._rest if rest_drefs else self.udp
-        self.weather = WeatherSource(paths.real_weather)
+        self.weather = WeatherSource(paths.real_weather, lambda: self.zulu_now)
         self._plan = None
         # Offline, a typical aircraft stands in for the sim
         self._is_offline = is_offline

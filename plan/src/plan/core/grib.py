@@ -296,25 +296,15 @@ class ScalarField:
 
 
 class WindField:
-    """U and V on one isobaric level, decoded on first use."""
+    """U and V on one isobaric level"""
 
     def __init__(self, u: Message, v: Message):
-        self.grid = u.grid
-        self._messages = (u, v)
-        self._values = None
-
-    def _decode(self):
-        if self._values is None:
-            npoints = self.grid.ni * self.grid.nj
-            self._values = tuple(
-                unpack_complex(m.section5, m.section7, npoints) for m in self._messages
-            )
-        return self._values
+        self.u = ScalarField.decode(u)
+        self.v = ScalarField.decode(v)
 
     def at(self, lat: float, lon: float) -> tuple[float, float]:
         """(u, v) in m/s, bilinear between the four surrounding grid points"""
-        g = self.grid
-        u_values, v_values = self._decode()
+        g = self.u.grid
         y = (g.lat1 - lat) / g.dj if g.south else (lat - g.lat1) / g.dj
         x = ((lon - g.lon1) % 360) / g.di
         j0 = min(max(int(math.floor(y)), 0), g.nj - 2)
@@ -324,17 +314,30 @@ class WindField:
         fx = x - math.floor(x)
 
         def blend(values):
-            row0 = j0 * g.ni
-            row1 = row0 + g.ni
-            top = values[row0 + i0] * (1 - fx) + values[row0 + i1] * fx
-            bottom = values[row1 + i0] * (1 - fx) + values[row1 + i1] * fx
-            return top * (1 - fy) + bottom * fy
+            top = values[j0, i0] * (1 - fx) + values[j0, i1] * fx
+            bottom = values[j0 + 1, i0] * (1 - fx) + values[j0 + 1, i1] * fx
+            return float(top * (1 - fy) + bottom * fy)
 
-        return blend(u_values), blend(v_values)
+        return blend(self.u.values), blend(self.v.values)
 
 
-class WindsAloft:
-    """Wind at any position and altitude from a real weather GRIB2 file."""
+class Winds:
+    """Wind at any position and altitude"""
+
+    def uv(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
+        """(u, v) in m/s"""
+        raise NotImplementedError
+
+    def wind(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
+        """(direction the wind blows from in degrees, speed kt)"""
+        u, v = self.uv(lat, lon, altitude_ft)
+        speed = math.hypot(u, v) * MS_TO_KT
+        direction = (math.degrees(math.atan2(-u, -v)) + 360) % 360
+        return direction, speed
+
+
+class WindsAloft(Winds):
+    """Winds from one GRIB2 file"""
 
     def __init__(self, path: str):
         self.path = path
@@ -345,29 +348,53 @@ class WindsAloft:
                 by_level.setdefault(m.level, {})[m.parameter] = m
         # Lowest altitude first: altitude in ft against the level's field
         self._levels = sorted(
-            (pressure_altitude_ft(level / 100), WindField(pair[U_WIND], pair[V_WIND]))
-            for level, pair in by_level.items()
-            if U_WIND in pair and V_WIND in pair
+            (
+                (pressure_altitude_ft(level / 100), WindField(pair[U_WIND], pair[V_WIND]))
+                for level, pair in by_level.items()
+                if U_WIND in pair and V_WIND in pair
+            ),
+            key=lambda level: level[0],
         )
+        if not self._levels:
+            raise ValueError(f"no winds in {os.path.basename(path)}")
 
-    def wind(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
-        """(direction the wind blows from in degrees, speed kt)"""
+    def around(self, altitude_ft: float) -> list[tuple[float, WindField]]:
+        """[(weight, field)] of the levels either side of the altitude, or the
+        nearest one beyond them all"""
         levels = self._levels
         if altitude_ft <= levels[0][0]:
-            u, v = levels[0][1].at(lat, lon)
-        elif altitude_ft >= levels[-1][0]:
-            u, v = levels[-1][1].at(lat, lon)
-        else:
-            for (alt0, field0), (alt1, field1) in zip(levels, levels[1:]):
-                if alt0 <= altitude_ft <= alt1:
-                    f = (altitude_ft - alt0) / (alt1 - alt0)
-                    u0, v0 = field0.at(lat, lon)
-                    u1, v1 = field1.at(lat, lon)
-                    u, v = u0 + (u1 - u0) * f, v0 + (v1 - v0) * f
-                    break
-        speed = math.hypot(u, v) * MS_TO_KT
-        direction = (math.degrees(math.atan2(-u, -v)) + 360) % 360
-        return direction, speed
+            return [(1.0, levels[0][1])]
+        for (alt0, field0), (alt1, field1) in zip(levels, levels[1:]):
+            if altitude_ft <= alt1:
+                f = (altitude_ft - alt0) / (alt1 - alt0)
+                return [(1 - f, field0), (f, field1)]
+        return [(1.0, levels[-1][1])]
+
+    def uv(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
+        return _weighted(
+            (weight, field.at(lat, lon)) for weight, field in self.around(altitude_ft)
+        )
+
+
+class BlendedWinds(Winds):
+    """Winds between the times of several files, as [(weight, winds)]"""
+
+    def __init__(self, parts: list[tuple[float, WindsAloft]]):
+        self.parts = parts
+
+    def uv(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
+        return _weighted(
+            (weight, winds.uv(lat, lon, altitude_ft)) for weight, winds in self.parts
+        )
+
+
+def _weighted(parts) -> tuple[float, float]:
+    """Weighted sum of (weight, (u, v))"""
+    u = v = 0.0
+    for weight, (part_u, part_v) in parts:
+        u += weight * part_u
+        v += weight * part_v
+    return u, v
 
 
 class LiveWinds:
@@ -444,9 +471,3 @@ class LiveWinds:
                     os.remove(path)
                 except OSError:
                     logger.debug(f"Could not remove {path}")
-
-
-def latest_grib(directory: str):
-    """Newest wind GRIB in X-Plane's real weather folder, None when absent"""
-    files = sorted(glob.glob(os.path.join(directory, "GRIB-*wind*.grib")))
-    return files[-1] if files else None

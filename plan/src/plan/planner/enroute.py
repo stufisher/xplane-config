@@ -8,7 +8,7 @@ import numpy as np
 
 from ..core.forecast import CB_FROM, Storms
 from ..core.geo import nm, true_bearing
-from ..core.grib import WindsAloft
+from ..core.grib import Winds
 from ..core.weather import ICON_GAP, Challenge, challenge
 from .generate import GRADIENT
 
@@ -129,7 +129,7 @@ class EnrouteWind:
     max_along: float
 
 
-def enroute_wind(points: list[RoutePoint], winds: WindsAloft) -> EnrouteWind | None:
+def enroute_wind(points: list[RoutePoint], winds: Winds) -> EnrouteWind | None:
     if not points:
         return None
     components = []

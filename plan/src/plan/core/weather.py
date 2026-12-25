@@ -10,12 +10,13 @@ import math
 import os
 import re
 import time
+from typing import Callable
 
 import httpx
 from metar import Metar
 
 from .forecast import SimForecast
-from .grib import LiveWinds, WindsAloft, latest_grib
+from .grib import LiveWinds, Winds
 from .xplane import XPlanePaths
 
 logger = logging.getLogger(__name__)
@@ -184,14 +185,14 @@ class WeatherSource:
     """METARs and winds aloft from the sim's real weather, or live ones while
     live weather is on"""
 
-    def __init__(self, real_weather: str):
-        self._real_weather = real_weather
+    def __init__(self, real_weather: str, now: Callable[[], datetime]):
+        # The sim's UTC time
+        self._now = now
         # The sim's METARs, which takeoff performance always uses as they are
         # what the aircraft flies in
         self.sim = Weather(real_weather)
         self._live_metars = LiveWeather()
         self._live_winds = LiveWinds()
-        self._sim_winds = None
         self._sim_forecast = SimForecast(real_weather)
         # Live METARs replace the sim's real weather for display and planning
         self.live = False
@@ -223,21 +224,12 @@ class WeatherSource:
         """ICAO codes with METARs"""
         return self._metars.stations()
 
-    def winds_aloft(self):
-        """Live GFS winds while live weather is on, else those from the newest
-        real weather GRIB, reloaded when it changes"""
+    def winds_aloft(self) -> Winds | None:
+        """Live GFS winds while live weather is on, else those of the sim's
+        real weather for now, None without either"""
         if self.live and self._live_winds.winds:
             return self._live_winds.winds
-        path = latest_grib(self._real_weather)
-        if path is None:
-            return None
-        if self._sim_winds is None or self._sim_winds.path != path:
-            try:
-                self._sim_winds = WindsAloft(path)
-            except (OSError, ValueError, IndexError):
-                logger.warning(f"Could not read winds from {path}")
-                return None
-        return self._sim_winds
+        return self._sim_forecast.winds(self._now())
 
     def precipitation(self, now: datetime):
         """Forecast precipitation rate, mm/h, at now (UTC) from the sim's real
