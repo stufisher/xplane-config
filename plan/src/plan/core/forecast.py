@@ -61,6 +61,9 @@ CB_FROM = 0.25
 # Eddy dissipation rate from which turbulence is moderate and severe, for a
 # medium-sized aircraft
 MODERATE_TURB, SEVERE_TURB = 0.20, 0.45
+# The files label CB tops as metres, but NOAA's pressures for the same clouds
+# put them at this many feet for each unit
+CB_TOP_FT = 1.55
 # Least distance between labelled tops, on the ground and on screen
 LABEL_SPACING_NM = 120
 LABEL_SPACING_PX = 90
@@ -125,8 +128,8 @@ class Storms:
         self._cover = ScalarField(runs[-1], grid, cover)
         self._labels: dict[int, list] = {}
         self._lock = threading.Lock()
-        # The files label tops as metres but the values are feet
-        levels = np.round(np.maximum.reduce([field.values for field in tops]) / 1000) * 10
+        highest = np.maximum.reduce([field.values for field in tops]) * CB_TOP_FT
+        levels = np.round(highest / 1000) * 10
         self._levels = ScalarField(runs[-1], grid, levels)
         self._peaks = _peaks(grid, cover, levels)
 
