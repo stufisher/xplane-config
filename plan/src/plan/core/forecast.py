@@ -203,7 +203,7 @@ class SimForecast:
     def winds(self, now: datetime) -> BlendedWinds | None:
         """Winds aloft at now (UTC), None without a readable file"""
         found = self._read(WINDS, now)
-        return BlendedWinds(found[2]) if found else None
+        return BlendedWinds(*found) if found else None
 
     def storms(self, now: datetime) -> Storms | None:
         """CB cover and tops at now (UTC), None without readable files"""

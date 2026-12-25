@@ -116,8 +116,9 @@ class Grid:
 
 @dataclass
 class Message:
-    # When the forecast was run, UTC
+    # When the forecast was run and the time it is for, UTC
     run: datetime
+    valid: datetime
     # Product template, INSTANT or one over a period
     template: int
     category: int
@@ -139,7 +140,7 @@ def read_messages(path: str) -> list[Message]:
         total = struct.unpack(">Q", data[pos + 8 : pos + 16])[0]
         end = pos + total
         p = pos + 16
-        run = template = category = parameter = level_type = level = None
+        run = valid = template = category = parameter = level_type = level = None
         grid = section5 = section7 = None
         while p < end - 4:
             length, number = struct.unpack(">IB", data[p : p + 5])
@@ -155,6 +156,8 @@ def read_messages(path: str) -> list[Message]:
             elif number == 4:
                 template = struct.unpack(">H", body[7:9])[0]
                 category, parameter = body[9], body[10]
+                # In hours in all these files
+                valid = run + timedelta(hours=struct.unpack(">I", body[18:22])[0])
                 level_type = body[22]
                 level = struct.unpack(">I", body[24:28])[0]
             elif number == 5:
@@ -164,7 +167,7 @@ def read_messages(path: str) -> list[Message]:
             p += length
         messages.append(
             Message(
-                run, template, category, parameter, level_type, level, grid, section5, section7
+                run, valid, template, category, parameter, level_type, level, grid, section5, section7
             )
         )
         pos = data.find(b"GRIB", end)
@@ -324,9 +327,39 @@ class WindField:
 class Winds:
     """Wind at any position and altitude"""
 
+    # UTC time it is for, and the forecast runs it comes from, oldest first
+    valid: datetime
+    runs: list[datetime]
+    # Changes whenever the values can
+    version: str
+    # From NOAA now, not the sim's files
+    live = False
+
+    def level(self, altitude_ft: float) -> tuple[ScalarField, ScalarField]:
+        """U and V over the whole globe at the altitude, m/s"""
+        fields = self.fields(altitude_ft)
+        first = fields[0][1].u
+        return tuple(
+            ScalarField(
+                first.run,
+                first.grid,
+                sum(weight * getattr(field, name).values for weight, field in fields),
+            )
+            for name in ("u", "v")
+        )
+
+    def fields(self, altitude_ft: float) -> list[tuple[float, WindField]]:
+        """[(weight, field)] that make up the wind at the altitude"""
+        raise NotImplementedError
+
     def uv(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
         """(u, v) in m/s"""
-        raise NotImplementedError
+        u = v = 0.0
+        for weight, field in self.fields(altitude_ft):
+            field_u, field_v = field.at(lat, lon)
+            u += weight * field_u
+            v += weight * field_v
+        return u, v
 
     def wind(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
         """(direction the wind blows from in degrees, speed kt)"""
@@ -339,8 +372,10 @@ class Winds:
 class WindsAloft(Winds):
     """Winds from one GRIB2 file"""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, live: bool = False):
         self.path = path
+        self.live = live
+        self.version = os.path.basename(path)
         messages = read_messages(path)
         by_level = {}
         for m in messages:
@@ -357,10 +392,12 @@ class WindsAloft(Winds):
         )
         if not self._levels:
             raise ValueError(f"no winds in {os.path.basename(path)}")
+        self.valid = messages[0].valid
+        self.runs = [messages[0].run]
 
-    def around(self, altitude_ft: float) -> list[tuple[float, WindField]]:
-        """[(weight, field)] of the levels either side of the altitude, or the
-        nearest one beyond them all"""
+    def fields(self, altitude_ft: float) -> list[tuple[float, WindField]]:
+        """The levels either side of the altitude, or the nearest one beyond
+        them all"""
         levels = self._levels
         if altitude_ft <= levels[0][0]:
             return [(1.0, levels[0][1])]
@@ -370,31 +407,22 @@ class WindsAloft(Winds):
                 return [(1 - f, field0), (f, field1)]
         return [(1.0, levels[-1][1])]
 
-    def uv(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
-        return _weighted(
-            (weight, field.at(lat, lon)) for weight, field in self.around(altitude_ft)
-        )
-
 
 class BlendedWinds(Winds):
     """Winds between the times of several files, as [(weight, winds)]"""
 
-    def __init__(self, parts: list[tuple[float, WindsAloft]]):
+    def __init__(self, valid: datetime, version: str, parts: list[tuple[float, WindsAloft]]):
+        self.valid = valid
+        self.version = version
+        self.runs = sorted({run for _, winds in parts for run in winds.runs})
         self.parts = parts
 
-    def uv(self, lat: float, lon: float, altitude_ft: float) -> tuple[float, float]:
-        return _weighted(
-            (weight, winds.uv(lat, lon, altitude_ft)) for weight, winds in self.parts
-        )
-
-
-def _weighted(parts) -> tuple[float, float]:
-    """Weighted sum of (weight, (u, v))"""
-    u = v = 0.0
-    for weight, (part_u, part_v) in parts:
-        u += weight * part_u
-        v += weight * part_v
-    return u, v
+    def fields(self, altitude_ft: float) -> list[tuple[float, WindField]]:
+        return [
+            (part * weight, field)
+            for part, winds in self.parts
+            for weight, field in winds.fields(altitude_ft)
+        ]
 
 
 class LiveWinds:
@@ -422,7 +450,7 @@ class LiveWinds:
             if path:
                 if self.winds is None or self.winds.path != path:
                     try:
-                        self.winds = WindsAloft(path)
+                        self.winds = WindsAloft(path, live=True)
                     except (OSError, ValueError, IndexError, struct.error):
                         logger.warning(f"Could not read live winds from {path}")
                         os.remove(path)

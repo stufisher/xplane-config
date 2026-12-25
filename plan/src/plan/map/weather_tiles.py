@@ -3,14 +3,17 @@
 from dataclasses import dataclass
 from datetime import datetime
 import io
+import math
 
 from fastapi import Response
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ..core.forecast import CB_FROM, Forecast, Storms
+from ..core.grib import Winds
+from ..core.units import MS_TO_KT
 
-TILE_ROUTE = "/weather/precip/{version}/{z}/{x}/{y}.png"
+TILE_ROUTE = "/weather/tiles/{version}/{z}/{x}/{y}.png"
 # Size on the map, and image pixels per map pixel so that text is sharp on
 # high resolution screens
 TILE_SIZE = 256
@@ -42,6 +45,19 @@ CB_COLOURS = [
     (CB_FROM, 140, 70, 205, 125),
     (0.6, 220, 75, 245, 130),
 ]
+# kt
+WIND_COLOURS = [
+    (80, 190, 115, 35, 125),
+    (100, 245, 120, 30, 160),
+    (130, 225, 70, 245, 180),
+]
+# Barbs in each row and column of a tile, each inside its own square of the
+# tile, so none reaches into the next tile
+BARBS = 4
+# Shaft length, map pixels
+BARB_PX = 25
+# Drawn this much larger, then shrunk for smooth edges
+SMOOTHING = 2
 CB_OUTLINE = (225, 170, 255, 230)
 LABEL_COLOUR = (243, 217, 255, 255)
 LABEL_FONT = ImageFont.load_default(12 * SCALE)
@@ -75,11 +91,37 @@ class PrecipMap:
         parts = (self.rain, self.temperature, self.storms)
         return "_".join(part.version if part else "none" for part in parts)
 
+    # Always the sim's
+    live = False
 
-def tile_positions(z: int, x: int, y: int, margin: int = 0):
-    """(lats of the image rows, lons of the columns) of a Web Mercator tile,
-    with margin more on every side"""
-    size = TILE_SIZE * SCALE
+    def draw(self, z: int, x: int, y: int) -> Image.Image:
+        return precip_tile(self, z, x, y)
+
+
+class WindMap:
+    """What the Wind layer draws: the winds at one flight level"""
+
+    def __init__(self, winds: Winds, level: int):
+        self.level = level
+        self.valid = winds.valid
+        self.runs = winds.runs
+        self.live = winds.live
+        self.version = f"wind_{winds.version}_FL{level:03d}"
+        self._u, self._v = winds.level(level * 100)
+
+    def sample(self, lats, lons):
+        """(u, v) in kt at every lat, as rows, and lon, as columns"""
+        return self._u.sample(lats, lons) * MS_TO_KT, self._v.sample(lats, lons) * MS_TO_KT
+
+    def draw(self, z: int, x: int, y: int) -> Image.Image:
+        image = coloured(np.hypot(*self.sample(*tile_positions(z, x, y))), WIND_COLOURS)
+        draw_barbs(image, self, z, x, y)
+        return image
+
+
+def tile_positions(z: int, x: int, y: int, margin: int = 0, size: int = TILE_SIZE * SCALE):
+    """(lats of size rows, lons of size columns) evenly across a Web Mercator
+    tile, by default its image pixels, with margin more on every side"""
     pixels = (np.arange(-margin, size + margin) + 0.5) / size
     lons = (x + pixels) / 2**z * 360 - 180
     lats = np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * (y + pixels) / 2**z))))
@@ -143,8 +185,72 @@ def draw_tops(image: Image.Image, storms: Storms, z: int, x: int, y: int):
             )
 
 
-def precip_tile(precip: PrecipMap, z: int, x: int, y: int) -> bytes:
-    """PNG of one tile of the rain and snow with the CB over them"""
+def barb_lines(speed_kt: float):
+    """(lines, pennants) of a barb pointing up, as points in map pixels from
+    its position: each pennant is 50 kt, long line 10 and short line 5"""
+    left = round(speed_kt / 5) * 5
+    along = -BARB_PX
+    lines, pennants = [((0, 0), (0, along))], []
+    while left >= 50:
+        pennants.append(((0, along), (9, along + 1), (0, along + 6)))
+        along += 7
+        left -= 50
+    # A lone short line sits in from the end, to not look like a long one
+    if left == 5 and along == -BARB_PX:
+        along += 4
+    while left >= 10:
+        lines.append(((0, along), (9, along - 4)))
+        along += 4
+        left -= 10
+    if left:
+        lines.append(((0, along), (5, along - 2)))
+    return lines, pennants
+
+
+def draw_barbs(image: Image.Image, wind: WindMap, z: int, x: int, y: int):
+    """Wind barbs evenly spaced over the image, the shaft towards where the
+    wind comes from"""
+    pixel = SCALE * SMOOTHING
+    mask = Image.new("L", (TILE_SIZE * pixel, TILE_SIZE * pixel))
+    draw = ImageDraw.Draw(mask)
+    lats, lons = tile_positions(z, x, y, size=BARBS)
+    u, v = wind.sample(lats, lons)
+    step = TILE_SIZE / BARBS
+    for row, lat in enumerate(lats):
+        # Barbs are on the other side south of the equator
+        side = 1 if lat >= 0 else -1
+        for column in range(BARBS):
+            right, down = (column + 0.5) * step, (row + 0.5) * step
+            east, north = u[row, column], v[row, column]
+            speed = math.hypot(east, north)
+            if speed < 2.5:
+                circle = [(right - 3) * pixel, (down - 3) * pixel, (right + 3) * pixel, (down + 3) * pixel]
+                draw.ellipse(circle, outline=255, width=pixel)
+                continue
+            angle = math.atan2(-east, -north)
+            cos, sin = math.cos(angle), math.sin(angle)
+
+            def place(points):
+                return [
+                    (
+                        (right + a * side * cos - b * sin) * pixel,
+                        (down + a * side * sin + b * cos) * pixel,
+                    )
+                    for a, b in points
+                ]
+
+            lines, pennants = barb_lines(speed)
+            for line in lines:
+                draw.line(place(line), fill=255, width=round(1.5 * pixel))
+            for pennant in pennants:
+                draw.polygon(place(pennant), fill=255)
+    barbs = Image.new("RGBA", image.size, "white")
+    barbs.putalpha(mask.resize(image.size, Image.Resampling.BOX))
+    image.alpha_composite(barbs)
+
+
+def precip_tile(precip: PrecipMap, z: int, x: int, y: int) -> Image.Image:
+    """One tile of the rain and snow with the CB over them"""
     if precip.rain:
         image = draw_precipitation(precip, z, x, y)
     else:
@@ -152,26 +258,26 @@ def precip_tile(precip: PrecipMap, z: int, x: int, y: int) -> bytes:
     if precip.storms:
         draw_storms(image, precip.storms, z, x, y)
         draw_tops(image, precip.storms, z, x, y)
-    png = io.BytesIO()
-    image.save(png, "PNG", compress_level=3)
-    return png.getvalue()
+    return image
 
 
 class WeatherTiles:
     """Serves the tiles of the forecasts on the map"""
 
     def __init__(self):
-        self._maps: dict[str, PrecipMap] = {}
+        self._maps: dict[str, PrecipMap | WindMap] = {}
 
-    def add(self, precip: PrecipMap) -> str:
+    def add(self, weather: PrecipMap | WindMap) -> str:
         """The map's tile address, as Leaflet wants it"""
-        maps = {k: v for k, v in self._maps.items() if k != precip.version}
-        maps[precip.version] = precip
+        maps = {k: v for k, v in self._maps.items() if k != weather.version}
+        maps[weather.version] = weather
         self._maps = dict(list(maps.items())[-KEPT_VERSIONS:])
-        return TILE_ROUTE.replace("{version}", precip.version)
+        return TILE_ROUTE.replace("{version}", weather.version)
 
     def tile(self, version: str, z: int, x: int, y: int) -> Response:
-        precip = self._maps.get(version)
-        if precip is None or not 0 <= z <= MAX_ZOOM or not (0 <= x < 2**z and 0 <= y < 2**z):
+        weather = self._maps.get(version)
+        if weather is None or not 0 <= z <= MAX_ZOOM or not (0 <= x < 2**z and 0 <= y < 2**z):
             return Response(status_code=404)
-        return Response(precip_tile(precip, z, x, y), media_type="image/png", headers=CACHE_HEADERS)
+        png = io.BytesIO()
+        weather.draw(z, x, y).save(png, "PNG", compress_level=3)
+        return Response(png.getvalue(), media_type="image/png", headers=CACHE_HEADERS)

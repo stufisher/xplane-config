@@ -16,6 +16,7 @@ from ..core.fms import LOCAL_PREFIX
 from ..core.forecast import Storms
 from ..core.weather import metar_wind
 from ..checklist.checks import airport_here
+from ..checklist.phase import AP_PHASE_APPROACH, AP_PHASE_DESCENT, AP_PHASE_DREF
 from ..briefing.in_use import RouteInUse
 from ..briefing.lines import RouteLines
 from ..briefing.weather import WeatherBoxes
@@ -54,6 +55,8 @@ DEFAULT_WINDOW_SIZE = "956x652"
 EXIT_GRACE_S = 5
 # Seconds between checks for a new forecast for the map
 WEATHER_LAYER_S = 60
+# Flight levels between the wind levels the map steps through in the descent
+WIND_STEP_FL = 50
 # Forecast CB for a time further from now than this is not used on the enroute line
 STORMS_MAX_AGE = timedelta(hours=6)
 
@@ -180,10 +183,9 @@ class UI:
             lambda: self._tracker.update_path(),
             WeatherLayer(
                 self.weather_tiles,
-                lambda: self._plan.weather.precipitation(self._plan.zulu_now),
-                lambda: self._plan.weather.ground_temperature(self._plan.zulu_now),
-                lambda: self._plan.weather.storms(self._plan.zulu_now),
+                self._plan.weather,
                 lambda: self._plan.zulu_now,
+                self._wind_level,
                 self.metar_dots,
                 self._metar_reports,
             ),
@@ -365,6 +367,15 @@ class UI:
             codes = [code for code in codes if code in self._generator.sim_airports]
         return self._generator.positions(codes)
 
+    def _wind_level(self) -> int | None:
+        """Flight level for the map's wind: the cruise level, or in the descent
+        the aircraft's to the nearest WIND_STEP_FL"""
+        descending = self._plan.dref_value(AP_PHASE_DREF) in (AP_PHASE_DESCENT, AP_PHASE_APPROACH)
+        if descending and not self._plan.on_ground:
+            steps = round(self._plan.location.altitude_ft / 100 / WIND_STEP_FL)
+            return max(1, steps) * WIND_STEP_FL
+        return self._fuel.cruise_fl()
+
     def _metar_reports(self):
         """[((lat, lon), METAR)] of every airport with a current report; slow,
         so it runs off the UI thread"""
@@ -532,6 +543,8 @@ class UI:
         for waypoint in self._plan.current.waypoints:
             route.append(waypoint.name)
         self._controls.route.value = " ".join(route)
+        # The wind follows the plan's cruise level
+        await self._map.weather.update()
 
     async def depart_from_here(self):
         """A local flight from the airport the aircraft is at, on the runway
