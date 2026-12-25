@@ -31,6 +31,8 @@ U_WIND, V_WIND = 2, 3
 MOISTURE, PRECIP_RATE = 1, 7
 # Category 6: cumulonimbus cover, a fraction; category 3: height
 CLOUD, CB_COVER = 6, 25
+# Category 0: temperature, K
+THERMAL, TEMPERATURE = 0, 0
 MASS, HEIGHT = 3, 3
 # Data template of JPEG 2000 packing
 JPEG2000 = 40
@@ -38,6 +40,8 @@ JPEG2000 = 40
 INSTANT = 0
 # Level type of isobaric surfaces, in Pa
 ISOBARIC = 100
+# Level type of heights above the ground, in m
+ABOVE_GROUND = 103
 
 # GFS 1° wind as X-Plane's real weather downloads it, from NOMADS
 NOMADS_URL = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_1p00.pl"

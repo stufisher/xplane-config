@@ -22,13 +22,21 @@ KEPT_VERSIONS = 3
 CACHE_HEADERS = {"Cache-Control": "public, max-age=3600, immutable"}
 
 # (from, red, green, blue, alpha), for the dark map
-# mm/h
+# Rain, mm/h
 RAIN_COLOURS = [
     (0.1, 45, 125, 65, 150),
     (0.5, 70, 205, 90, 170),
     (2.5, 250, 215, 40, 190),
     (7.6, 240, 55, 50, 205),
 ]
+# Snow, mm/h of water
+SNOW_COLOURS = [
+    (0.1, 75, 120, 215, 165),
+    (0.5, 140, 195, 255, 190),
+    (2.5, 240, 248, 255, 205),
+]
+# Precipitation is snow at or below this near the ground, K (1°C)
+SNOW_K = 274.15
 # Fraction covered
 CB_COLOURS = [
     (CB_FROM, 140, 70, 205, 125),
@@ -43,9 +51,11 @@ LABEL_REACH = (40, 12)
 
 @dataclass
 class PrecipMap:
-    """What the Precip + CB layer draws; either part can be missing"""
+    """What the Precip + CB layer draws; any part can be missing, and without
+    the temperature all precipitation is drawn as rain"""
 
     rain: Forecast | None
+    temperature: Forecast | None
     storms: Storms | None
 
     @property
@@ -62,7 +72,8 @@ class PrecipMap:
 
     @property
     def version(self) -> str:
-        return "_".join(part.version if part else "none" for part in (self.rain, self.storms))
+        parts = (self.rain, self.temperature, self.storms)
+        return "_".join(part.version if part else "none" for part in parts)
 
 
 def tile_positions(z: int, x: int, y: int, margin: int = 0):
@@ -81,8 +92,19 @@ def coloured(values, colours) -> Image.Image:
     return Image.fromarray(table[np.digitize(values, [limit for limit, *_ in colours])])
 
 
+def draw_precipitation(precip: PrecipMap, z: int, x: int, y: int) -> Image.Image:
+    """Image of the rain, and the snow where it is cold enough"""
+    positions = tile_positions(z, x, y)
+    rate = precip.rain.sample(*positions)
+    image = coloured(rate, RAIN_COLOURS)
+    if precip.temperature and rate.max() >= SNOW_COLOURS[0][0]:
+        cold = precip.temperature.sample(*positions) <= SNOW_K
+        image.paste(coloured(rate, SNOW_COLOURS), mask=Image.fromarray(cold))
+    return image
+
+
 def draw_storms(image: Image.Image, storms: Storms, z: int, x: int, y: int):
-    """CB areas with an outline, see-through so the rain under them shows"""
+    """CB areas with an outline, see-through so the rain or snow under them shows"""
     # The outline's width more all round, so it carries on across tiles
     m = SCALE
     cover = storms.sample(*tile_positions(z, x, y, margin=m))
@@ -122,9 +144,9 @@ def draw_tops(image: Image.Image, storms: Storms, z: int, x: int, y: int):
 
 
 def precip_tile(precip: PrecipMap, z: int, x: int, y: int) -> bytes:
-    """PNG of one tile of the rain with the CB over it"""
+    """PNG of one tile of the rain and snow with the CB over them"""
     if precip.rain:
-        image = coloured(precip.rain.sample(*tile_positions(z, x, y)), RAIN_COLOURS)
+        image = draw_precipitation(precip, z, x, y)
     else:
         image = Image.new("RGBA", (TILE_SIZE * SCALE, TILE_SIZE * SCALE))
     if precip.storms:

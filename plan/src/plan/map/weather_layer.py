@@ -5,7 +5,7 @@ from nicegui import run, ui
 
 from ..core.forecast import Forecast, Storms
 from .route_map import remove_layers
-from .weather_tiles import CB_COLOURS, MAX_ZOOM, RAIN_COLOURS, PrecipMap, WeatherTiles
+from .weather_tiles import CB_COLOURS, MAX_ZOOM, RAIN_COLOURS, SNOW_COLOURS, PrecipMap, WeatherTiles
 
 OFF, PRECIP = "off", "precip"
 LAYERS = {OFF: "Off", PRECIP: "Precip + CB"}
@@ -16,7 +16,7 @@ TILE_OPTIONS = {
     "zIndex": 2,
     "maxZoom": MAX_ZOOM,
 }
-SCALE_BLOCK_PX = 34
+SCALE_BLOCK_PX = 28
 # Over the map, above Leaflet's own controls
 OVER_MAP = "position: absolute; z-index: 1000"
 # Just below the zoom buttons, lined up with them
@@ -49,11 +49,13 @@ class WeatherLayer:
         self,
         tiles: WeatherTiles,
         precipitation: Callable[[], Forecast | None],
+        temperature: Callable[[], Forecast | None],
         storms: Callable[[], Storms | None],
         now: Callable[[], datetime],
     ):
         self._tiles = tiles
         self._precipitation = precipitation
+        self._temperature = temperature
         self._storms = storms
         self._now = now
         self._choice = OFF
@@ -82,25 +84,27 @@ class WeatherLayer:
             ui.radio(LAYERS, value=self._choice, on_change=choose).classes("pr-3")
 
     def build(self, leaflet: ui.leaflet):
-        """The layers button, and the forecast's time and scale in the map's
-        bottom left corner"""
+        """The layers button, and the forecast's time and scale above the
+        map's credits"""
         self._leaflet = leaflet
         self._layers = []
         self._version = None
         self._build_button()
-        with ui.element("div").classes("left-2 bottom-2 px-2 py-1 rounded text-xs").style(
+        with ui.element("div").classes("left-2 bottom-6 px-2 py-1 rounded text-xs").style(
             f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
         ) as self._key:
             self._time = ui.label()
             self._scale = ui.html(
-                scale_bar("Rain, mm/h", RAIN_COLOURS) + scale_bar("CB cover, %", CB_COLOURS, 100),
+                scale_bar("Rain, mm/h", RAIN_COLOURS)
+                + scale_bar("Snow, mm/h of water", SNOW_COLOURS)
+                + scale_bar("CB cover, %", CB_COLOURS, 100),
                 sanitize=False,
             ).classes("flex gap-3")
         self._key.set_visibility(False)
 
     def _read(self) -> PrecipMap | None:
         rain, storms = self._precipitation(), self._storms()
-        return PrecipMap(rain, storms) if rain or storms else None
+        return PrecipMap(rain, self._temperature(), storms) if rain or storms else None
 
     async def update(self):
         """Show the chosen layer's forecast for now, redrawn only when it changes"""

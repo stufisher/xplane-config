@@ -238,6 +238,11 @@ class WeatherSource:
         UI thread"""
         return self._sim_forecast.precipitation(now)
 
+    def ground_temperature(self, now: datetime):
+        """Forecast temperature 2 m above the ground, K, as precipitation()
+        gives the rain"""
+        return self._sim_forecast.temperature(now)
+
     def storms(self, now: datetime):
         """Forecast CB cover and tops, as precipitation() gives the rain"""
         return self._sim_forecast.storms(now)

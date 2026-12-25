@@ -13,6 +13,7 @@ import threading
 import numpy as np
 
 from .grib import (
+    ABOVE_GROUND,
     CB_COVER,
     CLOUD,
     HEIGHT,
@@ -20,6 +21,8 @@ from .grib import (
     MASS,
     MOISTURE,
     PRECIP_RATE,
+    TEMPERATURE,
+    THERMAL,
     Grid,
     ScalarField,
     read_messages,
@@ -39,7 +42,10 @@ KINDS = {
     "prcp": (INSTANT, MOISTURE, PRECIP_RATE),
     "cbcv-v2": (INSTANT, CLOUD, CB_COVER),
     "cbtp-v2": (INSTANT, MASS, HEIGHT),
+    "temp-v2": (INSTANT, THERMAL, TEMPERATURE),
 }
+# Kinds with several levels -> the (level type, level) used
+LEVELS = {"temp-v2": (ABOVE_GROUND, 2)}
 
 # Cover from which there is CB to show
 CB_FROM = 0.25
@@ -164,7 +170,15 @@ class SimForecast:
 
     def precipitation(self, now: datetime) -> Forecast | None:
         """Precipitation rate, mm/h, at now (UTC), None without a readable file"""
-        found = self._read("prcp", now)
+        return self._forecast("prcp", now, MM_PER_HOUR)
+
+    def temperature(self, now: datetime) -> Forecast | None:
+        """Temperature 2 m above the ground, K, at now (UTC), None without a
+        readable file"""
+        return self._forecast("temp-v2", now)
+
+    def _forecast(self, kind: str, now: datetime, scale: float = 1) -> Forecast | None:
+        found = self._read(kind, now)
         if found is None:
             return None
         valid, version, weighted = found
@@ -173,7 +187,7 @@ class SimForecast:
             runs=sorted({field.run for _, field in weighted}),
             version=version,
             parts=weighted,
-            scale=MM_PER_HOUR,
+            scale=scale,
         )
 
     def storms(self, now: datetime) -> Storms | None:
@@ -216,6 +230,8 @@ class SimForecast:
         if known and known[0] == modified:
             return known
         for message in read_messages(path):
-            if (message.template, message.category, message.parameter) == KINDS[kind]:
+            if (message.template, message.category, message.parameter) != KINDS[kind]:
+                continue
+            if LEVELS.get(kind) in (None, (message.level_type, message.level)):
                 return modified, ScalarField.decode(message)
         raise ValueError(f"nothing to use in {os.path.basename(path)}")
