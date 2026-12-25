@@ -9,7 +9,7 @@ from fastapi import Response
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from ..core.forecast import CB_FROM, Forecast, Storms
+from ..core.forecast import CB_FROM, MODERATE_TURB, SEVERE_TURB, Forecast, Storms, Turbulence
 from ..core.grib import Winds
 from ..core.units import MS_TO_KT
 
@@ -51,6 +51,16 @@ WIND_COLOURS = [
     (100, 245, 120, 30, 160),
     (130, 225, 70, 245, 180),
 ]
+# Eddy dissipation rate
+TURB_COLOURS = [
+    (MODERATE_TURB, 255, 179, 0, 130),
+    (SEVERE_TURB, 240, 55, 50, 190),
+]
+# White over the map: how opaque an overcast is with one level of cloud shown,
+# and what each level adds with all three
+ONE_CLOUD_ALPHA, EACH_CLOUD_ALPHA = 150, 55
+# Shades of cloud drawn, as fewer make smaller tiles
+CLOUD_SHADES = 20
 # Barbs in each row and column of a tile, each inside its own square of the
 # tile, so none reaches into the next tile
 BARBS = 4
@@ -117,6 +127,51 @@ class WindMap:
         image = coloured(np.hypot(*self.sample(*tile_positions(z, x, y))), WIND_COLOURS)
         draw_barbs(image, self, z, x, y)
         return image
+
+
+class TurbulenceMap:
+    """What the Turbulence layer draws: the forecast nearest one flight level"""
+
+    # Always the sim's
+    live = False
+
+    def __init__(self, turbulence: Turbulence, level: int):
+        # The level there is a forecast for, which stop at about FL100 and FL450
+        self.level = round(turbulence.altitude(level * 100) / 1000) * 10
+        self.valid = turbulence.valid
+        self.runs = turbulence.runs
+        self.version = f"turb_{turbulence.version}_FL{self.level:03d}"
+        self._field = turbulence.level(level * 100)
+
+    def draw(self, z: int, x: int, y: int) -> Image.Image:
+        return coloured(self._field.sample(*tile_positions(z, x, y)), TURB_COLOURS)
+
+
+class CloudMap:
+    """What the Cloud layer draws: one level of cloud, or all of them so that
+    it is brighter where more levels are overcast"""
+
+    # Always the sim's
+    live = False
+
+    def __init__(self, clouds: dict[int, Forecast], level: int | None):
+        self._shown = list(clouds.values()) if level is None else [clouds[level]]
+        self._alpha = EACH_CLOUD_ALPHA if level is None else ONE_CLOUD_ALPHA
+        self.valid = self._shown[0].valid
+        self.runs = self._shown[0].runs
+        self.version = f"cloud_{self._shown[0].version}_{level or 'all'}"
+
+    def draw(self, z: int, x: int, y: int) -> Image.Image:
+        positions = tile_positions(z, x, y)
+        cover = sum(cloud.sample(*positions) for cloud in self._shown)
+        most = len(self._shown)
+        shade = np.rint(cover / most * CLOUD_SHADES) / CLOUD_SHADES
+        image = Image.new("RGBA", shade.shape[::-1], "white")
+        image.putalpha(Image.fromarray((shade * most * self._alpha).astype(np.uint8)))
+        return image
+
+
+WeatherMap = PrecipMap | WindMap | TurbulenceMap | CloudMap
 
 
 def tile_positions(z: int, x: int, y: int, margin: int = 0, size: int = TILE_SIZE * SCALE):
@@ -265,9 +320,9 @@ class WeatherTiles:
     """Serves the tiles of the forecasts on the map"""
 
     def __init__(self):
-        self._maps: dict[str, PrecipMap | WindMap] = {}
+        self._maps: dict[str, WeatherMap] = {}
 
-    def add(self, weather: PrecipMap | WindMap) -> str:
+    def add(self, weather: WeatherMap) -> str:
         """The map's tile address, as Leaflet wants it"""
         maps = {k: v for k, v in self._maps.items() if k != weather.version}
         maps[weather.version] = weather

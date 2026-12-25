@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ..core.forecast import CB_FROM, Storms
+from ..core.forecast import CB_FROM, MODERATE_TURB, SEVERE_TURB, Storms, Turbulence
 from ..core.geo import nm, true_bearing
 from ..core.grib import Winds
 from ..core.weather import ICON_GAP, Challenge, challenge
@@ -26,6 +26,14 @@ ENROUTE_HAZARDS = ("⛈", "❄", "💨")
 ON_ROUTE_NM = 50
 # Forecast CB along the route closer together than this is one area, nm
 JOIN_STORMS_NM = 20
+TURB_ICON = "≈"
+# As JOIN_STORMS_NM, for turbulence
+JOIN_TURB_NM = 20
+# Turbulence is looked up at the cruise altitude, and in steps of this below it
+# as each level is slow to read, ft
+TURB_STEP_FT = 2000
+# Lowest altitude to look it up at, about the forecast's lowest level, ft
+TURB_FROM_FT = 9000
 # Cover from which a forecast CB scores as a reported thunderstorm, not a CB
 MUCH_CB = 0.6
 
@@ -280,11 +288,88 @@ def enroute_storms(points: list[RoutePoint], storms: Storms | None) -> list[Enro
     return found
 
 
+@dataclass
+class EnrouteTurbulence:
+    """A stretch of the route with forecast turbulence at the planned height"""
+
+    severe: bool
+    # Severity on challenge()'s scale
+    score: int
+    # Where it starts: planned flight level, and distance from departure, nm
+    level: int
+    along: float
+    # Length of the route in it, nm
+    length: float
+
+    @property
+    def text(self) -> str:
+        return f"{'severe' if self.severe else 'moderate'} turbulence FL{self.level:03d}"
+
+
+def turbulence_altitudes(points: list[RoutePoint]) -> list[float | None]:
+    """The altitude to look turbulence up at for each point, None when low"""
+    cruise = max((p.altitude for p in points), default=0)
+    altitudes = []
+    for p in points:
+        if p.altitude < TURB_FROM_FT:
+            altitudes.append(None)
+        elif cruise - p.altitude < TURB_STEP_FT / 2:
+            altitudes.append(cruise)
+        else:
+            altitudes.append(round(p.altitude / TURB_STEP_FT) * TURB_STEP_FT)
+    return altitudes
+
+
+def enroute_turbulence(
+    points: list[RoutePoint], turbulence: Turbulence | None
+) -> list[EnrouteTurbulence]:
+    """Stretches of the route with turbulence from moderate, in route order;
+    points at levels not loaded are left out"""
+    if not points or not turbulence:
+        return []
+    altitudes = turbulence_altitudes(points)
+    values = np.zeros(len(points))
+    for altitude in {a for a in altitudes if a is not None}:
+        here = [n for n, a in enumerate(altitudes) if a == altitude]
+        found = turbulence.at(
+            np.array([points[n].lat for n in here]),
+            np.array([points[n].lon for n in here]),
+            altitude,
+        )
+        if found is not None:
+            values[here] = found
+    stretches = []
+    for point, value in zip(points, values):
+        if value < MODERATE_TURB:
+            continue
+        if not stretches or point.along - stretches[-1][-1][0].along > JOIN_TURB_NM:
+            stretches.append([])
+        stretches[-1].append((point, value))
+    result = []
+    for stretch in stretches:
+        severe = max(value for _, value in stretch) >= SEVERE_TURB
+        first, last = stretch[0][0], stretch[-1][0]
+        result.append(
+            EnrouteTurbulence(
+                severe=severe,
+                score=4 if severe else 1,
+                level=round(first.altitude / 100),
+                along=first.along,
+                length=last.along - first.along,
+            )
+        )
+    return result
+
+
 def enroute_text(
-    wind: EnrouteWind | None, hazard: EnrouteHazard | None, storm: EnrouteStorm | None = None
+    wind: EnrouteWind | None,
+    hazard: EnrouteHazard | None,
+    storm: EnrouteStorm | None = None,
+    turbulence: EnrouteTurbulence | None = None,
 ) -> str:
     """e.g. "head 35kt, max 260/99 at 140nm · ⛈ TS LFPG at 210nm ·
-    ⛈ CB FL230 at 140nm (forecast)" """
+    ⛈ CB FL230 at 140nm (forecast) ·
+    ≈ moderate turbulence FL340 at 210nm (forecast)" """
     parts = []
     if wind:
         kind = "tail" if wind.component >= 0 else "head"
@@ -299,4 +384,8 @@ def enroute_text(
     if storm:
         icon = f"⛈{ICON_GAP}" if storm.reached else ""
         parts.append(f"{icon}{storm.text} at {storm.along:.0f}nm (forecast)")
+    if turbulence:
+        parts.append(
+            f"{TURB_ICON}{ICON_GAP}{turbulence.text} at {turbulence.along:.0f}nm (forecast)"
+        )
     return " · ".join(parts)

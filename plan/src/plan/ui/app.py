@@ -13,7 +13,7 @@ from nicegui import Client, background_tasks, ui, app, run
 from ..core.plan import Plan
 from ..core.apt import APT
 from ..core.fms import LOCAL_PREFIX
-from ..core.forecast import Storms
+from ..core.forecast import Storms, Turbulence
 from ..core.weather import metar_wind
 from ..checklist.checks import airport_here
 from ..checklist.phase import AP_PHASE_APPROACH, AP_PHASE_DESCENT, AP_PHASE_DREF
@@ -27,6 +27,7 @@ from ..route.divert_view import DivertDialog
 from ..route.progress import RouteProgress
 from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
+from ..planner.enroute import path_waypoints, route_points, turbulence_altitudes
 from ..planner.generate_view import PlannerDialog, hours_minutes
 from ..core.places import download_missing
 from ..map.metar_dots import DOTS_ROUTE, MetarDots
@@ -56,10 +57,11 @@ DEFAULT_WINDOW_SIZE = "956x652"
 EXIT_GRACE_S = 5
 # Seconds between checks for a new forecast for the map
 WEATHER_LAYER_S = 60
-# Flight levels between the wind levels the map steps through in the descent
-WIND_STEP_FL = 50
-# Forecast CB for a time further from now than this is not used on the enroute line
-STORMS_MAX_AGE = timedelta(hours=6)
+# Flight levels between those the map's wind and turbulence step through in the descent
+MAP_STEP_FL = 50
+# Forecast CB and turbulence for a time further from now than this are not used
+# on the enroute line
+FORECAST_MAX_AGE = timedelta(hours=6)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -186,7 +188,7 @@ class UI:
                 self.weather_tiles,
                 self._plan.weather,
                 lambda: self._plan.zulu_now,
-                self._wind_level,
+                self._map_level,
                 self.metar_dots,
                 self._metar_reports,
                 RouteWind(self._in_use.arrival),
@@ -200,10 +202,13 @@ class UI:
             self.metar_stations,
             self._plan.weather.winds_aloft,
             lambda: self._storms,
+            lambda: self._turbulence,
             lambda: self._tracker.target is not None,
         )
-        # Forecast CB for the enroute line, None without a current forecast
+        # Forecast CB and turbulence for the enroute line, None without a current
+        # forecast
         self._storms: Storms | None = None
+        self._turbulence: Turbulence | None = None
         # Vectors to a diversion runway
         self._tracker = DivertTracker(
             self._plan,
@@ -369,13 +374,13 @@ class UI:
             codes = [code for code in codes if code in self._generator.sim_airports]
         return self._generator.positions(codes)
 
-    def _wind_level(self) -> int | None:
-        """Flight level for the map's wind: the cruise level, or in the descent
-        the aircraft's to the nearest WIND_STEP_FL"""
+    def _map_level(self) -> int | None:
+        """Flight level for the map's wind and turbulence: the cruise level, or
+        in the descent the aircraft's to the nearest MAP_STEP_FL"""
         descending = self._plan.dref_value(AP_PHASE_DREF) in (AP_PHASE_DESCENT, AP_PHASE_APPROACH)
         if descending and not self._plan.on_ground:
-            steps = round(self._plan.location.altitude_ft / 100 / WIND_STEP_FL)
-            return max(1, steps) * WIND_STEP_FL
+            steps = round(self._plan.location.altitude_ft / 100 / MAP_STEP_FL)
+            return max(1, steps) * MAP_STEP_FL
         return self._fuel.cruise_fl()
 
     def _metar_reports(self):
@@ -415,7 +420,18 @@ class UI:
     def _current_storms(self) -> Storms | None:
         now = self._plan.zulu_now
         storms = self._plan.weather.storms(now)
-        return storms if storms and abs(storms.valid - now) <= STORMS_MAX_AGE else None
+        return storms if storms and abs(storms.valid - now) <= FORECAST_MAX_AGE else None
+
+    def _current_turbulence(self) -> Turbulence | None:
+        """With the levels the plan needs loaded, which is slow"""
+        now, plan = self._plan.zulu_now, self._plan.current
+        turbulence = self._plan.weather.turbulence(now)
+        if not turbulence or abs(turbulence.valid - now) > FORECAST_MAX_AGE:
+            return None
+        if plan and plan.ADES:
+            altitudes = turbulence_altitudes(route_points(path_waypoints(plan), step=5))
+            turbulence.load(a for a in altitudes if a is not None)
+        return turbulence
 
     async def _background_task(self):
         self._storms = await run.io_bound(self._current_storms)
@@ -427,6 +443,8 @@ class UI:
         self._tracker.update()
         self._lines.update()
         await self._alternate.refresh()
+        # Last as it can take seconds; the enroute line has it the next time
+        self._turbulence = await run.io_bound(self._current_turbulence)
 
     async def open_divert(self):
         await self._divert_dialog.open()

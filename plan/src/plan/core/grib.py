@@ -14,6 +14,7 @@ import logging
 import math
 import os
 import struct
+import threading
 import time
 
 import httpx
@@ -31,6 +32,12 @@ U_WIND, V_WIND = 2, 3
 MOISTURE, PRECIP_RATE = 1, 7
 # Category 6: cumulonimbus cover, a fraction; category 3: height
 CLOUD, CB_COVER = 6, 25
+# Category 6 too: cover of low, middle and high cloud, %
+LOW_CLOUD, MIDDLE_CLOUD, HIGH_CLOUD = 3, 4, 5
+# Category 19: turbulence as eddy dissipation rate, m^(2/3)/s
+PHYSICAL, TURBULENCE = 19, 30
+# Kept in steps of one part in this, finer than the files'
+TURB_STEPS = 200
 # Category 0: temperature, K
 THERMAL, TEMPERATURE = 0, 0
 MASS, HEIGHT = 3, 3
@@ -296,6 +303,57 @@ class ScalarField:
         return np.clip(
             smooth, np.minimum(low[top], low[bottom]), np.maximum(high[top], high[bottom])
         )
+
+
+class CloudCover:
+    """Low, middle and high cloud cover, %, from one GRIB2 file"""
+
+    def __init__(self, path: str):
+        # LOW_CLOUD, MIDDLE_CLOUD or HIGH_CLOUD -> its field
+        self.fields = {
+            m.parameter: ScalarField.decode(m)
+            for m in read_messages(path)
+            if (m.template, m.category) == (INSTANT, CLOUD)
+            and m.parameter in (LOW_CLOUD, MIDDLE_CLOUD, HIGH_CLOUD)
+        }
+        if len(self.fields) < 3:
+            raise ValueError(f"cloud cover missing in {os.path.basename(path)}")
+        self.run = self.fields[LOW_CLOUD].run
+
+
+class TurbulenceAloft:
+    """Turbulence at many altitudes from one GRIB2 file, each level decoded on
+    first use as that is slow"""
+
+    def __init__(self, path: str):
+        # Altitude, ft -> its message, lowest first
+        self._messages = {
+            pressure_altitude_ft(m.level / 100): m
+            for m in sorted(read_messages(path), key=lambda m: -m.level)
+            if (m.level_type, m.category, m.parameter) == (ISOBARIC, PHYSICAL, TURBULENCE)
+        }
+        if not self._messages:
+            raise ValueError(f"no turbulence in {os.path.basename(path)}")
+        self.run = next(iter(self._messages.values())).run
+        self.altitudes = list(self._messages)
+        self._fields: dict[float, ScalarField] = {}
+        self._lock = threading.Lock()
+
+    def field(self, altitude_ft: float) -> ScalarField:
+        """The field at one of the altitudes, in steps of 1 / TURB_STEPS and 0
+        below the ground"""
+        with self._lock:
+            if altitude_ft not in self._fields:
+                field = ScalarField.decode(self._messages[altitude_ft])
+                # A byte a point, as a route needs many levels
+                steps = np.clip(np.rint(field.values * TURB_STEPS), 0, 255)
+                field.values = steps.astype(np.uint8)
+                self._fields[altitude_ft] = field
+            return self._fields[altitude_ft]
+
+    def has(self, altitude_ft: float) -> bool:
+        """Whether the field at one of the altitudes is decoded"""
+        return altitude_ft in self._fields
 
 
 class WindField:

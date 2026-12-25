@@ -23,9 +23,12 @@ from .grib import (
     PRECIP_RATE,
     TEMPERATURE,
     THERMAL,
+    TURB_STEPS,
     BlendedWinds,
+    CloudCover,
     Grid,
     ScalarField,
+    TurbulenceAloft,
     WindsAloft,
     read_messages,
 )
@@ -46,13 +49,18 @@ KINDS = {
     "cbtp-v2": (INSTANT, MASS, HEIGHT),
     "temp-v2": (INSTANT, THERMAL, TEMPERATURE),
 }
-# File kind read whole, as WindsAloft
-WINDS = "wind-v2"
+# File kinds of several fields, read as WindsAloft, TurbulenceAloft and CloudCover
+WINDS, TURB, CLOUDS = "wind-v2", "turb-v2", "ccov"
+# What a file is read as
+Aloft = ScalarField | WindsAloft | TurbulenceAloft | CloudCover
 # Kinds with several levels -> the (level type, level) used
 LEVELS = {"temp-v2": (ABOVE_GROUND, 2)}
 
 # Cover from which there is CB to show
 CB_FROM = 0.25
+# Eddy dissipation rate from which turbulence is moderate and severe, for a
+# medium-sized aircraft
+MODERATE_TURB, SEVERE_TURB = 0.20, 0.45
 # Least distance between labelled tops, on the ground and on screen
 LABEL_SPACING_NM = 120
 LABEL_SPACING_PX = 90
@@ -168,13 +176,52 @@ def _peaks(grid: Grid, cover, levels):
     return lats, (grid.lon1 + i * grid.di + 180) % 360 - 180, levels[j, i]
 
 
+class Turbulence:
+    """Turbulence at many altitudes, between the times of the files"""
+
+    def __init__(self, valid: datetime, version: str, parts: list[tuple[float, TurbulenceAloft]]):
+        self.valid = valid
+        self.version = version
+        self.runs = sorted({levels.run for _, levels in parts})
+        self._parts = parts
+
+    def altitude(self, altitude_ft: float) -> float:
+        """The altitude nearest this one that there is a forecast for"""
+        return min(self._parts[0][1].altitudes, key=lambda a: abs(a - altitude_ft))
+
+    def level(self, altitude_ft: float) -> ScalarField:
+        """The field nearest the altitude; slow the first time for each"""
+        nearest = self.altitude(altitude_ft)
+        fields = [(weight, levels.field(nearest)) for weight, levels in self._parts]
+        first = fields[0][1]
+        values = sum(weight / TURB_STEPS * field.values.astype(np.float32) for weight, field in fields)
+        return ScalarField(first.run, first.grid, values)
+
+    def load(self, altitudes):
+        """Decode the levels nearest the altitudes, for at(); slow"""
+        for altitude in {self.altitude(a) for a in altitudes}:
+            for _, levels in self._parts:
+                levels.field(altitude)
+
+    def at(self, lats, lons, altitude_ft: float):
+        """Values at each (lat, lon) pair from the level nearest the altitude,
+        None unless it is loaded"""
+        nearest = self.altitude(altitude_ft)
+        if not all(levels.has(nearest) for _, levels in self._parts):
+            return None
+        return sum(
+            weight / TURB_STEPS * levels.field(nearest).nearest(lats, lons)
+            for weight, levels in self._parts
+        )
+
+
 class SimForecast:
     """Forecasts from the sim's real weather folder"""
 
     def __init__(self, directory: str):
         self._directory = directory
         # Kind -> path -> (modified time, field) of the files in use
-        self._fields: dict[str, dict[str, tuple[int, ScalarField | WindsAloft]]] = {}
+        self._fields: dict[str, dict[str, tuple[int, Aloft]]] = {}
         self._lock = threading.Lock()
         self._storms: Storms | None = None
 
@@ -204,6 +251,29 @@ class SimForecast:
         """Winds aloft at now (UTC), None without a readable file"""
         found = self._read(WINDS, now)
         return BlendedWinds(*found) if found else None
+
+    def turbulence(self, now: datetime) -> Turbulence | None:
+        """Turbulence at now (UTC), None without a readable file"""
+        found = self._read(TURB, now)
+        return Turbulence(*found) if found else None
+
+    def clouds(self, now: datetime) -> dict[int, Forecast] | None:
+        """LOW_CLOUD, MIDDLE_CLOUD and HIGH_CLOUD -> its cover, 0 to 1, at now
+        (UTC), None without a readable file"""
+        found = self._read(CLOUDS, now)
+        if found is None:
+            return None
+        valid, version, weighted = found
+        return {
+            level: Forecast(
+                valid=valid,
+                runs=sorted({cover.run for _, cover in weighted}),
+                version=version,
+                parts=[(weight, cover.fields[level]) for weight, cover in weighted],
+                scale=0.01,
+            )
+            for level in weighted[0][1].fields
+        }
 
     def storms(self, now: datetime) -> Storms | None:
         """CB cover and tops at now (UTC), None without readable files"""
@@ -244,13 +314,17 @@ class SimForecast:
         )
         return valid, version, [(weight, fields[path][1]) for weight, path in weighted]
 
-    def _field(self, kind: str, path: str) -> tuple[int, ScalarField | WindsAloft]:
+    def _field(self, kind: str, path: str) -> tuple[int, Aloft]:
         modified = os.stat(path).st_mtime_ns
         known = self._fields.get(kind, {}).get(path)
         if known and known[0] == modified:
             return known
         if kind == WINDS:
             return modified, WindsAloft(path)
+        if kind == TURB:
+            return modified, TurbulenceAloft(path)
+        if kind == CLOUDS:
+            return modified, CloudCover(path)
         for message in read_messages(path):
             if (message.template, message.category, message.parameter) != KINDS[kind]:
                 continue

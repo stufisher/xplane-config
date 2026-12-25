@@ -237,6 +237,14 @@ class WeatherSource:
         UI thread"""
         return self._sim_forecast.precipitation(now)
 
+    def turbulence(self, now: datetime):
+        """Forecast turbulence aloft, as precipitation() gives the rain"""
+        return self._sim_forecast.turbulence(now)
+
+    def clouds(self, now: datetime):
+        """Forecast low, middle and high cloud, as precipitation() gives the rain"""
+        return self._sim_forecast.clouds(now)
+
     def ground_temperature(self, now: datetime):
         """Forecast temperature 2 m above the ground, K, as precipitation()
         gives the rain"""
