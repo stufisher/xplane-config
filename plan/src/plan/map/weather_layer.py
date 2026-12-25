@@ -3,12 +3,12 @@ from typing import Callable
 
 from nicegui import run, ui
 
-from ..core.forecast import Forecast
+from ..core.forecast import Forecast, Storms
 from .route_map import remove_layers
-from .weather_tiles import MAX_ZOOM, RAIN_COLOURS, WeatherTiles
+from .weather_tiles import CB_COLOURS, MAX_ZOOM, RAIN_COLOURS, PrecipMap, WeatherTiles
 
 OFF, PRECIP = "off", "precip"
-LAYERS = {OFF: "Off", PRECIP: "Precip"}
+LAYERS = {OFF: "Off", PRECIP: "Precip + CB"}
 TILE_OPTIONS = {
     # Left out of the style that inverts the background map
     "className": "weather-tiles",
@@ -21,23 +21,25 @@ SCALE_BLOCK_PX = 34
 OVER_MAP = "position: absolute; z-index: 1000"
 # Just below the zoom buttons, lined up with them
 BUTTON_STYLE = f"{OVER_MAP}; left: 10px; top: 84px; width: 34px; height: 34px; min-height: 0"
+# Black as the zoom buttons, and dark teal while a layer is on
+BUTTON_OFF, BUTTON_ON = "black", "primary"
 
 
-def forecast_text(forecast: Forecast, now: datetime) -> str:
+def forecast_text(forecast: PrecipMap, now: datetime) -> str:
     """e.g. "Forecast 19:30Z (12Z run)", dated when not for today"""
     date = "" if forecast.valid.date() == now.date() else f"{forecast.valid:%d %b} "
     runs = "/".join(f"{run:%H}Z" for run in forecast.runs)
     return f"Forecast {date}{forecast.valid:%H:%M}Z ({runs} run)"
 
 
-def rain_scale() -> str:
-    """Colour blocks with the rate each starts from under its left edge"""
+def scale_bar(title: str, colours, factor=1) -> str:
+    """Colour blocks with the limit each starts from under its left edge"""
     blocks = "".join(
         f'<div style="width: {SCALE_BLOCK_PX}px">'
-        f'<div style="height: 8px; background: rgb({r}, {g}, {b})"></div>{limit:g}</div>'
-        for limit, r, g, b, _ in RAIN_COLOURS
+        f'<div style="height: 8px; background: rgb({r}, {g}, {b})"></div>{limit * factor:g}</div>'
+        for limit, r, g, b, _ in colours
     )
-    return f'Rain, mm/h<div style="display: flex">{blocks}</div>'
+    return f'<div>{title}<div style="display: flex">{blocks}</div></div>'
 
 
 class WeatherLayer:
@@ -47,10 +49,12 @@ class WeatherLayer:
         self,
         tiles: WeatherTiles,
         precipitation: Callable[[], Forecast | None],
+        storms: Callable[[], Storms | None],
         now: Callable[[], datetime],
     ):
         self._tiles = tiles
         self._precipitation = precipitation
+        self._storms = storms
         self._now = now
         self._choice = OFF
         self._leaflet = None
@@ -64,14 +68,15 @@ class WeatherLayer:
 
     def _build_button(self):
         self._choice = OFF
-        self._button = ui.button(icon="layers").props("dense").style(BUTTON_STYLE)
+        self._button = ui.button(icon="layers", color=BUTTON_OFF).style(BUTTON_STYLE)
+        self._button.props("dense text-color=grey-4")
         self._button.tooltip("Weather on the map")
         with self._button, ui.menu() as menu:
 
             async def choose(e):
                 menu.close()
                 self._choice = e.value
-                self._button.props(f"color={'primary' if e.value == OFF else 'secondary'}")
+                self._button.set_background_color(BUTTON_OFF if e.value == OFF else BUTTON_ON)
                 await self.update()
 
             ui.radio(LAYERS, value=self._choice, on_change=choose).classes("pr-3")
@@ -87,14 +92,21 @@ class WeatherLayer:
             f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
         ) as self._key:
             self._time = ui.label()
-            self._scale = ui.html(rain_scale(), sanitize=False)
+            self._scale = ui.html(
+                scale_bar("Rain, mm/h", RAIN_COLOURS) + scale_bar("CB cover, %", CB_COLOURS, 100),
+                sanitize=False,
+            ).classes("flex gap-3")
         self._key.set_visibility(False)
+
+    def _read(self) -> PrecipMap | None:
+        rain, storms = self._precipitation(), self._storms()
+        return PrecipMap(rain, storms) if rain or storms else None
 
     async def update(self):
         """Show the chosen layer's forecast for now, redrawn only when it changes"""
         forecast = None
         if self._choice == PRECIP:
-            forecast = await run.io_bound(self._precipitation)
+            forecast = await run.io_bound(self._read)
         # Turned off while the forecast was read
         if self._choice == OFF:
             self._show(None)
@@ -107,7 +119,7 @@ class WeatherLayer:
         self._scale.set_visibility(forecast is not None)
         self._key.set_visibility(True)
 
-    def _show(self, forecast: Forecast | None):
+    def _show(self, forecast: PrecipMap | None):
         version = forecast.version if forecast else None
         if version == self._version:
             return

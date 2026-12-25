@@ -10,7 +10,20 @@ import re
 import struct
 import threading
 
-from .grib import INSTANT, MOISTURE, PRECIP_RATE, ScalarField, read_messages
+import numpy as np
+
+from .grib import (
+    CB_COVER,
+    CLOUD,
+    HEIGHT,
+    INSTANT,
+    MASS,
+    MOISTURE,
+    PRECIP_RATE,
+    Grid,
+    ScalarField,
+    read_messages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +34,22 @@ MAX_GAP = timedelta(hours=9)
 FILE_TIME = re.compile(r"GRIB-(\d{4})-(\d\d)-(\d\d)-(\d\d)\.(\d\d)-ZULU-")
 # kg/m²/s of water is mm/s
 MM_PER_HOUR = 3600
+# File kind -> (template, category, parameter) of its field
+KINDS = {
+    "prcp": (INSTANT, MOISTURE, PRECIP_RATE),
+    "cbcv-v2": (INSTANT, CLOUD, CB_COVER),
+    "cbtp-v2": (INSTANT, MASS, HEIGHT),
+}
+
+# Cover from which there is CB to show
+CB_FROM = 0.25
+# Least distance between labelled tops, on the ground and on screen
+LABEL_SPACING_NM = 120
+LABEL_SPACING_PX = 90
+# Only the highest top in each block this size can be labelled
+LABEL_BLOCK_DEG = 1
+# At zoom 0, where the world is one 256 px tile
+EQUATOR_NM_PER_PX = 360 * 60 / 256
 
 
 @dataclass
@@ -64,46 +93,129 @@ def files_for(directory: str, kind: str, now: datetime):
     return valid, [(1.0, path)]
 
 
+class Storms:
+    """CB cover and tops, the higher of the files at each point, as averaging
+    thins out storms that move between them"""
+
+    def __init__(self, valid: datetime, runs: list[datetime], version: str, covers, tops):
+        self.valid = valid
+        self.runs = runs
+        self.version = version
+        grid = covers[0].grid
+        # Below 0 where there is no CB
+        cover = np.maximum(np.maximum.reduce([field.values for field in covers]), 0)
+        self._cover = ScalarField(runs[-1], grid, cover)
+        self._labels: dict[int, list] = {}
+        self._lock = threading.Lock()
+        # The files label tops as metres but the values are feet
+        top = np.maximum.reduce([field.values for field in tops])
+        self._peaks = _peaks(grid, cover, np.round(top / 1000) * 10)
+
+    def sample(self, lats, lons):
+        """Cover, 0 to 1, at every lat, as rows, and lon, as columns"""
+        return self._cover.sample(lats, lons)
+
+    def labels(self, zoom: int) -> list[tuple[float, float, int]]:
+        """(lat, lon, top as a flight level) of the tops to show at a map zoom,
+        highest first and spaced so that they don't overlap"""
+        with self._lock:
+            if zoom not in self._labels:
+                self._labels[zoom] = self._spaced(LABEL_SPACING_PX * EQUATOR_NM_PER_PX / 2**zoom)
+            return self._labels[zoom]
+
+    def _spaced(self, equator_nm: float):
+        lats, lons, levels = self._peaks
+        lat, lon = np.radians(lats), np.radians(lons)
+        points = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1)
+        # The map stretches with latitude, so a pixel is fewer nm further north
+        spacing = np.maximum(LABEL_SPACING_NM, equator_nm * np.cos(lat))
+        nearest = np.cos(np.minimum(np.radians(spacing / 60), np.pi))
+        free = np.ones(len(lats), dtype=bool)
+        labels = []
+        for n in range(len(lats)):
+            if free[n]:
+                labels.append((float(lats[n]), float(lons[n]), int(levels[n])))
+                free &= points @ points[n] < nearest[n]
+        return labels
+
+
+def _peaks(grid: Grid, cover, levels):
+    """(lats, lons, flight levels) of the highest top in each block of the grid
+    with CB, the one with most cover among equals, highest first"""
+    j, i = np.nonzero(cover >= CB_FROM)
+    order = np.lexsort((-cover[j, i], -levels[j, i]))
+    j, i = j[order], i[order]
+    block = round(LABEL_BLOCK_DEG / grid.di)
+    _, first = np.unique(j // block * grid.ni + i // block, return_index=True)
+    first.sort()
+    j, i = j[first], i[first]
+    lats = grid.lat1 + j * grid.dj * (-1 if grid.south else 1)
+    return lats, (grid.lon1 + i * grid.di + 180) % 360 - 180, levels[j, i]
+
+
 class SimForecast:
     """Forecasts from the sim's real weather folder"""
 
     def __init__(self, directory: str):
         self._directory = directory
-        # Path -> (modified time, field) of the files in use
-        self._fields: dict[str, tuple[int, ScalarField]] = {}
+        # Kind -> path -> (modified time, field) of the files in use
+        self._fields: dict[str, dict[str, tuple[int, ScalarField]]] = {}
         self._lock = threading.Lock()
 
     def precipitation(self, now: datetime) -> Forecast | None:
         """Precipitation rate, mm/h, at now (UTC), None without a readable file"""
+        found = self._read("prcp", now)
+        if found is None:
+            return None
+        valid, version, weighted = found
+        return Forecast(
+            valid=valid,
+            runs=sorted({field.run for _, field in weighted}),
+            version=version,
+            parts=weighted,
+            scale=MM_PER_HOUR,
+        )
+
+    def storms(self, now: datetime) -> Storms | None:
+        """CB cover and tops at now (UTC), None without readable files"""
+        cover, tops = self._read("cbcv-v2", now), self._read("cbtp-v2", now)
+        if cover is None or tops is None:
+            return None
+        valid, version, covers = cover
+        _, tops_version, tops = tops
+        return Storms(
+            valid=valid,
+            runs=sorted({field.run for _, field in covers}),
+            version=f"{version}-{tops_version}",
+            covers=[field for _, field in covers],
+            tops=[field for _, field in tops],
+        )
+
+    def _read(self, kind: str, now: datetime):
+        """(valid time, version, [(weight, field)]) of the kind at now, None
+        without a readable file"""
         with self._lock:
-            found = files_for(self._directory, "prcp", now)
+            found = files_for(self._directory, kind, now)
             if found is None:
                 return None
             valid, weighted = found
             try:
-                fields = {path: self._field(path) for _, path in weighted}
+                fields = {path: self._field(kind, path) for _, path in weighted}
             except (OSError, ValueError, IndexError, struct.error) as e:
-                logger.warning(f"Could not read the precipitation forecast: {e}")
+                logger.warning(f"Could not read the {kind} forecast: {e}")
                 return None
-            self._fields = fields
-        return Forecast(
-            valid=valid,
-            runs=sorted({field.run for _, field in fields.values()}),
-            version="-".join(
-                [f"{valid:%Y%m%d%H%M}", *(str(modified) for modified, _ in fields.values())]
-            ),
-            parts=[(weight, fields[path][1]) for weight, path in weighted],
-            scale=MM_PER_HOUR,
+            self._fields[kind] = fields
+        version = "-".join(
+            [f"{valid:%Y%m%d%H%M}", *(str(modified) for modified, _ in fields.values())]
         )
+        return valid, version, [(weight, fields[path][1]) for weight, path in weighted]
 
-    def _field(self, path: str) -> tuple[int, ScalarField]:
+    def _field(self, kind: str, path: str) -> tuple[int, ScalarField]:
         modified = os.stat(path).st_mtime_ns
-        known = self._fields.get(path)
+        known = self._fields.get(kind, {}).get(path)
         if known and known[0] == modified:
             return known
         for message in read_messages(path):
-            if (message.template, message.category, message.parameter) == (
-                INSTANT, MOISTURE, PRECIP_RATE
-            ):
-                return modified, ScalarField(message)
-        raise ValueError(f"no precipitation rate in {os.path.basename(path)}")
+            if (message.template, message.category, message.parameter) == KINDS[kind]:
+                return modified, ScalarField.decode(message)
+        raise ValueError(f"nothing to use in {os.path.basename(path)}")

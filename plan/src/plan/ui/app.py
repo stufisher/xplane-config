@@ -175,6 +175,7 @@ class UI:
             WeatherLayer(
                 self.weather_tiles,
                 lambda: self._plan.weather.precipitation(self._plan.zulu_now),
+                lambda: self._plan.weather.storms(self._plan.zulu_now),
                 lambda: self._plan.zulu_now,
             ),
         )

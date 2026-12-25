@@ -238,6 +238,10 @@ class WeatherSource:
         UI thread"""
         return self._sim_forecast.precipitation(now)
 
+    def storms(self, now: datetime):
+        """Forecast CB cover and tops, as precipitation() gives the rain"""
+        return self._sim_forecast.storms(now)
+
 
 def is_wet(metar) -> bool:
     """True when the METAR reports precipitation at the field"""

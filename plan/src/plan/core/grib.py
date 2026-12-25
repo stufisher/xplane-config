@@ -2,12 +2,14 @@
 the same GFS winds fetched from NOAA NOMADS.
 
 Only what those files use is supported: a regular lat/lon grid (template 3.0),
-complex packing with spatial differencing (template 5.3) and no bitmap.
+complex packing with spatial differencing (template 5.3) or JPEG 2000 (5.40),
+and no bitmap.
 """
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import glob
+import io
 import logging
 import math
 import os
@@ -16,6 +18,7 @@ import time
 
 import httpx
 import numpy as np
+from PIL import Image
 
 from .paths import CACHE_DIR
 from .units import MS_TO_KT
@@ -26,6 +29,11 @@ logger = logging.getLogger(__name__)
 U_WIND, V_WIND = 2, 3
 # Discipline 0 category 1: precipitation rate, kg/m²/s
 MOISTURE, PRECIP_RATE = 1, 7
+# Category 6: cumulonimbus cover, a fraction; category 3: height
+CLOUD, CB_COVER = 6, 25
+MASS, HEIGHT = 3, 3
+# Data template of JPEG 2000 packing
+JPEG2000 = 40
 # Product template of a value at one moment, not over a period
 INSTANT = 0
 # Level type of isobaric surfaces, in Pa
@@ -198,6 +206,19 @@ def unpack_complex(section5: bytes, section7: bytes, npoints: int) -> list[float
     return [(reference + v * scale) / divisor for v in values]
 
 
+def unpack_jpeg2000(section5: bytes, section7: bytes, npoints: int):
+    """Values of a template 5.40 message: one JPEG 2000 image"""
+    reference = struct.unpack(">f", section5[11:15])[0]
+    binary_scale = signed(struct.unpack(">H", section5[15:17])[0], 16)
+    decimal_scale = signed(struct.unpack(">H", section5[17:19])[0], 16)
+    # No bits per value: the same value everywhere, without an image
+    if section5[19] == 0:
+        packed = np.zeros(npoints)
+    else:
+        packed = np.asarray(Image.open(io.BytesIO(section7[5:]))).astype(float).ravel()
+    return (reference + packed * 2.0**binary_scale) / 10.0**decimal_scale
+
+
 def cubic_weights(f):
     """Catmull-Rom weights, (4, n), of the points at -1, 0, 1 and 2 for
     fractions f between the middle two"""
@@ -210,15 +231,22 @@ def cubic_weights(f):
 
 
 class ScalarField:
-    """One field over the whole globe, decoded when made"""
+    """One field over the whole globe"""
 
-    def __init__(self, message: Message):
-        self.run = message.run
-        self.grid = message.grid
-        npoints = self.grid.ni * self.grid.nj
-        values = unpack_complex(message.section5, message.section7, npoints)
-        self._values = np.array(values, dtype=np.float32).reshape(
-            self.grid.nj, self.grid.ni
+    def __init__(self, run: datetime, grid: Grid, values):
+        self.run = run
+        self.grid = grid
+        # (nj, ni)
+        self.values = values
+
+    @classmethod
+    def decode(cls, message: Message) -> "ScalarField":
+        grid = message.grid
+        template = struct.unpack(">H", message.section5[9:11])[0]
+        unpack = unpack_jpeg2000 if template == JPEG2000 else unpack_complex
+        values = unpack(message.section5, message.section7, grid.ni * grid.nj)
+        return cls(
+            message.run, grid, np.array(values, dtype=np.float32).reshape(grid.nj, grid.ni)
         )
 
     def sample(self, lats, lons):
@@ -229,16 +257,20 @@ class ScalarField:
         y = np.clip(y, 0, g.nj - 1)
         x = ((lons - g.lon1) % 360) / g.di
         j, i = np.floor(y).astype(int), np.floor(x).astype(int)
-        around = np.arange(-1, 3)[:, None]
-        rows = np.clip(j + around, 0, g.nj - 1)
-        columns = (i + around) % g.ni
-        # (4, lats, 4, lons)
-        points = self._values[rows[:, :, None, None], columns[None, None, :, :]]
-        smooth = np.einsum(
-            "aj,ajbi,bi->ji", cubic_weights(y - j), points, cubic_weights(x - i)
+        # Along each grid row in use first, then between the rows
+        first = max(j.min() - 1, 0)
+        rows = self.values[first : j.max() + 3]
+        west, left, right, east = (rows[:, (i + n) % g.ni] for n in range(-1, 3))
+        wx, wy = cubic_weights(x - i), cubic_weights(y - j)[:, :, None]
+        smooth = wx[0] * west + wx[1] * left + wx[2] * right + wx[3] * east
+        smooth = sum(
+            wy[n] * smooth[np.clip(j + n - 1, 0, g.nj - 1) - first] for n in range(4)
         )
-        nearest = points[1:3, :, 1:3, :]
-        return np.clip(smooth, nearest.min(axis=(0, 2)), nearest.max(axis=(0, 2)))
+        top, bottom = j - first, np.minimum(j + 1, g.nj - 1) - first
+        low, high = np.minimum(left, right), np.maximum(left, right)
+        return np.clip(
+            smooth, np.minimum(low[top], low[bottom]), np.maximum(high[top], high[bottom])
+        )
 
 
 class WindField:
