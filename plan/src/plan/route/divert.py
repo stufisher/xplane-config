@@ -3,13 +3,11 @@ onto the final approach of the chosen runway."""
 
 from dataclasses import dataclass, field
 import math
-import threading
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from ..core import paths
-from ..core.apt import airport_positions, heading_and_length, opposite_end
+from ..core.apt import heading_and_length, opposite_end
 from ..core.cifp import procedure_legs
 from ..core.earth_nav import Ils, read_ils
 from ..core.geo import nm, true_bearing
@@ -848,9 +846,6 @@ class Divert:
 
     def __init__(self, generator: Generator):
         self._generator = generator
-        # ICAO -> (lat, lon, elevation ft) from the sim's apt.dat, read once
-        self._positions = None
-        self._positions_lock = threading.Lock()
         # Airports an airliner could use, short runways included; requiring an
         # IATA code leaves out private and military fields, which airports-py
         # often marks as having scheduled service
@@ -878,17 +873,12 @@ class Divert:
 
     @property
     def positions_loaded(self) -> bool:
-        return self._positions is not None
+        return self._generator.sim_airports is not None
 
     def load_positions(self) -> dict:
         """The sim's airport positions, which replace airports-py's, some of
-        which are far off; read from apt.dat the first time"""
-        with self._positions_lock:
-            if self._positions is None:
-                self._positions = airport_positions(
-                    self._generator.paths.apt, paths.CACHE_DIR
-                )
-        return self._positions
+        which are far off; slow the first time"""
+        return self._generator.load_sim_airports()
 
     def position(self, icao):
         """(lat, lon) from the sim's apt.dat, else airports-py's; None when

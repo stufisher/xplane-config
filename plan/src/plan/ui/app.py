@@ -281,6 +281,7 @@ class UI:
         self._flight_log_dialog.show()
 
     async def startup(self):
+        background_tasks.create(run.io_bound(self._generator.load_sim_airports))
         await self._plan._init()
 
     def page(self):
@@ -342,12 +343,15 @@ class UI:
         return loc.latitude, loc.longitude
 
     def metar_stations(self):
-        """ICAO -> (lat, lon) of every airport with a METAR"""
+        """ICAO -> (lat, lon) of every airport with a METAR, leaving out those
+        the sim lacks as airports-py's position can be far off"""
         try:
             codes = self._plan.metar_stations()
         except Exception:
             logger.debug("No METAR stations")
             return {}
+        if self._generator.sim_airports:
+            codes = [code for code in codes if code in self._generator.sim_airports]
         return self._generator.positions(codes)
 
     async def open_planner(self):
