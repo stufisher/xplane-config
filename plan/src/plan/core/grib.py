@@ -1,9 +1,8 @@
-"""Winds aloft from X-Plane's real weather GRIB2 file, or the same GFS data
-fetched from NOAA NOMADS.
+"""Winds aloft and single fields from X-Plane's real weather GRIB2 files, and
+the same GFS winds fetched from NOAA NOMADS.
 
-Only what that file uses is supported: a regular lat/lon grid (template 3.0)
-with U and V wind on isobaric levels, complex packing with spatial
-differencing (template 5.3) and no bitmap.
+Only what those files use is supported: a regular lat/lon grid (template 3.0),
+complex packing with spatial differencing (template 5.3) and no bitmap.
 """
 
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ import struct
 import time
 
 import httpx
+import numpy as np
 
 from .paths import CACHE_DIR
 from .units import MS_TO_KT
@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 # GRIB2 meteorological parameters, discipline 0 category 2
 U_WIND, V_WIND = 2, 3
+# Discipline 0 category 1: precipitation rate, kg/m²/s
+MOISTURE, PRECIP_RATE = 1, 7
+# Product template of a value at one moment, not over a period
+INSTANT = 0
 # Level type of isobaric surfaces, in Pa
 ISOBARIC = 100
 
@@ -83,6 +87,11 @@ class Grid:
 
 @dataclass
 class Message:
+    # When the forecast was run, UTC
+    run: datetime
+    # Product template, INSTANT or one over a period
+    template: int
+    category: int
     parameter: int
     level_type: int
     level: int
@@ -101,18 +110,22 @@ def read_messages(path: str) -> list[Message]:
         total = struct.unpack(">Q", data[pos + 8 : pos + 16])[0]
         end = pos + total
         p = pos + 16
-        grid = parameter = level_type = level = section5 = section7 = None
+        run = template = category = parameter = level_type = level = None
+        grid = section5 = section7 = None
         while p < end - 4:
             length, number = struct.unpack(">IB", data[p : p + 5])
             body = data[p : p + length]
-            if number == 3:
+            if number == 1:
+                run = datetime(*struct.unpack(">HBBBBB", body[12:19]))
+            elif number == 3:
                 ni, nj = struct.unpack(">II", body[30:38])
                 lat1 = signed(struct.unpack(">I", body[46:50])[0], 32) / 1e6
                 lon1 = signed(struct.unpack(">I", body[50:54])[0], 32) / 1e6
                 di, dj = (v / 1e6 for v in struct.unpack(">II", body[63:71]))
                 grid = Grid(ni, nj, lat1, lon1, di, dj, south=not body[71] & 0x40)
             elif number == 4:
-                parameter = body[10]
+                template = struct.unpack(">H", body[7:9])[0]
+                category, parameter = body[9], body[10]
                 level_type = body[22]
                 level = struct.unpack(">I", body[24:28])[0]
             elif number == 5:
@@ -121,7 +134,9 @@ def read_messages(path: str) -> list[Message]:
                 section7 = body
             p += length
         messages.append(
-            Message(parameter, level_type, level, grid, section5, section7)
+            Message(
+                run, template, category, parameter, level_type, level, grid, section5, section7
+            )
         )
         pos = data.find(b"GRIB", end)
     return messages
@@ -181,6 +196,49 @@ def unpack_complex(section5: bytes, section7: bytes, npoints: int) -> list[float
     scale = 2.0**binary_scale
     divisor = 10.0**decimal_scale
     return [(reference + v * scale) / divisor for v in values]
+
+
+def cubic_weights(f):
+    """Catmull-Rom weights, (4, n), of the points at -1, 0, 1 and 2 for
+    fractions f between the middle two"""
+    return np.stack([
+        ((2 - f) * f - 1) * f / 2,
+        ((3 * f - 5) * f * f + 2) / 2,
+        ((4 - 3 * f) * f + 1) * f / 2,
+        (f - 1) * f * f / 2,
+    ])
+
+
+class ScalarField:
+    """One field over the whole globe, decoded when made"""
+
+    def __init__(self, message: Message):
+        self.run = message.run
+        self.grid = message.grid
+        npoints = self.grid.ni * self.grid.nj
+        values = unpack_complex(message.section5, message.section7, npoints)
+        self._values = np.array(values, dtype=np.float32).reshape(
+            self.grid.nj, self.grid.ni
+        )
+
+    def sample(self, lats, lons):
+        """Values at every lat, as rows, and lon, as columns: smooth through
+        the grid points, and never beyond the four around each position"""
+        g = self.grid
+        y = (g.lat1 - lats) / g.dj if g.south else (lats - g.lat1) / g.dj
+        y = np.clip(y, 0, g.nj - 1)
+        x = ((lons - g.lon1) % 360) / g.di
+        j, i = np.floor(y).astype(int), np.floor(x).astype(int)
+        around = np.arange(-1, 3)[:, None]
+        rows = np.clip(j + around, 0, g.nj - 1)
+        columns = (i + around) % g.ni
+        # (4, lats, 4, lons)
+        points = self._values[rows[:, :, None, None], columns[None, None, :, :]]
+        smooth = np.einsum(
+            "aj,ajbi,bi->ji", cubic_weights(y - j), points, cubic_weights(x - i)
+        )
+        nearest = points[1:3, :, 1:3, :]
+        return np.clip(smooth, nearest.min(axis=(0, 2)), nearest.max(axis=(0, 2)))
 
 
 class WindField:

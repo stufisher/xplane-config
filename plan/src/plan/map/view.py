@@ -7,6 +7,7 @@ from ..charts.chart_view import hold_paths, missed_path
 from ..core.fms import latlon_to_fms
 from ..core.plan import Plan
 from ..ui.widgets import ToggleButton
+from .weather_layer import WeatherLayer
 from .route_map import ICON_PLANE, ROTATED_MARKER_JS, draw_route, fit_route, remove_layers
 
 
@@ -19,11 +20,13 @@ class MapView:
         arrival: Callable,
         approach_chart: Callable,
         on_moved: Callable[[], None],
+        weather: WeatherLayer,
     ):
         self._plan = plan
         self._arrival = arrival
         self._approach_chart = approach_chart
         self._on_moved = on_moved
+        self.weather = weather
         # (ICAO, approach) -> its missed approach and holds as map waypoints,
         # None while being read
         self._missed_paths: dict[tuple[str, str], tuple | None] = {}
@@ -49,15 +52,18 @@ class MapView:
     def build(self):
         loc = self._plan.location
 
-        self.leaflet = ui.leaflet(
-            center=(
-                loc.latitude if loc.latitude is not None else 0,
-                loc.longitude if loc.longitude is not None else 0,
-            ),
-            additional_resources=[
-                ROTATED_MARKER_JS,
-            ],
-        ).classes("flex-1")
+        # The weather's button, time and scale sit over the map
+        with ui.element("div").classes("relative flex flex-col no-wrap flex-1 min-h-0 w-full"):
+            self.leaflet = ui.leaflet(
+                center=(
+                    loc.latitude if loc.latitude is not None else 0,
+                    loc.longitude if loc.longitude is not None else 0,
+                ),
+                additional_resources=[
+                    ROTATED_MARKER_JS,
+                ],
+            ).classes("flex-1")
+            self.weather.build(self.leaflet)
 
         aircraft_marker = self.leaflet.marker(
             latlng=(

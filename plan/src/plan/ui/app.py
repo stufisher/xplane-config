@@ -27,6 +27,8 @@ from ..charts.panel import ChartPanel
 from ..planner.generate_view import PlannerDialog, hours_minutes
 from ..core.places import download_missing
 from ..map.view import MapView
+from ..map.weather_layer import WeatherLayer
+from ..map.weather_tiles import TILE_ROUTE, WeatherTiles
 from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
 from ..landing.dialog import LandingDialog
@@ -47,6 +49,8 @@ DEFAULT_WINDOW_SIZE = "956x652"
 # Seconds to wait after the last window disconnects before exiting, as a
 # reload disconnects briefly before the page connects again
 EXIT_GRACE_S = 5
+# Seconds between checks for a new forecast for the map
+WEATHER_LAYER_S = 60
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -160,9 +164,19 @@ class UI:
             self._alternate.alternate,
             self._alternate.tailwind,
         )
+        # Tiles of the map's weather layer, served to the browser
+        self.weather_tiles = WeatherTiles()
         # Map with the route and the aircraft
         self._map = MapView(
-            self._plan, self._in_use.arrival, self._charts.approach_chart, lambda: self._tracker.update_path()
+            self._plan,
+            self._in_use.arrival,
+            self._charts.approach_chart,
+            lambda: self._tracker.update_path(),
+            WeatherLayer(
+                self.weather_tiles,
+                lambda: self._plan.weather.precipitation(self._plan.zulu_now),
+                lambda: self._plan.zulu_now,
+            ),
         )
         # Enroute weather line and the route progress bar
         self._progress = RouteProgress(
@@ -300,6 +314,7 @@ class UI:
         ui.timer(10, lambda: self._background_task())
         ui.timer(1, self._charts.update_aircraft)
         ui.timer(5, self._fuel.update)
+        ui.timer(WEATHER_LAYER_S, self._map.weather.update)
         # Checklist follows the flight phase with its popup closed too
         ui.timer(1, self._checklist.update)
         ui.timer(1, self._flight_log.update)
@@ -686,6 +701,7 @@ def main(reload=False, show=True):
     app.add_static_files("/assets", Path(__file__).parent.parent / "assets")
     app.get("/replay/{flight_id}")(ui_inst.replays.page)
     app.get("/replay/{flight_id}/data")(ui_inst.replays.json)
+    app.get(TILE_ROUTE)(ui_inst.weather_tiles.tile)
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally

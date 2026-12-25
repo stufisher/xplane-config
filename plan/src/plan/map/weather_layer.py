@@ -1,0 +1,122 @@
+from datetime import datetime
+from typing import Callable
+
+from nicegui import run, ui
+
+from ..core.forecast import Forecast
+from .route_map import remove_layers
+from .weather_tiles import MAX_ZOOM, RAIN_COLOURS, WeatherTiles
+
+OFF, PRECIP = "off", "precip"
+LAYERS = {OFF: "Off", PRECIP: "Precip"}
+TILE_OPTIONS = {
+    # Left out of the style that inverts the background map
+    "className": "weather-tiles",
+    # Above the background map, in the pane under the route
+    "zIndex": 2,
+    "maxZoom": MAX_ZOOM,
+}
+SCALE_BLOCK_PX = 34
+# Over the map, above Leaflet's own controls
+OVER_MAP = "position: absolute; z-index: 1000"
+# Just below the zoom buttons, lined up with them
+BUTTON_STYLE = f"{OVER_MAP}; left: 10px; top: 84px; width: 34px; height: 34px; min-height: 0"
+
+
+def forecast_text(forecast: Forecast, now: datetime) -> str:
+    """e.g. "Forecast 19:30Z (12Z run)", dated when not for today"""
+    date = "" if forecast.valid.date() == now.date() else f"{forecast.valid:%d %b} "
+    runs = "/".join(f"{run:%H}Z" for run in forecast.runs)
+    return f"Forecast {date}{forecast.valid:%H:%M}Z ({runs} run)"
+
+
+def rain_scale() -> str:
+    """Colour blocks with the rate each starts from under its left edge"""
+    blocks = "".join(
+        f'<div style="width: {SCALE_BLOCK_PX}px">'
+        f'<div style="height: 8px; background: rgb({r}, {g}, {b})"></div>{limit:g}</div>'
+        for limit, r, g, b, _ in RAIN_COLOURS
+    )
+    return f'Rain, mm/h<div style="display: flex">{blocks}</div>'
+
+
+class WeatherLayer:
+    """Forecast weather on the map, chosen from the layers button's menu"""
+
+    def __init__(
+        self,
+        tiles: WeatherTiles,
+        precipitation: Callable[[], Forecast | None],
+        now: Callable[[], datetime],
+    ):
+        self._tiles = tiles
+        self._precipitation = precipitation
+        self._now = now
+        self._choice = OFF
+        self._leaflet = None
+        self._button = None
+        self._key = None
+        self._time = None
+        self._scale = None
+        self._layers = []
+        # Version of the forecast on the map, None without one
+        self._version = None
+
+    def _build_button(self):
+        self._choice = OFF
+        self._button = ui.button(icon="layers").props("dense").style(BUTTON_STYLE)
+        self._button.tooltip("Weather on the map")
+        with self._button, ui.menu() as menu:
+
+            async def choose(e):
+                menu.close()
+                self._choice = e.value
+                self._button.props(f"color={'primary' if e.value == OFF else 'secondary'}")
+                await self.update()
+
+            ui.radio(LAYERS, value=self._choice, on_change=choose).classes("pr-3")
+
+    def build(self, leaflet: ui.leaflet):
+        """The layers button, and the forecast's time and scale in the map's
+        bottom left corner"""
+        self._leaflet = leaflet
+        self._layers = []
+        self._version = None
+        self._build_button()
+        with ui.element("div").classes("left-2 bottom-2 px-2 py-1 rounded text-xs").style(
+            f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
+        ) as self._key:
+            self._time = ui.label()
+            self._scale = ui.html(rain_scale(), sanitize=False)
+        self._key.set_visibility(False)
+
+    async def update(self):
+        """Show the chosen layer's forecast for now, redrawn only when it changes"""
+        forecast = None
+        if self._choice == PRECIP:
+            forecast = await run.io_bound(self._precipitation)
+        # Turned off while the forecast was read
+        if self._choice == OFF:
+            self._show(None)
+            self._key.set_visibility(False)
+            return
+        self._show(forecast)
+        self._time.set_text(
+            forecast_text(forecast, self._now()) if forecast else "No forecast from X-Plane"
+        )
+        self._scale.set_visibility(forecast is not None)
+        self._key.set_visibility(True)
+
+    def _show(self, forecast: Forecast | None):
+        version = forecast.version if forecast else None
+        if version == self._version:
+            return
+        remove_layers(self._leaflet, self._layers)
+        self._layers = []
+        if forecast:
+            self._layers.append(
+                self._leaflet.generic_layer(
+                    name="tileLayer", args=[self._tiles.add(forecast), TILE_OPTIONS]
+                )
+            )
+        self._version = version

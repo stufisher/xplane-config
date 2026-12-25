@@ -13,6 +13,7 @@ import time
 import httpx
 from metar import Metar
 
+from .forecast import SimForecast
 from .grib import LiveWinds, WindsAloft, latest_grib
 from .xplane import XPlanePaths
 
@@ -184,6 +185,7 @@ class WeatherSource:
         self._live_metars = LiveWeather()
         self._live_winds = LiveWinds()
         self._sim_winds = None
+        self._sim_forecast = SimForecast(real_weather)
         # Live METARs replace the sim's real weather for display and planning
         self.live = False
 
@@ -229,6 +231,12 @@ class WeatherSource:
                 logger.warning(f"Could not read winds from {path}")
                 return None
         return self._sim_winds
+
+    def precipitation(self, now: datetime):
+        """Forecast precipitation rate, mm/h, at now (UTC) from the sim's real
+        weather, None without one; slow when files change, so it runs off the
+        UI thread"""
+        return self._sim_forecast.precipitation(now)
 
 
 def is_wet(metar) -> bool:

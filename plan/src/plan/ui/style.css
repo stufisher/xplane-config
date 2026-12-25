@@ -1,4 +1,4 @@
-.leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-control-attribution, .leaflet-layer {
+.leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-control-attribution, .leaflet-layer:not(.weather-tiles) {
     filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(90%);
 }
 @font-face {

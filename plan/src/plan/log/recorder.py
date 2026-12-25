@@ -1,6 +1,5 @@
 """Records each flight's block and air times, fuel and landing from the sim"""
 
-import datetime
 import json
 import logging
 import time
@@ -27,8 +26,6 @@ from .store import DAY_S, Flight, FlightStore, TrackPoint, fix_off_block
 
 logger = logging.getLogger(__name__)
 
-LOCAL_DATE_DREF = "sim/time/local_date_days,0"
-LOCAL_TIME_DREF = "sim/time/local_time_sec,0"
 AP_DREFS = [dref_key("AirbusFBW/AP1Engage"), dref_key("AirbusFBW/AP2Engage")]
 # AP2 is only engaged with AP1 for an autoland
 AP2_DREF = AP_DREFS[1]
@@ -36,8 +33,6 @@ AP2_DREF = AP_DREFS[1]
 # situation does; the ISCS waypoint jump leaves it counting
 REINIT_DREF = "AirbusFBW/TimeSinceReinit_s,0"
 SUBSCRIPTIONS = [
-    LOCAL_DATE_DREF,
-    LOCAL_TIME_DREF,
     *phase.SUBSCRIPTIONS,
     *AP_DREFS,
     *AUTOBRAKE_DREFS.values(),
@@ -137,20 +132,8 @@ class FlightRecorder(BaseFeature):
         return self._plan.dref_value(dref)
 
     def _zulu_date(self) -> str | None:
-        """The sim's zulu date; X-Plane has no year, so this year's"""
-        days = self._value(LOCAL_DATE_DREF)
-        local = self._value(LOCAL_TIME_DREF)
-        zulu = self._plan.time
-        if days is None or local is None or zulu is None:
-            return None
-        # Local and zulu time on either side of midnight
-        offset = local - zulu
-        if offset > DAY_S / 2:
-            days += 1
-        elif offset < -DAY_S / 2:
-            days -= 1
-        start = datetime.date(datetime.date.today().year, 1, 1)
-        return (start + datetime.timedelta(days=int(days))).isoformat()
+        day = self._plan.zulu_date
+        return day.isoformat() if day else None
 
     def _fob(self):
         return self._plan.loading.fuel_kg

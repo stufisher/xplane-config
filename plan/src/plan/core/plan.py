@@ -1,4 +1,5 @@
 import asyncio
+from datetime import date, datetime, time, timedelta, timezone
 import logging
 
 from nicegui import background_tasks
@@ -24,6 +25,9 @@ from ..touchdown.touchdown import TouchdownMonitor
 logger = logging.getLogger(__name__)
 
 TIME_DREF = "sim/time/zulu_time_sec,0"
+LOCAL_DATE_DREF = "sim/time/local_date_days,0"
+LOCAL_TIME_DREF = "sim/time/local_time_sec,0"
+HALF_DAY_S = 43200
 # GPWS LDG FLAP 3 switch, non zero when landing in CONF 3
 FLAP3_DREF = "AirbusFBW/GPWSSwitchArray[3],0"
 # The aircraft's own VLS for its current config, green dot, and the flap
@@ -34,6 +38,8 @@ FLAP_LEVER_DREF = "AirbusFBW/FlapLeverRatio,2"
 # Subscribed for Plan's own reads
 SUBSCRIPTIONS = [
     TIME_DREF,
+    LOCAL_DATE_DREF,
+    LOCAL_TIME_DREF,
     WEIGHT_DREF,
     CG_DREF,
     FLAP3_DREF,
@@ -485,6 +491,34 @@ class Plan:
     @property
     def time(self):
         return self._drefs.get_dref_value(TIME_DREF)
+
+    @property
+    def zulu_date(self) -> date | None:
+        """The sim's zulu date; X-Plane has no year, so this year's"""
+        days = self._drefs.get_dref_value(LOCAL_DATE_DREF)
+        local = self._drefs.get_dref_value(LOCAL_TIME_DREF)
+        zulu = self.time
+        if days is None or local is None or zulu is None:
+            return None
+        # Local and zulu time on either side of midnight
+        offset = local - zulu
+        if offset > HALF_DAY_S:
+            days += 1
+        elif offset < -HALF_DAY_S:
+            days -= 1
+        return date(date.today().year, 1, 1) + timedelta(days=int(days))
+
+    @property
+    def zulu_now(self) -> datetime:
+        """The sim's zulu date and time, or the real ones without the sim"""
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        day = self.zulu_date
+        if day is None:
+            return now
+        # Real weather only goes back in time, so a later date is last year's
+        if datetime.combine(day, time.min) > now + timedelta(days=1):
+            day = date(day.year - 1, 1, 1) + timedelta(days=day.timetuple().tm_yday - 1)
+        return datetime.combine(day, time.min) + timedelta(seconds=self.time)
 
     @property
     def weight_kg(self):
