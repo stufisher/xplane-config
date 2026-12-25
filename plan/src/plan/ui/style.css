@@ -40,8 +40,8 @@
     white-space: nowrap;
 }
 
-/* A METAR dot's report on the map */
-.leaflet-tooltip.metar-tooltip {
+/* Weather details on the map: a METAR dot's report, the route wind */
+.leaflet-tooltip.map-tooltip {
     width: max-content;
     max-width: 260px;
     padding: 4px 8px;
@@ -50,6 +50,6 @@
     color: #eee;
     white-space: normal;
 }
-.leaflet-tooltip-top.metar-tooltip:before {
+.leaflet-tooltip-top.map-tooltip:before {
     border-top-color: #555;
 }

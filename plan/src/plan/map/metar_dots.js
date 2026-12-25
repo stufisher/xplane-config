@@ -35,7 +35,7 @@ window.metarDots = async (elementId, url, colours, hollowZoom) => {
       fillColor: colours[kind],
       fillOpacity: kind ? 1 : 0.6,
     })
-      .bindTooltip(text, { direction: "top", className: "metar-tooltip" })
+      .bindTooltip(text, { direction: "top", className: "map-tooltip" })
       .addTo(kind ? filled : hollow);
   }
   const group = L.layerGroup([filled]);

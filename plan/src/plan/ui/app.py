@@ -30,6 +30,7 @@ from ..charts.panel import ChartPanel
 from ..planner.generate_view import PlannerDialog, hours_minutes
 from ..core.places import download_missing
 from ..map.metar_dots import DOTS_ROUTE, MetarDots
+from ..map.route_wind import RouteWind
 from ..map.view import MapView
 from ..map.weather_layer import WeatherLayer
 from ..map.weather_tiles import TILE_ROUTE, WeatherTiles
@@ -188,6 +189,7 @@ class UI:
                 self._wind_level,
                 self.metar_dots,
                 self._metar_reports,
+                RouteWind(self._in_use.arrival),
             ),
         )
         # Enroute weather line and the route progress bar

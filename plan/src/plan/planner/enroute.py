@@ -14,6 +14,8 @@ from .generate import GRADIENT
 
 # Spacing of the points the route is sampled at, nm
 STEP_NM = 20
+# Longest piece of the route the map colours by its wind, nm
+WIND_PIECE_NM = 10
 # METARs this close to the route count as enroute weather, nm
 NEAR_ROUTE_NM = 25
 # The strongest wind is reported from here up, where it affects the cruise
@@ -32,15 +34,18 @@ def path_waypoints(plan):
     """The path drawn on the map: SID, enroute, STAR and approach.
 
     Procedure fixes carry no altitude, so they get the climb and descent
-    profile between the planned cruise and the airports.
+    profile between the planned cruise and the airports. Each has the segment
+    of the line drawn to it, None where a line starts.
     """
-    path = []
-    for _, waypoints in plan.segments:
-        for w in waypoints:
+    path, segments = [], []
+    for segment, waypoints in plan.segments:
+        for n, w in enumerate(waypoints):
             if not path or path[-1].name != w.name:
                 path.append(w)
+                segments.append(segment if n else None)
     if len(path) < 2:
         path = list(plan.waypoints)
+        segments = [None] * len(path)
     planned = {w.name: w.altitude for w in plan.waypoints if w.altitude is not None}
     cruise = max(planned.values(), default=0)
     dep_elev = plan.waypoints[0].altitude or 0 if plan.waypoints else 0
@@ -54,11 +59,12 @@ def path_waypoints(plan):
             name=w.name,
             latitude=w.latitude,
             longitude=w.longitude,
+            segment=segment,
             altitude=planned.get(w.name)
             if w.name in planned
             else min(cruise, dep_elev + d * GRADIENT, des_elev + (total - d) * GRADIENT),
         )
-        for w, d in zip(path, along)
+        for w, segment, d in zip(path, segments, along)
     ]
 
 
@@ -118,6 +124,39 @@ def route_points(waypoints, step=STEP_NM) -> list[RoutePoint]:
     return points
 
 
+def tailwind(direction: float, speed: float, track: float) -> float:
+    """Along track part of a wind from direction, negative for a headwind"""
+    # The wind blows towards direction + 180
+    return speed * math.cos(math.radians(direction + 180 - track))
+
+
+@dataclass
+class RouteWindPiece:
+    # (lat, lon)
+    start: tuple[float, float]
+    end: tuple[float, float]
+    # Along track wind, kt; negative is a headwind
+    tailwind: float
+    # Planned there, ft
+    altitude: float
+
+
+def route_wind(plan, winds: Winds) -> list[RouteWindPiece]:
+    """The wind along the plan's SID, enroute, STAR and approach lines, in
+    pieces of up to WIND_PIECE_NM at the planned altitudes"""
+    pieces = []
+    path = path_waypoints(plan)
+    for a, b in zip(path, path[1:]):
+        if b.segment is None:
+            continue
+        points = route_points([a, b], step=WIND_PIECE_NM)
+        ends = [(p.lat, p.lon) for p in points[1:]] + [(b.latitude, b.longitude)]
+        for p, end in zip(points, ends):
+            wind = winds.wind(p.lat, p.lon, p.altitude)
+            pieces.append(RouteWindPiece((p.lat, p.lon), end, tailwind(*wind, p.track), p.altitude))
+    return pieces
+
+
 @dataclass
 class EnrouteWind:
     # Average along track component, kt; positive is a tailwind
@@ -137,8 +176,7 @@ def enroute_wind(points: list[RoutePoint], winds: Winds) -> EnrouteWind | None:
     strongest_low = (0.0, 0.0, 0.0)
     for p in points:
         direction, speed = winds.wind(p.lat, p.lon, p.altitude)
-        # The wind blows towards direction + 180
-        components.append(speed * math.cos(math.radians(direction + 180 - p.track)))
+        components.append(tailwind(direction, speed, p.track))
         if p.altitude >= STRONGEST_FROM_FT:
             if speed > strongest[1]:
                 strongest = (direction, speed, p.along)

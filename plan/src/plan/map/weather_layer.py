@@ -4,9 +4,11 @@ from typing import Callable
 
 from nicegui import run, ui
 
+from ..core.grib import Winds
 from ..core.weather import WeatherSource
 from .metar_dots import DOT_COLOURS, MetarDots
 from .route_map import remove_layers
+from .route_wind import RouteWind, route_wind_scale
 from .weather_tiles import (
     CB_COLOURS,
     MAX_ZOOM,
@@ -49,12 +51,27 @@ BUTTON_STYLE = f"{OVER_MAP}; left: 10px; top: 84px; width: 34px; height: 34px; m
 BUTTON_OFF, BUTTON_ON = "black", "primary"
 
 
-def forecast_text(forecast: PrecipMap | WindMap, now: datetime) -> str:
+def forecast_text(forecast: PrecipMap | WindMap | Winds, now: datetime) -> str:
     """e.g. "X-Plane forecast 19:30Z (12Z run)", dated when not for today"""
     source = "NOAA" if forecast.live else "X-Plane"
     date = "" if forecast.valid.date() == now.date() else f"{forecast.valid:%d %b} "
     runs = "/".join(f"{run:%H}Z" for run in forecast.runs)
     return f"{source} forecast {date}{forecast.valid:%H:%M}Z ({runs} run)"
+
+
+class SourceRow:
+    """What a layer shows and where from, tagged when it is live"""
+
+    def __init__(self):
+        with ui.element("div").classes("flex items-center gap-1"):
+            self._live = ui.label("LIVE").classes("px-1 rounded font-bold").style(
+                "background: #c62828; color: white"
+            )
+            self._text = ui.label()
+
+    def set(self, text: str, live: bool):
+        self._live.set_visibility(live)
+        self._text.set_text(text)
 
 
 def scale_bar(title: str, colours, factor=1) -> str:
@@ -78,6 +95,7 @@ class WeatherLayer:
         auto_level: Callable[[], int | None],
         dots: MetarDots,
         reports: Callable[[], list],
+        route_wind: RouteWind,
     ):
         self._tiles = tiles
         self._weather = weather
@@ -87,6 +105,9 @@ class WeatherLayer:
         self._dots = dots
         # [((lat, lon), parsed METAR)] of every airport reporting
         self._reports = reports
+        # Shown with any layer or none
+        self.route_wind = route_wind
+        self._route_wind_on = False
         self._choice = OFF
         self._level = AUTO
         # Counts updates, so that only the last one started is shown
@@ -94,10 +115,13 @@ class WeatherLayer:
         self._leaflet = None
         self._button = None
         self._key = None
-        self._live = None
-        self._time = None
+        # The layer's part of the key, and the route wind's
+        self._layer_key = None
+        self._source = None
         # Layer -> its scale bars
         self._scales = {}
+        self._route_key = None
+        self._route_source = None
         self._layers = []
         # Version of the forecast on the map, None without one
         self._version = None
@@ -107,6 +131,7 @@ class WeatherLayer:
     def _build_button(self):
         self._choice = OFF
         self._level = AUTO
+        self._route_wind_on = False
         self._button = ui.button(icon="layers", color=BUTTON_OFF).style(BUTTON_STYLE)
         self._button.props("dense text-color=grey-4")
         self._button.tooltip("Weather on the map")
@@ -115,7 +140,6 @@ class WeatherLayer:
             async def choose(e):
                 menu.close()
                 self._choice = e.value
-                self._button.set_background_color(BUTTON_OFF if e.value == OFF else BUTTON_ON)
                 level.set_visibility(e.value == WIND)
                 await self.update()
 
@@ -124,11 +148,18 @@ class WeatherLayer:
                 self._level = e.value
                 await self.update()
 
+            async def toggle_route_wind(e):
+                menu.close()
+                self._route_wind_on = e.value
+                await self.update()
+
             ui.radio(LAYERS, value=self._choice, on_change=choose).classes("pr-3")
             level = ui.select(
                 WIND_LEVELS, value=self._level, label="Wind level", on_change=choose_level
             ).props("dense").classes("mx-3 mb-2")
             level.set_visibility(False)
+            ui.separator()
+            ui.checkbox("Route wind", on_change=toggle_route_wind).classes("pr-3")
 
     def build(self, leaflet: ui.leaflet):
         """The layers button, and the forecast's time and scale above the
@@ -140,24 +171,25 @@ class WeatherLayer:
         # The dots are not among the map's saved layers, so they are drawn
         # again each time it initialises
         leaflet.on("init", self._draw_dots)
+        self.route_wind.build(leaflet)
         self._build_button()
         with ui.element("div").classes("left-2 bottom-6 px-2 py-1 rounded text-xs").style(
             f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
         ) as self._key:
-            with ui.element("div").classes("flex items-center gap-1"):
-                self._live = ui.label("LIVE").classes("px-1 rounded font-bold").style(
-                    "background: #c62828; color: white"
-                )
-                self._time = ui.label()
-            self._scales = {
-                layer: ui.html(bars, sanitize=False).classes("flex gap-3")
-                for layer, bars in {
-                    PRECIP: scale_bar("Rain, mm/h", RAIN_COLOURS)
-                    + scale_bar("Snow, mm/h of water", SNOW_COLOURS)
-                    + scale_bar("CB cover, %", CB_COLOURS, 100),
-                    WIND: scale_bar("Wind, kt", WIND_COLOURS),
-                }.items()
-            }
+            with ui.element("div") as self._route_key:
+                self._route_source = SourceRow()
+                ui.html(route_wind_scale(), sanitize=False)
+            with ui.element("div") as self._layer_key:
+                self._source = SourceRow()
+                self._scales = {
+                    layer: ui.html(bars, sanitize=False).classes("flex gap-3")
+                    for layer, bars in {
+                        PRECIP: scale_bar("Rain, mm/h", RAIN_COLOURS)
+                        + scale_bar("Snow, mm/h of water", SNOW_COLOURS)
+                        + scale_bar("CB cover, %", CB_COLOURS, 100),
+                        WIND: scale_bar("Wind, kt", WIND_COLOURS),
+                    }.items()
+                }
         self._key.set_visibility(False)
 
     def _read_precip(self) -> tuple[PrecipMap | None, str]:
@@ -176,20 +208,34 @@ class WeatherLayer:
         return WindMap(winds, level) if winds else None, None
 
     async def update(self):
-        """Show the chosen layer's forecast for now, redrawn only when it changes"""
+        """Show the chosen layer's forecast and the route wind for now, redrawn
+        only when they change"""
         self._updates += 1
         update, choice, auto = self._updates, self._choice, self._level == AUTO
-        forecast = dots_url = None
+        route_wind_on = self._route_wind_on
+        any_on = choice != OFF or route_wind_on
+        self._button.set_background_color(BUTTON_ON if any_on else BUTTON_OFF)
+        forecast = dots_url = winds = None
+        if route_wind_on:
+            winds = await run.io_bound(self._weather.winds_aloft)
         if choice != OFF:
             read = self._read_wind if choice == WIND else self._read_precip
             forecast, dots_url = await run.io_bound(read)
-            if update != self._updates:
-                return
+        if update != self._updates:
+            return
+        self.route_wind.show(winds)
+        self._route_key.set_visibility(route_wind_on)
+        self._route_source.set(
+            forecast_text(winds, self._now()) if winds else "No winds from X-Plane",
+            winds is not None and winds.live,
+        )
         self._show(forecast)
         self._show_dots(dots_url)
-        self._key.set_visibility(choice != OFF)
-        self._live.set_visibility(forecast is not None and forecast.live)
-        self._time.set_text(self._text(forecast, choice, auto))
+        self._key.set_visibility(any_on)
+        self._layer_key.set_visibility(choice != OFF)
+        self._source.set(
+            self._text(forecast, choice, auto), forecast is not None and forecast.live
+        )
         for layer, scale in self._scales.items():
             scale.set_visibility(forecast is not None and layer == choice)
 
