@@ -33,6 +33,16 @@
 /* Review pages on narrow screens: side-by-side cards stack, and the
    flight's tiles go two to a row */
 @media (max-width: 767px) {
+    /* Labels alone, so that every section fits */
+    .review-header-sections > .q-btn {
+        padding: 0 8px;
+    }
+    .review-header-sections > .q-btn:first-child {
+        margin-left: -8px;
+    }
+    .review-header-sections .q-icon {
+        display: none;
+    }
     .responsive .nicegui-row.no-wrap.items-stretch {
         flex-wrap: wrap;
     }

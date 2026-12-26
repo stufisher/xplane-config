@@ -2,16 +2,21 @@
 
 import hashlib
 import json
+import logging
 from typing import Iterable
 
 from fastapi import Response
 from metar.Metar import Metar
 
 from ..core.types import LatLon
+from ..core.weather import WeatherSource
+from ..planner.generate import Generator
 from .weather_tiles import CACHE_HEADERS
 from .weather_tiles import CB_COLOURS
 from .weather_tiles import RAIN_COLOURS
 from .weather_tiles import SNOW_COLOURS
+
+logger = logging.getLogger(__name__)
 
 DOTS_ROUTE = "/weather/metars/{version}.json"
 
@@ -56,6 +61,31 @@ def dot_kind(metar: Metar) -> int:
         else:
             rain = max(rain, LIGHT_RAIN + strength)
     return snow or rain
+
+
+def metar_stations(weather: WeatherSource, generator: Generator) -> dict[str, LatLon]:
+    """ICAO -> (lat, lon) of every airport with a METAR, leaving out those
+    the sim lacks as airports-py's position can be far off"""
+    try:
+        codes = weather.stations()
+    except Exception:
+        logger.debug("No METAR stations")
+        return {}
+    if generator.sim_airports:
+        codes = [code for code in codes if code in generator.sim_airports]
+    return generator.positions(codes)
+
+
+def metar_reports(
+    weather: WeatherSource, generator: Generator
+) -> list[tuple[LatLon, Metar]]:
+    """[((lat, lon), METAR)] of every airport with a current report; slow,
+    so it runs off the UI thread"""
+    reports = (
+        (at, weather.metar(icao))
+        for icao, at in metar_stations(weather, generator).items()
+    )
+    return [(at, metar) for at, metar in reports if metar]
 
 
 class MetarDots:

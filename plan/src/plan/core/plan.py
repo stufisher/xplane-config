@@ -260,9 +260,6 @@ class Plan:
     def forecast(self, icao: str):
         return self.weather.forecast(icao)
 
-    def metar_stations(self):
-        return self.weather.stations()
-
     @property
     def weather_dep(self):
         if not self._plan:
