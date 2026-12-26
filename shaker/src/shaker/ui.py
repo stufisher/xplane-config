@@ -6,7 +6,8 @@ import math
 import time
 from pathlib import Path
 
-from nicegui import app, ui
+from nicegui import app
+from nicegui import ui
 
 from . import config as config_mod
 from .config import Config
@@ -61,8 +62,11 @@ class Panel:
         return {**self._gains(), **self.config.settings()}
 
     def _state(self) -> dict[str, float]:
-        return {**self._values(), "resonance_hz": self.config.resonance_hz,
-                "resonance_cut_db": self.config.resonance_cut_db}
+        return {
+            **self._values(),
+            "resonance_hz": self.config.resonance_hz,
+            "resonance_cut_db": self.config.resonance_cut_db,
+        }
 
     @property
     def unsaved(self) -> bool:
@@ -93,7 +97,10 @@ class Panel:
         missing = config_mod.save_gains(self.config, self.config_path)
         self.saved = self._state()
         if missing:
-            ui.notify(f"Saved; no line in the config for: {', '.join(missing)}", type="warning")
+            ui.notify(
+                f"Saved; no line in the config for: {', '.join(missing)}",
+                type="warning",
+            )
         else:
             ui.notify("Saved to the config")
 
@@ -138,15 +145,20 @@ class Panel:
         self.config.resonance_hz = saved.resonance_hz
         self.config.resonance_cut_db = saved.resonance_cut_db
         for name in saved.effects:
-            self.config.effects.setdefault(name, {})["gain"] = float(saved.effect(name)["gain"])
+            self.config.effects.setdefault(name, {})["gain"] = float(
+                saved.effect(name)["gain"]
+            )
         for name, value in saved.settings().items():
             self.config.set_setting(name, value)
         missing = self.udp.send_config(self.config)
         self.saved = self._state()
         self._show(sliders)
         if missing:
-            ui.notify(f"Sent; the device has no entity for: {', '.join(missing)} "
-                      "(add them to shaker.yaml and reflash)", type="warning")
+            ui.notify(
+                f"Sent; the device has no entity for: {', '.join(missing)} "
+                "(add them to shaker.yaml and reflash)",
+                type="warning",
+            )
         else:
             ui.notify("Sent config.yaml to the device")
 
@@ -200,7 +212,11 @@ class Panel:
         ui.notify(f"Resonance cut moved to {hz:.1f} Hz; Save to keep it")
 
     def set_resonance_cut(self, db: float | None):
-        if self.engine is None or db is None or float(db) == self.config.resonance_cut_db:
+        if (
+            self.engine is None
+            or db is None
+            or float(db) == self.config.resonance_cut_db
+        ):
             return
         self.engine.set_resonance_cut(float(db))
 
@@ -216,7 +232,9 @@ class Panel:
         return {
             "ready": True,
             "online": self.params.online,
-            "address": f"{address[0]}:{address[1]}" if address else "searching (beacon)",
+            "address": f"{address[0]}:{address[1]}"
+            if address
+            else "searching (beacon)",
             "replay_t": getattr(self.udp, "t", None),
             "reasons": self.params.mute_reasons,
             "quiet": self.params.quiet,
@@ -253,19 +271,34 @@ class Panel:
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label("Bass shaker").classes("text-h6")
                 with ui.row().classes("gap-1"):
-                    ui.button("Calibrate", icon="graphic_eq",
-                              on_click=lambda: self.calibrate_dialog().open()).props("dense")
-                    ui.button("Gains", icon="tune", on_click=lambda: self.gains_dialog().open()).props("dense")
-                    ui.button("Settings", icon="settings",
-                              on_click=lambda: self.settings_dialog().open()).props("dense")
+                    ui.button(
+                        "Calibrate",
+                        icon="graphic_eq",
+                        on_click=lambda: self.calibrate_dialog().open(),
+                    ).props("dense")
+                    ui.button(
+                        "Gains",
+                        icon="tune",
+                        on_click=lambda: self.gains_dialog().open(),
+                    ).props("dense")
+                    ui.button(
+                        "Settings",
+                        icon="settings",
+                        on_click=lambda: self.settings_dialog().open(),
+                    ).props("dense")
             sim = ui.label()
             state = ui.label().classes("text-subtitle1")
             with ui.row().classes("w-full items-center"):
                 ui.label("Quiet engines")
-                quiet = ui.toggle({"off": "Off", "on": "On", "auto": "Auto"}, value=self.config.quiet,
-                                  on_change=lambda e: self.set_quiet(e.value)).props("dense")
+                quiet = ui.toggle(
+                    {"off": "Off", "on": "On", "auto": "Auto"},
+                    value=self.config.quiet,
+                    on_change=lambda e: self.set_quiet(e.value),
+                ).props("dense")
             ui.label("Output").classes("text-caption")
-            level = ui.linear_progress(value=0, show_value=False).props("size=12px instant-feedback color=secondary")
+            level = ui.linear_progress(value=0, show_value=False).props(
+                "size=12px instant-feedback color=secondary"
+            )
             out = ui.label().classes("text-caption")
             limiter = ui.label()
             faults = ui.label()
@@ -281,12 +314,21 @@ class Panel:
                     dragging[0] = e.args == "start"
 
                 with ui.row().classes("w-full items-center no-wrap"):
-                    ui.button(icon="replay_5", on_click=lambda: replay.seek(replay.t - 5)) \
-                        .props("flat dense round").tooltip("Back 5 s")
-                    pause = ui.button(icon="pause", on_click=replay.toggle_pause) \
-                        .props("flat dense round").tooltip("Pause / play")
-                    scrub = ui.slider(min=0, max=round(replay.duration, 1), step=0.5, value=0) \
-                        .props("color=secondary").classes("grow")
+                    ui.button(
+                        icon="replay_5", on_click=lambda: replay.seek(replay.t - 5)
+                    ).props("flat dense round").tooltip("Back 5 s")
+                    pause = (
+                        ui.button(icon="pause", on_click=replay.toggle_pause)
+                        .props("flat dense round")
+                        .tooltip("Pause / play")
+                    )
+                    scrub = (
+                        ui.slider(
+                            min=0, max=round(replay.duration, 1), step=0.5, value=0
+                        )
+                        .props("color=secondary")
+                        .classes("grow")
+                    )
                     scrub.on("pan", on_pan)
                     scrub.on("change", lambda e: replay.seek(float(e.args)))
                     position = ui.label().classes("text-caption")
@@ -298,7 +340,9 @@ class Panel:
                 state.text = "Audio not running (see terminal)"
                 return
             source = "Device" if self.remote else "X-Plane"
-            sim.text = f"{source}: {'online' if st['online'] else 'offline'} · {st['address']}"
+            sim.text = (
+                f"{source}: {'online' if st['online'] else 'offline'} · {st['address']}"
+            )
             # The device's own quiet mode, once it reports it
             if self.params.quiet_mode != quiet.value:
                 quiet.value = self.params.quiet_mode
@@ -312,15 +356,26 @@ class Panel:
                 state.text = f"Muted ({', '.join(st['reasons'])})"
                 state.style(f"color: {FAIR}")
             else:
-                state.text = "Live" + (", engines quiet" if st["quiet"] else "") + (
-                    f", solo {st['solo'].replace('_', ' ')}" if st["solo"] else "")
+                state.text = (
+                    "Live"
+                    + (", engines quiet" if st["quiet"] else "")
+                    + (f", solo {st['solo'].replace('_', ' ')}" if st["solo"] else "")
+                )
                 state.style(f"color: {GOOD}")
-            frac = 0.0 if st["out_db"] == -math.inf else (st["out_db"] - FLOOR_DB) / -FLOOR_DB
+            frac = (
+                0.0
+                if st["out_db"] == -math.inf
+                else (st["out_db"] - FLOOR_DB) / -FLOOR_DB
+            )
             level.value = min(max(frac, 0.0), 1.0)
-            out.text = "silent" if st["out_db"] == -math.inf else f"{st['out_db']:.1f} dBFS"
+            out.text = (
+                "silent" if st["out_db"] == -math.inf else f"{st['out_db']:.1f} dBFS"
+            )
             limiter.text = f"Limiter: {st['gr_db']:.1f} dB gain reduction"
             faults.text = f"Clips {st['clips']} · underruns {st['underruns']}"
-            faults.style(f"color: {BAD}" if st["clips"] or st["underruns"] else "color: inherit")
+            faults.style(
+                f"color: {BAD}" if st["clips"] or st["underruns"] else "color: inherit"
+            )
             thump.text = f"Last thump: {st['thump'] or '—'}"
             sound.text = f"Last sound: {st['sound'] or '—'}"
             if scrub is not None:
@@ -347,32 +402,61 @@ class Panel:
 
         with ui.dialog() as dialog, ui.card().classes("w-[30rem]"):
             ui.label("Gains").classes("text-h6")
-            ui.label("Changes apply live; Save writes them to the config." + (
-                " Read device takes the device's values; Send config.yaml loads the config "
-                "and stores it on the device." if self.remote else "") +
-                " The ear button plays one effect alone.").classes("text-caption")
+            ui.label(
+                "Changes apply live; Save writes them to the config."
+                + (
+                    " Read device takes the device's values; Send config.yaml loads the config "
+                    "and stores it on the device."
+                    if self.remote
+                    else ""
+                )
+                + " The ear button plays one effect alone."
+            ).classes("text-caption")
             with ui.scroll_area().classes("h-96 w-full"):
-                with ui.grid(columns="9rem 1fr 3rem 2rem").classes("w-full items-center gap-x-2 gap-y-0"):
+                with ui.grid(columns="9rem 1fr 3rem 2rem").classes(
+                    "w-full items-center gap-x-2 gap-y-0"
+                ):
                     for name, value in self._gains().items():
-                        ui.label(name.replace("_", " ")).classes("font-bold" if name == "master" else "")
+                        ui.label(name.replace("_", " ")).classes(
+                            "font-bold" if name == "master" else ""
+                        )
                         top = 1.0 if name == "master" else config_mod.EFFECT_GAIN_MAX
-                        slider = ui.slider(min=0, max=top, step=0.05, value=value,
-                                           on_change=lambda e, n=name: self.set_gain(n, float(e.value)))
+                        slider = ui.slider(
+                            min=0,
+                            max=top,
+                            step=0.05,
+                            value=value,
+                            on_change=lambda e, n=name: self.set_gain(
+                                n, float(e.value)
+                            ),
+                        )
                         ui.label().bind_text_from(slider, "value", lambda v: f"{v:.2f}")
                         sliders[name] = slider
                         # Solo: play just this effect
                         if name == "master":
                             ui.label()
                         else:
-                            solos[name] = ui.button(icon="hearing", on_click=lambda n=name: toggle_solo(n)) \
-                                .props("flat dense round size=sm").tooltip("Solo")
+                            solos[name] = (
+                                ui.button(
+                                    icon="hearing",
+                                    on_click=lambda n=name: toggle_solo(n),
+                                )
+                                .props("flat dense round size=sm")
+                                .tooltip("Solo")
+                            )
                 show_solo()
             with ui.row().classes("w-full justify-end"):
                 if self.remote:
-                    ui.button("Read device", icon="download",
-                              on_click=lambda: self.read_device(sliders)).props("flat")
-                    ui.button("Send config.yaml", icon="upload",
-                              on_click=lambda: self.send_config(sliders)).props("flat")
+                    ui.button(
+                        "Read device",
+                        icon="download",
+                        on_click=lambda: self.read_device(sliders),
+                    ).props("flat")
+                    ui.button(
+                        "Send config.yaml",
+                        icon="upload",
+                        on_click=lambda: self.send_config(sliders),
+                    ).props("flat")
                 ui.button("Revert", on_click=lambda: self.revert(sliders)).props("flat")
                 ui.button("Save", on_click=self.save)
                 ui.button("Close", on_click=dialog.close).props("flat")
@@ -384,10 +468,16 @@ class Panel:
         fields: dict[str, ui.number] = {}
         with ui.dialog() as dialog, ui.card().classes("w-[30rem]"):
             ui.label("Settings").classes("text-h6")
-            ui.label("Effect settings from the config; changes apply live, Save writes them to the "
-                     "config. Only settings already in the config are listed." + (
-                         " Read device takes the device's values; Send config.yaml loads the config "
-                         "and stores it on the device." if self.remote else "")).classes("text-caption")
+            ui.label(
+                "Effect settings from the config; changes apply live, Save writes them to the "
+                "config. Only settings already in the config are listed."
+                + (
+                    " Read device takes the device's values; Send config.yaml loads the config "
+                    "and stores it on the device."
+                    if self.remote
+                    else ""
+                )
+            ).classes("text-caption")
             with ui.scroll_area().classes("h-96 w-full"):
                 effect = None
                 for name, value in self.config.settings().items():
@@ -397,15 +487,31 @@ class Panel:
                         ui.label(group.replace("_", " ")).classes("font-bold mt-2")
                     with ui.row().classes("w-full items-center no-wrap"):
                         ui.label(key.replace("_", " ")).classes("w-48")
-                        fields[name] = ui.number(value=value, min=0, step=0.01, format="%g",
-                                                 on_change=lambda e, n=name: self.set_setting(n, e.value)) \
-                            .props("dense debounce=400").classes("w-32")
+                        fields[name] = (
+                            ui.number(
+                                value=value,
+                                min=0,
+                                step=0.01,
+                                format="%g",
+                                on_change=lambda e, n=name: self.set_setting(
+                                    n, e.value
+                                ),
+                            )
+                            .props("dense debounce=400")
+                            .classes("w-32")
+                        )
             with ui.row().classes("w-full justify-end"):
                 if self.remote:
-                    ui.button("Read device", icon="download",
-                              on_click=lambda: self.read_device(fields)).props("flat")
-                    ui.button("Send config.yaml", icon="upload",
-                              on_click=lambda: self.send_config(fields)).props("flat")
+                    ui.button(
+                        "Read device",
+                        icon="download",
+                        on_click=lambda: self.read_device(fields),
+                    ).props("flat")
+                    ui.button(
+                        "Send config.yaml",
+                        icon="upload",
+                        on_click=lambda: self.send_config(fields),
+                    ).props("flat")
                 ui.button("Revert", on_click=lambda: self.revert(fields)).props("flat")
                 ui.button("Save", on_click=self.save)
                 ui.button("Close", on_click=dialog.close).props("flat")
@@ -415,33 +521,71 @@ class Panel:
     def calibrate_dialog(self) -> ui.dialog:
         with ui.dialog() as dialog, ui.card().classes("w-[28rem]"):
             ui.label("Calibrate").classes("text-h6")
-            ui.label("Tone and sweep play at the ceiling with the limiters bypassed, even while "
-                     "the sim is muted." + (" The device stops them when the panel disconnects; "
-                     "marks lag the sweep by a fraction of a second." if self.remote else "") +
-                     " Start with the amp low.").classes("text-caption")
+            ui.label(
+                "Tone and sweep play at the ceiling with the limiters bypassed, even while "
+                "the sim is muted."
+                + (
+                    " The device stops them when the panel disconnects; "
+                    "marks lag the sweep by a fraction of a second."
+                    if self.remote
+                    else ""
+                )
+                + " Start with the amp low."
+            ).classes("text-caption")
             with ui.row().classes("w-full items-center"):
-                hz = ui.number("Tone Hz", value=self.config.resonance_hz, min=10, max=120,
-                               step=0.1, format="%.1f").classes("w-28")
-                ui.button("Tone", on_click=lambda: self.start_test("tone", float(hz.value or 0) or None))
+                hz = ui.number(
+                    "Tone Hz",
+                    value=self.config.resonance_hz,
+                    min=10,
+                    max=120,
+                    step=0.1,
+                    format="%.1f",
+                ).classes("w-28")
+                ui.button(
+                    "Tone",
+                    on_click=lambda: self.start_test(
+                        "tone", float(hz.value or 0) or None
+                    ),
+                )
             with ui.row().classes("w-full items-center"):
-                duration = ui.select({30: "30 s", 60: "60 s", 120: "120 s"}, value=60,
-                                     label="Sweep 15 → 120 Hz").classes("w-36")
-                ui.button("Sweep", on_click=lambda: self.start_test("sweep", duration_s=float(duration.value)))
+                duration = ui.select(
+                    {30: "30 s", 60: "60 s", 120: "120 s"},
+                    value=60,
+                    label="Sweep 15 → 120 Hz",
+                ).classes("w-36")
+                ui.button(
+                    "Sweep",
+                    on_click=lambda: self.start_test(
+                        "sweep", duration_s=float(duration.value)
+                    ),
+                )
                 ui.button("Mark", icon="push_pin", on_click=self.mark).props("outline")
             with ui.row().classes("w-full items-center"):
                 ui.button("Thump", on_click=lambda: self.start_test("thump"))
-                ui.label("touchdown thump every 2 s, through the limiters").classes("text-caption")
+                ui.label("touchdown thump every 2 s, through the limiters").classes(
+                    "text-caption"
+                )
             now = ui.label().classes("text-subtitle1").style(f"color: {ECAM_CYAN}")
-            ui.label("Marked during the sweep (tap one to move the resonance cut there):").classes("text-caption")
+            ui.label(
+                "Marked during the sweep (tap one to move the resonance cut there):"
+            ).classes("text-caption")
             marks = ui.row().classes("gap-1")
             with ui.row().classes("w-full items-center"):
                 resonance = ui.label().classes("text-caption")
                 # 0 dB turns the cut off
-                cut = ui.number("Cut dB", value=self.config.resonance_cut_db, min=-12, max=0,
-                                step=0.5, format="%.1f",
-                                on_change=lambda e: self.set_resonance_cut(e.value)).classes("w-24")
+                cut = ui.number(
+                    "Cut dB",
+                    value=self.config.resonance_cut_db,
+                    min=-12,
+                    max=0,
+                    step=0.5,
+                    format="%.1f",
+                    on_change=lambda e: self.set_resonance_cut(e.value),
+                ).classes("w-24")
             with ui.row().classes("w-full justify-end"):
-                ui.button("Stop", icon="stop", on_click=self.stop_test).props("color=negative")
+                ui.button("Stop", icon="stop", on_click=self.stop_test).props(
+                    "color=negative"
+                )
                 ui.button("Save", on_click=self.save)
                 ui.button("Close", on_click=dialog.close).props("flat")
         shown: list[float] = []
@@ -449,7 +593,8 @@ class Panel:
         def refresh():
             now.text = self.test_text() or "Stopped"
             resonance.text = f"Resonance cut at {self.config.resonance_hz:.1f} Hz" + (
-                " (unsaved)" if self.unsaved else "")
+                " (unsaved)" if self.unsaved else ""
+            )
             if cut.value != self.config.resonance_cut_db:
                 cut.value = self.config.resonance_cut_db
             if shown != self.marks:
@@ -457,7 +602,9 @@ class Panel:
                 marks.clear()
                 with marks:
                     for f in self.marks:
-                        ui.chip(f"{f:.1f} Hz", on_click=lambda f=f: self.use_resonance(f)).props("clickable")
+                        ui.chip(
+                            f"{f:.1f} Hz", on_click=lambda f=f: self.use_resonance(f)
+                        ).props("clickable")
 
         refresh()
         timer = ui.timer(0.2, refresh)
@@ -471,9 +618,16 @@ class Panel:
         return dialog
 
 
-def run_ui(config: Config, config_path: Path | None, host: str, port: int,
-           replay_csv: Path | None = None, loop: bool = False,
-           remote: str | None = None, remote_key: str | None = None):
+def run_ui(
+    config: Config,
+    config_path: Path | None,
+    host: str,
+    port: int,
+    replay_csv: Path | None = None,
+    loop: bool = False,
+    remote: str | None = None,
+    remote_key: str | None = None,
+):
     """remote: an ESP32 shaker's host, tuned over its API instead of running here"""
     from .cli import run_shaker
     from .remote import run_remote
@@ -488,11 +642,22 @@ def run_ui(config: Config, config_path: Path | None, host: str, port: int,
     async def start():
         nonlocal task
         if remote is not None:
-            task = asyncio.create_task(run_remote(config, remote, remote_key, on_start=panel.attach,
-                                                  replay_csv=replay_csv, loop=loop))
+            task = asyncio.create_task(
+                run_remote(
+                    config,
+                    remote,
+                    remote_key,
+                    on_start=panel.attach,
+                    replay_csv=replay_csv,
+                    loop=loop,
+                )
+            )
         else:
-            task = asyncio.create_task(run_shaker(config, on_start=panel.attach,
-                                                  replay_csv=replay_csv, loop=loop))
+            task = asyncio.create_task(
+                run_shaker(
+                    config, on_start=panel.attach, replay_csv=replay_csv, loop=loop
+                )
+            )
         task.add_done_callback(finished)
 
     async def stop():

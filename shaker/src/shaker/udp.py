@@ -30,7 +30,7 @@ class _Protocol(asyncio.DatagramProtocol):
 
 
 def parse_key(key: str) -> tuple[str, int | None, int | None]:
-    """"name[idx],precision,hz" → (name[idx], precision, hz)"""
+    """ "name[idx],precision,hz" → (name[idx], precision, hz)"""
     name, *opts = key.split(",")
     precision = int(opts[0]) if opts and opts[0] != "" else None
     rate = int(opts[1]) if len(opts) > 1 else None
@@ -86,7 +86,8 @@ class UDP:
         if self._transport is None:
             loop = asyncio.get_running_loop()
             self._transport, _ = await loop.create_datagram_endpoint(
-                lambda: _Protocol(self.on_packet), local_addr=("0.0.0.0", 0)
+                lambda: _Protocol(self.on_packet),
+                local_addr=("0.0.0.0", 0),
             )
 
     def send(self, msg: bytes):
@@ -127,8 +128,9 @@ class UDP:
     def get(self, key: str):
         return self._cache.get(key)
 
-    def subscription_packets(self, frequency: int | None = None,
-                             keys: list[str] | None = None) -> list[bytes]:
+    def subscription_packets(
+        self, frequency: int | None = None, keys: list[str] | None = None
+    ) -> list[bytes]:
         """RREF requests at each key's own rate, or at `frequency` for all;
         0 unsubscribes. `keys` limits them to those keys."""
         packets = []
@@ -144,11 +146,12 @@ class UDP:
             packets.append(rref_request(name, rate, index))
         return packets
 
-    async def _send_subscriptions(self, frequency: int | None = None,
-                                  keys: list[str] | None = None):
+    async def _send_subscriptions(
+        self, frequency: int | None = None, keys: list[str] | None = None
+    ):
         packets = self.subscription_packets(frequency, keys)
         for i in range(0, len(packets), BATCH):
-            for p in packets[i:i + BATCH]:
+            for p in packets[i : i + BATCH]:
                 self.send(p)
             await asyncio.sleep(BATCH_GAP_S)
 
@@ -203,7 +206,9 @@ class UDP:
                 last_sent = time.monotonic()
             elif online and due and (silent := self.silent_keys()):
                 if len(silent) != reported_silent:
-                    logger.info(f"Resubscribing {len(silent)} datarefs with no data yet")
+                    logger.info(
+                        f"Resubscribing {len(silent)} datarefs with no data yet"
+                    )
                     reported_silent = len(silent)
                 await self._send_subscriptions(keys=silent)
                 last_sent = time.monotonic()

@@ -20,7 +20,9 @@ class Dref:
     def keys(self) -> list[str]:
         if self.size is None:
             return [f"{self.name},{self.precision},{self.rate}"]
-        return [f"{self.name}[{i}],{self.precision},{self.rate}" for i in range(self.size)]
+        return [
+            f"{self.name}[{i}],{self.precision},{self.rate}" for i in range(self.size)
+        ]
 
 
 def name_of(key: str) -> str:
@@ -148,36 +150,70 @@ MECHANICAL = [
 ]
 
 # Everything --log captures
-ALL = MUTE + PHASE + SPEED + GROUND + ENGINES + HYDRAULICS + BRAKES + TURBULENCE + MECHANICAL
+ALL = (
+    MUTE
+    + PHASE
+    + SPEED
+    + GROUND
+    + ENGINES
+    + HYDRAULICS
+    + BRAKES
+    + TURBULENCE
+    + MECHANICAL
+)
 
 # Read by the C++ Sim; the rest of ALL is captured to pick between candidates
 USED = {
-    "sim/time/paused", "sim/time/is_in_replay", "sim/flightmodel2/misc/has_crashed",
+    "sim/time/paused",
+    "sim/time/is_in_replay",
+    "sim/flightmodel2/misc/has_crashed",
     "AirbusFBW/APPhase",
-    "sim/flightmodel2/position/groundspeed", "sim/flightmodel/position/indicated_airspeed",
+    "sim/flightmodel2/position/groundspeed",
+    "sim/flightmodel/position/indicated_airspeed",
     "sim/flightmodel/failures/onground_any",
     "sim/flightmodel/position/vh_ind_fpm",
     "sim/flightmodel2/gear/on_ground[0]",
-    f"{FMOD}/env/mlgroll", f"{FMOD}/env/lgthumping",
-    f"{FMOD}/eng/N1Array", f"{FMOD}/eng/SpoolUpArray",
-    f"{FMOD}/eng/StartT3", f"{FMOD}/eng/StartCombT3", f"{FMOD}/eng/FuelCOArray",
+    f"{FMOD}/env/mlgroll",
+    f"{FMOD}/env/lgthumping",
+    f"{FMOD}/eng/N1Array",
+    f"{FMOD}/eng/SpoolUpArray",
+    f"{FMOD}/eng/StartT3",
+    f"{FMOD}/eng/StartCombT3",
+    f"{FMOD}/eng/FuelCOArray",
     "AirbusFBW/ENGN2Speed",
-    "AirbusFBW/EngineReverserDeloymentArray", "AirbusFBW/ENGRevArray",
-    "sim/flightmodel/forces/g_axil", "AirbusFBW/APUN",
-    f"{FMOD}/sys/ptusound", f"{FMOD}/sys/ptuvol",
-    "AirbusFBW/TotLeftBrake", "AirbusFBW/TotRightBrake", "sim/flightmodel2/gear/tire_skid_ratio",
-    "sim/flightmodel/controls/parkbrake", "AirbusFBW/ParkBrake", f"{FMOD}/sys/brakefanvol",
-    "sim/flightmodel/forces/g_nrml", "sim/flightmodel/forces/wake_turbulence_effect",
+    "AirbusFBW/EngineReverserDeloymentArray",
+    "AirbusFBW/ENGRevArray",
+    "sim/flightmodel/forces/g_axil",
+    "AirbusFBW/APUN",
+    f"{FMOD}/sys/ptusound",
+    f"{FMOD}/sys/ptuvol",
+    "AirbusFBW/TotLeftBrake",
+    "AirbusFBW/TotRightBrake",
+    "sim/flightmodel2/gear/tire_skid_ratio",
+    "sim/flightmodel/controls/parkbrake",
+    "AirbusFBW/ParkBrake",
+    f"{FMOD}/sys/brakefanvol",
+    "sim/flightmodel/forces/g_nrml",
+    "sim/flightmodel/forces/wake_turbulence_effect",
     "AirbusFBW/SpoilerPositionArray[4]",
-    "sim/cockpit2/annunciators/stall_warning_ratio", f"{FMOD}/env/windvol",
-    "sim/flightmodel2/controls/flap1_deploy_ratio", "AirbusFBW/FlapLeverRatio",
+    "sim/cockpit2/annunciators/stall_warning_ratio",
+    f"{FMOD}/env/windvol",
+    "sim/flightmodel2/controls/flap1_deploy_ratio",
+    "AirbusFBW/FlapLeverRatio",
     "sim/flightmodel/position/Prad",
     f"{FMOD}/sys/lgextret",
-    "AirbusFBW/NoseGearInd", "AirbusFBW/LeftGearInd", "AirbusFBW/RightGearInd",
-    f"{FMOD}/env/lgrattle", f"{FMOD}/sys/flaprate", f"{FMOD}/sys/slatrate",
-    "anim/spoiler/1", "anim/spoiler/6",
+    "AirbusFBW/NoseGearInd",
+    "AirbusFBW/LeftGearInd",
+    "AirbusFBW/RightGearInd",
+    f"{FMOD}/env/lgrattle",
+    f"{FMOD}/sys/flaprate",
+    f"{FMOD}/sys/slatrate",
+    "anim/spoiler/1",
+    "anim/spoiler/6",
 }
 
 # What the running shaker subscribes to: a USED name takes every element,
 # "name[i]" just that one
-RUN_KEYS = [k for k in keys(ALL) if name_of(k) in USED or name_of(k).split("[", 1)[0] in USED]
+RUN_KEYS = [
+    k for k in keys(ALL) if name_of(k) in USED or name_of(k).split("[", 1)[0] in USED
+]
