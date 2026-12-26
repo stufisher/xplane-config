@@ -1,6 +1,6 @@
-from dataclasses import dataclass
 import os
 import sys
+from dataclasses import dataclass
 
 HOME = os.path.expanduser("~")
 

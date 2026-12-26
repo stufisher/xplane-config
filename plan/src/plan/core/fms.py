@@ -1,17 +1,26 @@
-from dataclasses import dataclass, field, fields, replace
 import io
 import logging
 import mmap
 import os
 import re
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import fields
+from dataclasses import replace
+from typing import Iterator
 from typing import Optional
 
 from airports.airport_data import get_airport_by_icao
 from nicegui import run
 
 from .apt import APT
-from .cifp import PROCEDURE_KINDS, Leg, leg_from_row, read_rows, runway_from_row
+from .cifp import PROCEDURE_KINDS
+from .cifp import Leg
+from .cifp import leg_from_row
+from .cifp import read_rows
+from .cifp import runway_from_row
 from .places import Places
+from .types import AirportRecord
 from .units import M_TO_FT
 from .xplane import XPlanePaths
 
@@ -100,11 +109,11 @@ class FMSPlan:
         """Built in memory from where the aircraft is, with no plan file"""
         return self.file_path.startswith(LOCAL_PREFIX)
 
-    async def load_procedures(self, cifp, apt: APT):
+    async def load_procedures(self, cifp: "CIFP", apt: APT):
         logger.info(f"Loading procedures for {self.ADEP} to {self.ADES}")
         self.failed_procedures = []
 
-        async def load(name, *args, **kwargs):
+        async def load(name: str, *args: str | None, **kwargs) -> Procedure | None:
             """The procedure, or None and noted as failed when it cannot be read"""
             try:
                 return await cifp.get_procedure(name, *args, **kwargs)
@@ -198,17 +207,22 @@ PLAN_KEYS = {field.name for field in fields(FMSPlan)}
 
 
 def find_rows(
-    path: str, ident: bytes, ident_column: int, min_columns: int, columns: tuple
-):
+    path: str,
+    ident: bytes,
+    ident_column: int,
+    min_columns: int,
+    columns: tuple[int, ...],
+) -> list[list[str]]:
     """Return the chosen columns of every row holding ident in ident_column.
 
     These files list every fix on earth, so they are scanned as bytes rather
     than decoded line by line.
     """
     rows = []
-    with open(path, "rb") as dat_file, mmap.mmap(
-        dat_file.fileno(), 0, access=mmap.ACCESS_READ
-    ) as dat:
+    with (
+        open(path, "rb") as dat_file,
+        mmap.mmap(dat_file.fileno(), 0, access=mmap.ACCESS_READ) as dat,
+    ):
         pos = dat.find(ident)
         while pos != -1:
             line_start = dat.rfind(b"\n", 0, pos) + 1
@@ -224,7 +238,7 @@ def find_rows(
 
 def get_waypoint(
     waypoint_and_type: list[str],
-    icao_code: str = None,
+    icao_code: str | None = None,
     fix_path: str = XPlanePaths().earth_fix,
     nav_path: str = XPlanePaths().earth_nav,
 ):
@@ -233,7 +247,7 @@ def get_waypoint(
     is_dme = int(waypoint_and_type[2])
     region = waypoint_and_type[3] if len(waypoint_and_type) > 3 else ""
 
-    def in_region(rows):
+    def in_region(rows: list[list[str]]) -> list[list[str]]:
         # Names repeat around the world, the ICAO region says which one is meant
         return [row for row in rows if not region or row[3] == region]
 
@@ -340,7 +354,9 @@ def parse_procedure(
     return transitions, runways, found_procedure_type, at_airport
 
 
-def select_transition(transitions: dict, plan_runway: str = None):
+def select_transition(
+    transitions: dict[str, list[Leg]], plan_runway: str | None = None
+) -> tuple[str | None, list[Leg]]:
     """Pick the legs flown from plan_runway, dropping the other runways' routes."""
     if plan_runway:
         for transition, legs in transitions.items():
@@ -393,7 +409,7 @@ class CIFP:
         """Threshold of a runway at an airport whose procedures have been read"""
         return self._runways_cache.get(icao_code, {}).get(runway_name)
 
-    async def get_waypoint(self, waypoint_and_type: str, icao_code: str = None):
+    async def get_waypoint(self, waypoint_and_type: str, icao_code: str | None = None):
         waypoint_and_type = waypoint_and_type.split(",")
         waypoint = waypoint_and_type[0]
         region = waypoint_and_type[3] if len(waypoint_and_type) > 3 else ""
@@ -415,10 +431,10 @@ class CIFP:
         self,
         procedure_name: str,
         icao_code: str,
-        plan_runway: str = None,
+        plan_runway: str | None = None,
         add_threshold: bool = True,
-        entry_fix: str = None,
-        transition: str = None,
+        entry_fix: str | None = None,
+        transition: str | None = None,
     ):
         """Legs of the procedure flown from plan_runway.
 
@@ -522,7 +538,7 @@ def airport_position(icao_code: str):
     return found[0]["latitude"], found[0]["longitude"]
 
 
-def decdeg2dms(dd):
+def decdeg2dms(dd: float) -> tuple[int, int, int]:
     negative = dd < 0
     dd = abs(dd)
     minutes, seconds = divmod(dd * 3600, 60)
@@ -537,7 +553,7 @@ def decdeg2dms(dd):
     return (int(degrees), int(minutes), round(seconds))
 
 
-def latlon_to_fms(lat: float, lon: float):
+def latlon_to_fms(lat: float, lon: float) -> str:
     lat_dms = decdeg2dms(lat)
     lon_dms = decdeg2dms(lon)
 
@@ -546,7 +562,7 @@ def latlon_to_fms(lat: float, lon: float):
 
 class FMS:
     def __init__(
-        self, apt: APT, paths: XPlanePaths = XPlanePaths(), places: Places = None
+        self, apt: APT, paths: XPlanePaths = XPlanePaths(), places: Places | None = None
     ):
         self._apt = apt
         self._places = places or Places()
@@ -559,7 +575,7 @@ class FMS:
         with open(file_path) as file:
             return self._parse_lines(file, file_path)
 
-    def _parse_lines(self, file, file_path: str):
+    def _parse_lines(self, file: Iterator[str], file_path: str) -> FMSPlan:
         """Plan from the lines of a .fms file"""
         fms = {"waypoints": [], "file_path": file_path}
         in_waypoints = False
@@ -596,7 +612,7 @@ class FMS:
         fms["destination_board"] = self._board(fms["ADES"], destination)
         return FMSPlan(**fms)
 
-    def _board(self, icao_code: str, airport: dict):
+    def _board(self, icao_code: str, airport: AirportRecord) -> str:
         """OpenFlights city and IATA code, else the airports-py airport name"""
         place = self._places.lookup(icao_code)
         if not place.city:
@@ -643,7 +659,7 @@ class FMS:
         await plan.load_procedures(self._cifp, self._apt)
         return plan
 
-    async def with_fields(self, plan: FMSPlan, **fields):
+    async def with_fields(self, plan: FMSPlan, **fields: str | None) -> FMSPlan:
         """A copy of plan with other departure or arrival fields (DEPRWY, SID,
         DESRWY, STAR, APP...) and their procedures loaded afresh; the plan
         file is untouched"""
@@ -651,7 +667,9 @@ class FMS:
         if fields.keys() & {"DEPRWY", "SID", "SIDTRANS"}:
             reset.update(sid_proc=None, DEPRWY_LENGTH=None)
         if fields.keys() & {"DESRWY", "STAR", "STARTRANS", "APP", "APPTRANS"}:
-            reset.update(star_proc=None, app_proc=None, visual_threshold=None, DESRWY_LENGTH=None)
+            reset.update(
+                star_proc=None, app_proc=None, visual_threshold=None, DESRWY_LENGTH=None
+            )
         variant = replace(plan, **fields, **reset)
         await variant.load_procedures(self._cifp, self._apt)
         return variant

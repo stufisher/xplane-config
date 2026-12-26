@@ -16,6 +16,9 @@ dependencies = [
   "websockets"
 ]
 
+[project.optional-dependencies]
+dev = ["ruff>=0.16.0"]
+
 [project.scripts]
 plan-ui = "plan.ui:main"
 plan-gen = "plan.planner.generate:main"
@@ -23,3 +26,28 @@ plan-gen = "plan.planner.generate:main"
 [tool.setuptools.package-data]
 "*" = ["*.css", "*.js", "*.yaml"]
 plan = ["assets/*.ttf", "assets/icon/*.png", "touchdown/viewer/*.html", "touchdown/viewer/THREE_LICENSE"]
+
+[tool.ruff]
+line-length = 88
+# The code uses 3.12's f-string syntax
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", # pycodestyle errors
+    "F", # pyflakes
+    "I", # isort
+    "S", # flake8-bandit
+]
+ignore = [
+    "E501", # line too long
+]
+
+[tool.ruff.lint.per-file-ignores]
+"src/plan/log/store.py" = [
+    "S608", # queries are built from the module's own names, values are parameters
+]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+known-first-party = ["plan"]

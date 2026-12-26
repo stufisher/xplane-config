@@ -1,17 +1,46 @@
+import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
-import logging
 from types import SimpleNamespace
+from typing import Any
+from typing import Awaitable
+from typing import Callable
+from typing import Sequence
 
-from nicegui import run, ui
+from metar.Metar import Metar
+from nicegui import events
+from nicegui import run
+from nicegui import ui
 
-from ..route.divert import Brake, RunwayEnd, Speeds, landing, landing_distances_ft, runway_ends
-from .enroute import enroute_hazard, enroute_text, enroute_wind, route_points
-from .generate import Generator, block_minutes, runway_score
 from ..core.cifp import with_transition
+from ..core.fms import FMSPlan
+from ..core.grib import Winds
+from ..core.types import LatLon
+from ..core.types import MetarLookup
+from ..core.weather import Challenge
+from ..core.weather import Wind
+from ..core.weather import challenge
+from ..core.weather import is_wet
+from ..core.weather import metar_temp
+from ..core.weather import metar_wind
+from ..core.weather import wind_components
 from ..map.route_map import RouteMap
+from ..route.divert import Brake
+from ..route.divert import RunwayEnd
+from ..route.divert import Speeds
+from ..route.divert import landing
+from ..route.divert import landing_distances_ft
+from ..route.divert import runway_ends
 from ..takeoff.airframe import a20n
-from ..core.weather import challenge, is_wet, metar_temp, metar_wind, wind_components
+from .enroute import enroute_hazard
+from .enroute import enroute_text
+from .enroute import enroute_wind
+from .enroute import route_points
+from .generate import ApproachClass
+from .generate import Generator
+from .generate import RunwayChange
+from .generate import block_minutes
+from .generate import runway_score
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +55,7 @@ def hours_minutes(minutes: float) -> str:
     return f"{int(minutes) // 60}:{int(minutes) % 60:02d}"
 
 
-def weather_text(wx) -> str:
+def weather_text(wx: Challenge) -> str:
     return wx.summary
 
 
@@ -44,19 +73,25 @@ def severity_colour(score: int) -> str:
 
 
 # Approach tiers 1 (CAT II/III ILS) to 5 (flown by hand), green to red
-APPROACH_COLOURS = {1: "#4caf50", 2: "#8bc34a", 3: "#ffc107", 4: "#ff9800", 5: "#f44336"}
+APPROACH_COLOURS = {
+    1: "#4caf50",
+    2: "#8bc34a",
+    3: "#ffc107",
+    4: "#ff9800",
+    5: "#f44336",
+}
 
 
 def approach_colour(tier: int) -> str:
     return APPROACH_COLOURS[tier]
 
 
-def approach_text(name, cls) -> str:
+def approach_text(name: str | None, cls: ApproachClass) -> str:
     """e.g. "I26 ILS CAT I", or "Visual" when there is no approach"""
     return f"{name} {cls.kind}" if name else cls.kind
 
 
-def runway_wind(heading_true, wind) -> str:
+def runway_wind(heading_true: float, wind: Wind | None) -> str:
     """Head or tailwind and crosswind on a runway's true heading, e.g.
     "head 10kt, cross 12kt"; wind is (direction or None when variable, speed
     kt) or None"""
@@ -71,7 +106,7 @@ def runway_wind(heading_true, wind) -> str:
     return text + (f", cross {cross:.0f}kt" if cross >= 1 else "")
 
 
-def approach_tip(generator, icao, wind=None) -> str:
+def approach_tip(generator: Generator, icao: str, wind: Wind | None = None) -> str:
     """One line per runway at icao: its wind and every approach to it, e.g.
     "RW26 · head 15kt: R26-E RNAV, L26 LOC" """
     lines = []
@@ -79,7 +114,8 @@ def approach_tip(generator, icao, wind=None) -> str:
         on_runway = runway_wind(generator.runway_heading(icao, runway), wind)
         label = f"{runway} · {on_runway}" if on_runway else runway
         lines.append(
-            f"{label}: " + ", ".join(approach_text(name, cls) for name, cls in approaches)
+            f"{label}: "
+            + ", ".join(approach_text(name, cls) for name, cls in approaches)
         )
     return "\n".join(lines)
 
@@ -97,9 +133,9 @@ class PlannedLanding:
     speeds: Speeds
     brake: Brake
     # Autobrake mode -> landing distance with the margin, ft
-    distances_ft: dict
+    distances_ft: dict[str, float]
     # (direction or None when variable, kt), None when calm or unknown
-    wind: tuple | None
+    wind: Wind | None
     wet: bool
     oat_c: float | None
 
@@ -119,7 +155,13 @@ def landing_text(planned: PlannedLanding) -> tuple[str, str]:
 
 
 def planned_landing(
-    generator, icao, runway, metar, weight_kg, conf="FULL", vls=None
+    generator: Generator,
+    icao: str,
+    runway: str,
+    metar: Metar | None,
+    weight_kg: float,
+    conf: str = "FULL",
+    vls: float | None = None,
 ) -> PlannedLanding | None:
     """Landing on the planned runway (RW27L) in the METAR's weather, None when
     the sim's apt.dat lacks it"""
@@ -144,7 +186,9 @@ def planned_landing(
 CHANGE_COLOUR = "#f44336"
 
 
-def runway_change_text(generator, plan, change, wind) -> str:
+def runway_change_text(
+    generator: Generator, plan: FMSPlan, change: RunwayChange, wind: Wind | None
+) -> str:
     """Why the runway should change and the STAR, approach and runway proposed"""
     if change.star:
         star = with_transition(change.star, change.star_trans)
@@ -160,7 +204,7 @@ def runway_change_text(generator, plan, change, wind) -> str:
     return "\n".join(lines)
 
 
-def wind_tip(generator, icao, wind=None) -> str:
+def wind_tip(generator: Generator, icao: str, wind: Wind | None = None) -> str:
     """One line per runway at icao with its wind, e.g. "RW26 · head 15kt, cross 3kt" """
     lines = []
     for runway in generator.runway_approaches(icao):
@@ -169,7 +213,7 @@ def wind_tip(generator, icao, wind=None) -> str:
     return "\n".join(lines)
 
 
-def with_approach(score, approach_score):
+def with_approach(score: int, approach_score: int) -> int:
     """Add the approach to a score; unknown (-1) stays so only with an ILS CAT II/III"""
     if score < 0:
         return approach_score if approach_score > 0 else -1
@@ -183,10 +227,10 @@ def colour_weather_cells(table: ui.table, *names: str, wrap: bool = True):
     for name in names:
         table.add_slot(
             f"body-cell-{name}",
-            f'''<q-td :props="props">
+            f"""<q-td :props="props">
                 <span :style="{{color: props.row.{name}_colour}}"
                       :title="props.row.{name}_tip" style="white-space: {white_space}">{{{{ props.value }}}}</span>
-            </q-td>''',
+            </q-td>""",
         )
 
 
@@ -197,7 +241,7 @@ def airport_runway_cells(table: ui.table, *names: str):
     for name in names:
         table.add_slot(
             f"body-cell-{name}",
-            f'''<q-td :props="props">
+            f"""<q-td :props="props">
                 <div>{{{{ props.value }}}}</div>
                 <div class="text-weight-bold" style="display: inline-block"
                      :style="{{color: props.row.{name}_runway_colour}}">
@@ -207,11 +251,11 @@ def airport_runway_cells(table: ui.table, *names: str):
                         {{{{ props.row.{name}_tip }}}}
                     </q-tooltip>
                 </div>
-            </q-td>''',
+            </q-td>""",
         )
 
 
-def combined_score(weather, lengths):
+def combined_score(weather: Sequence[Challenge], lengths: Sequence[int | None]) -> int:
     """Weather plus short runways; -1 when no weather is known at all."""
     known = [wx.score for wx in weather if wx.score >= 0]
     if not known:
@@ -220,7 +264,7 @@ def combined_score(weather, lengths):
 
 
 @contextmanager
-def busy(*elements):
+def busy(*elements: ui.element):
     """Spinner on buttons and a progress bar on tables while work runs"""
     for element in elements:
         element.props("loading")
@@ -231,7 +275,7 @@ def busy(*elements):
             element.props(remove="loading")
 
 
-def sort_rows(rows, hardest_first):
+def sort_rows(rows: list[dict[str, Any]], hardest_first: bool) -> list[dict[str, Any]]:
     if hardest_first:
         return sorted(rows, key=lambda r: (-r["score"], r["minutes"]))
     return sorted(rows, key=lambda r: r["minutes"])
@@ -244,15 +288,15 @@ class PlannerDialog:
     def __init__(
         self,
         generator: Generator,
-        plans,
-        load_plan,
-        preview_plan,
-        location,
-        metar,
-        winds,
-        stations,
-        on_select,
-        on_generated,
+        plans: Callable[[], list[FMSPlan]],
+        load_plan: Callable[[str], Awaitable[FMSPlan | None]],
+        preview_plan: Callable[[str], Awaitable[FMSPlan]],
+        location: Callable[[], LatLon | None],
+        metar: MetarLookup,
+        winds: Callable[[], Winds | None],
+        stations: Callable[[], dict[str, LatLon]],
+        on_select: Callable[[str], None],
+        on_generated: Callable[[str], None],
     ):
         """plans() lists the FMSPlan objects, load_plan(path) awaits one with
         its procedures, preview_plan(text) awaits one from unsaved .fms text,
@@ -281,8 +325,11 @@ class PlannerDialog:
         self._destination = None
 
         # Scrolls rather than clipping when the app window is short
-        with ui.dialog() as self._dialog, ui.card().style(
-            "width: 1080px; max-width: 95vw; max-height: 95vh; overflow-y: auto"
+        with (
+            ui.dialog() as self._dialog,
+            ui.card().style(
+                "width: 1080px; max-width: 95vw; max-height: 95vh; overflow-y: auto"
+            ),
         ):
             with ui.row().classes("w-full items-center no-wrap"):
                 with ui.tabs().classes("flex-1") as tabs:
@@ -319,8 +366,12 @@ class PlannerDialog:
             )
             # Departure ICAO the list is limited to, None for every plan
             self._plans_from = None
-            self._plans_here = ui.button(icon="my_location", on_click=self._plans_from_here)
-            self._plans_here.tooltip("Plans departing from the airport nearest the aircraft")
+            self._plans_here = ui.button(
+                icon="my_location", on_click=self._plans_from_here
+            )
+            self._plans_here.tooltip(
+                "Plans departing from the airport nearest the aircraft"
+            )
         # Filled as the plans are read and judged
         self._plans_progress = ui.linear_progress(value=0, show_value=False).classes(
             "w-full"
@@ -334,43 +385,94 @@ class PlannerDialog:
             self._plans_map.leaflet.style(f"width: {MAP_WIDTH}; height: 320px")
 
     def _build_plans_table(self):
-        self._plans_table = ui.table(
-            columns=[
-                {"name": "dep", "label": "From", "field": "dep", "align": "left",
-                 "style": "white-space: pre-line",
-                 "sortable": True},
-                {"name": "arr", "label": "To", "field": "arr", "align": "left",
-                 "style": "white-space: pre-line",
-                 "sortable": True},
-                {"name": "nm", "label": "nm", "field": "nm", "sortable": True},
-                {"name": "time", "label": "Block", "field": "time", "sortable": True},
-                {"name": "dep_wx", "label": "Dep weather", "field": "dep_wx",
-                 "align": "left"},
-                {"name": "arr_wx", "label": "Arr weather", "field": "arr_wx",
-                 "align": "left"},
-                {"name": "enroute", "label": "Enroute", "field": "enroute",
-                 "align": "left"},
-                {"name": "app", "label": "Approach", "field": "app", "align": "left",
-                 "sortable": True},
-                {"name": "dep_rwy", "label": "Dep rwy ft", "field": "dep_rwy",
-                 "sortable": True},
-                {"name": "arr_rwy", "label": "Arr rwy ft", "field": "arr_rwy",
-                 "sortable": True},
-                {"name": "brake", "label": "Autobrake", "field": "brake",
-                 "align": "left"},
-            ],
-            rows=[],
-            row_key="path",
-            selection="single",
-            on_select=self._select_plan,
-        ).props("dense virtual-scroll").classes("flex-1 min-w-0").style("height: 320px")
+        self._plans_table = (
+            ui.table(
+                columns=[
+                    {
+                        "name": "dep",
+                        "label": "From",
+                        "field": "dep",
+                        "align": "left",
+                        "style": "white-space: pre-line",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "arr",
+                        "label": "To",
+                        "field": "arr",
+                        "align": "left",
+                        "style": "white-space: pre-line",
+                        "sortable": True,
+                    },
+                    {"name": "nm", "label": "nm", "field": "nm", "sortable": True},
+                    {
+                        "name": "time",
+                        "label": "Block",
+                        "field": "time",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "dep_wx",
+                        "label": "Dep weather",
+                        "field": "dep_wx",
+                        "align": "left",
+                    },
+                    {
+                        "name": "arr_wx",
+                        "label": "Arr weather",
+                        "field": "arr_wx",
+                        "align": "left",
+                    },
+                    {
+                        "name": "enroute",
+                        "label": "Enroute",
+                        "field": "enroute",
+                        "align": "left",
+                    },
+                    {
+                        "name": "app",
+                        "label": "Approach",
+                        "field": "app",
+                        "align": "left",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "dep_rwy",
+                        "label": "Dep rwy ft",
+                        "field": "dep_rwy",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "arr_rwy",
+                        "label": "Arr rwy ft",
+                        "field": "arr_rwy",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "brake",
+                        "label": "Autobrake",
+                        "field": "brake",
+                        "align": "left",
+                    },
+                ],
+                rows=[],
+                row_key="path",
+                selection="single",
+                on_select=self._select_plan,
+            )
+            .props("dense virtual-scroll")
+            .classes("flex-1 min-w-0")
+            .style("height: 320px")
+        )
         colour_weather_cells(self._plans_table, "dep_wx", "arr_wx", "app", "brake")
         airport_runway_cells(self._plans_table, "dep", "arr")
         colour_weather_cells(self._plans_table, "enroute", wrap=False)
         # Clicking a row shows its route on the map; the checkbox loads it
         self._plans_table.on("row-click", self._preview_plan)
 
-    def _plan_row(self, plan, winds, stations):
+    def _plan_row(
+        self, plan: FMSPlan, winds: Winds | None, stations: dict[str, LatLon]
+    ) -> dict[str, Any]:
         """Table row for an existing plan, judged on its planned runways and
         the weather along its route."""
         lengths, weather = [], []
@@ -400,7 +502,11 @@ class PlannerDialog:
         # Landing at the maximum landing weight, the most it can be
         planned = (
             planned_landing(
-                self._generator, plan.ADES, plan.DESRWY, self._metar(plan.ADES), a20n.mlw
+                self._generator,
+                plan.ADES,
+                plan.DESRWY,
+                self._metar(plan.ADES),
+                a20n.mlw,
             )
             if plan.DESRWY
             else None
@@ -457,7 +563,7 @@ class PlannerDialog:
         }
 
     @staticmethod
-    def _route_score(ends_score, enroute_score):
+    def _route_score(ends_score: int, enroute_score: int) -> int:
         """Ends plus enroute; a hazard on the route counts without end weather"""
         if ends_score < 0:
             return enroute_score if enroute_score > 0 else -1
@@ -468,7 +574,7 @@ class PlannerDialog:
             # Reading the plan folder and the weather is slow, keep it off the UI
             return self._plans(), self._winds(), self._stations()
 
-        def progress(done, total, text):
+        def progress(done: int, total: int, text: str):
             self._plans_progress.set_value(done / total if total else 0)
             self._plans_progress_label.set_text(text)
 
@@ -534,13 +640,13 @@ class PlannerDialog:
             self._plans_here.props(remove="color")
         self._show_plans()
 
-    async def _preview_plan(self, e):
+    async def _preview_plan(self, e: events.GenericEventArguments):
         path = e.args[1]["path"]
         plan = await self._load_plan(path)
         if plan:
             self._plans_map.show(plan.segments)
 
-    def _select_plan(self, e):
+    def _select_plan(self, e: events.TableSelectionEventArguments):
         if not e.selection:
             return
         self._dialog.close()
@@ -613,27 +719,62 @@ class PlannerDialog:
         self._summary = ui.label().classes("text-sm")
 
     def _build_destinations_table(self):
-        self._table = ui.table(
-            columns=[
-                {"name": "iata", "label": "IATA", "field": "iata", "align": "left",
-                 "sortable": True},
-                {"name": "city", "label": "City", "field": "city", "align": "left",
-                 "sortable": True},
-                {"name": "icao", "label": "ICAO", "field": "icao", "align": "left",
-                 "sortable": True},
-                {"name": "nm", "label": "nm", "field": "nm", "sortable": True},
-                {"name": "time", "label": "Block", "field": "time", "sortable": True},
-                {"name": "rwy", "label": "Rwy ft", "field": "rwy", "sortable": True},
-                {"name": "wx", "label": "Weather", "field": "wx", "align": "left"},
-                {"name": "app", "label": "Approach", "field": "app", "align": "left",
-                 "sortable": True},
-                {"name": "known", "label": "Plans", "field": "known"},
-            ],
-            rows=[],
-            row_key="icao",
-            selection="single",
-            on_select=self._select_destination,
-        ).props("dense virtual-scroll").classes("w-full").style("height: 200px")
+        self._table = (
+            ui.table(
+                columns=[
+                    {
+                        "name": "iata",
+                        "label": "IATA",
+                        "field": "iata",
+                        "align": "left",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "city",
+                        "label": "City",
+                        "field": "city",
+                        "align": "left",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "icao",
+                        "label": "ICAO",
+                        "field": "icao",
+                        "align": "left",
+                        "sortable": True,
+                    },
+                    {"name": "nm", "label": "nm", "field": "nm", "sortable": True},
+                    {
+                        "name": "time",
+                        "label": "Block",
+                        "field": "time",
+                        "sortable": True,
+                    },
+                    {
+                        "name": "rwy",
+                        "label": "Rwy ft",
+                        "field": "rwy",
+                        "sortable": True,
+                    },
+                    {"name": "wx", "label": "Weather", "field": "wx", "align": "left"},
+                    {
+                        "name": "app",
+                        "label": "Approach",
+                        "field": "app",
+                        "align": "left",
+                        "sortable": True,
+                    },
+                    {"name": "known", "label": "Plans", "field": "known"},
+                ],
+                rows=[],
+                row_key="icao",
+                selection="single",
+                on_select=self._select_destination,
+            )
+            .props("dense virtual-scroll")
+            .classes("w-full")
+            .style("height: 200px")
+        )
         colour_weather_cells(self._table, "wx", "app")
 
     def _build_plan_options(self):
@@ -687,7 +828,10 @@ class PlannerDialog:
 
     async def _filter_changed(self):
         # Major limits destinations only, any airport can be departed from
-        for select, major in ((self._departure, False), (self._arrival, self._major.value)):
+        for select, major in (
+            (self._departure, False),
+            (self._arrival, self._major.value),
+        ):
             choices = self._generator.airport_choices(
                 self._scheduled_only.value, small=self._small.value, major=major
             )
@@ -722,12 +866,14 @@ class PlannerDialog:
             f"Block time {hours_minutes(value['min'])} - {hours_minutes(value['max'])}"
         )
 
-    def _challenge(self, icao):
+    def _challenge(self, icao: str):
         """Weather challenge, longest runway length, the planned approach and
         what each runway offers, for a destination."""
         runways = self._generator.runways(icao)
         metar = self._metar(icao)
-        wx = challenge(metar, [self._generator.runway_heading(icao, rw) for rw in runways])
+        wx = challenge(
+            metar, [self._generator.runway_heading(icao, rw) for rw in runways]
+        )
         planned = self._generator.planned_approach(icao, metar_wind(metar))
         others = approach_tip(self._generator, icao, metar_wind(metar))
         return wx, self._generator.longest_runway_ft(icao), planned, others
@@ -799,7 +945,9 @@ class PlannerDialog:
             self._table.update()
             await self._select_destination(SimpleNamespace(selection=[self._rows[0]]))
 
-    async def _select_destination(self, e):
+    async def _select_destination(
+        self, e: events.TableSelectionEventArguments | SimpleNamespace
+    ):
         selected = e.selection[0]["icao"] if e.selection else None
         self._destination = selected
         self._clear_generated()
@@ -847,7 +995,9 @@ class PlannerDialog:
         # The first approach is the preferred one, which Auto also picks
         options = {AUTO: AUTO}
         for name in approaches:
-            options[name] = f"{name} – {self._generator.approach_class(icao, name).kind}"
+            options[name] = (
+                f"{name} – {self._generator.approach_class(icao, name).kind}"
+            )
         self._approach.set_options(options, value=AUTO)
 
     async def _generate(self):
@@ -896,7 +1046,7 @@ class PlannerDialog:
         self._save_button.enable()
 
     @staticmethod
-    async def _confirm_overwrite(name):
+    async def _confirm_overwrite(name: str) -> bool:
         """True when the user chooses to replace the existing plan"""
         with ui.dialog() as dialog, ui.card():
             ui.label(f"{name}.fms already exists")

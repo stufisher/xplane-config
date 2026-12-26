@@ -7,8 +7,10 @@ from ..core.plan import Plan
 from ..takeoff.airframe import a20n
 from ..ui.style import NOTE_COLOUR
 from ..ui.widgets import disable
-from .model import FuelPlan, layout
-from .svg import WIDTH as TANKS_WIDTH, tanks_svg
+from .model import FuelPlan
+from .model import layout
+from .svg import WIDTH as TANKS_WIDTH
+from .svg import tanks_svg
 
 if TYPE_CHECKING:
     from .panel import FuelPanel
@@ -41,9 +43,14 @@ class FuelDialog:
         # set while the block is copied into the target, so it isn't taken
         # as typed
         state = {
-            "tanks": None, "contents": None, "drawn": None, "target": None, "following": False
+            "tanks": None,
+            "contents": None,
+            "drawn": None,
+            "target": None,
+            "following": False,
         }
-        def tonnes(value, minutes=None) -> str:
+
+        def tonnes(value: float | None, minutes: float | None = None) -> str:
             text = "-" if value is None else f"{value:.2f} t"
             if value is not None and minutes is not None:
                 text += f" ({int(minutes // 60)}:{int(minutes % 60):02d})"
@@ -75,8 +82,14 @@ class FuelDialog:
                 zfw_value: "ZFW -" if zfw is None else f"ZFW {zfw / 1000:.2f} t",
                 trip_value: tonnes(plan and plan.trip, plan and plan.trip_min),
                 reserve_value: tonnes(plan and plan.route_reserve),
-                alternate_value: tonnes(plan and plan.alternate, plan and plan.alternate_min)
-                + (f" · {self._panel.alternate().icao}" if self._panel.alternate() else ""),
+                alternate_value: tonnes(
+                    plan and plan.alternate, plan and plan.alternate_min
+                )
+                + (
+                    f" · {self._panel.alternate().icao}"
+                    if self._panel.alternate()
+                    else ""
+                ),
                 final_value: tonnes(plan and plan.final),
                 block_value: tonnes(plan and plan.block),
             }
@@ -120,18 +133,23 @@ class FuelDialog:
             tanks_total.set_text(f"{total:,.0f}/{capacity:,.0f} kg")
             state["drawn"] = contents
 
-        def tanks_differ(wanted, contents) -> bool:
+        def tanks_differ(wanted: dict[int, float], contents: list[float]) -> bool:
             """The total FUEL_TOLERANCE_KG or more from what the tanks hold,
             or any tank TANK_TOLERANCE_KG or more from its own"""
             held = {i: contents[i] if i < len(contents) else 0 for i in wanted}
             if abs(sum(wanted.values()) - sum(held.values())) >= FUEL_TOLERANCE_KG:
                 return True
-            return any(abs(kg - held[i]) >= TANK_TOLERANCE_KG for i, kg in wanted.items())
+            return any(
+                abs(kg - held[i]) >= TANK_TOLERANCE_KG for i, kg in wanted.items()
+            )
 
-        def update_cg(wanted):
+        def update_cg(wanted: dict[int, float] | None):
             """ZFWCG and the CG, with the estimated CG after loading wanted,
             amber off the takeoff trim chart"""
-            percent = lambda v: "-" if v is None else f"{v:.1f}%"
+
+            def percent(v: float | None) -> str:
+                return "-" if v is None else f"{v:.1f}%"
+
             cg = self._plan.loading.cg_mac
             text = f"ZFWCG {percent(self._plan.loading.zfwcg_mac)}\nCG {percent(cg)}"
             after = None
@@ -234,7 +252,12 @@ class FuelDialog:
                 round(fwd_cargo.value),
                 round(aft_cargo.value),
             )
-            held = (round(current[0]), round(current[1], 2), round(current[2]), round(current[3]))
+            held = (
+                round(current[0]),
+                round(current[1], 2),
+                round(current[2]),
+                round(current[3]),
+            )
             if wanted != held and self._plan.on_ground:
                 board_button.enable()
             else:
@@ -266,7 +289,9 @@ class FuelDialog:
                     # What was boarded, so Board turns off until it changes
                     state["payload"] = boarded
                 else:
-                    ui.notify("Payload can only be loaded on the ground", type="warning")
+                    ui.notify(
+                        "Payload can only be loaded on the ground", type="warning"
+                    )
                 update_board()
             update_controls()
             self._panel.update()
@@ -285,7 +310,10 @@ class FuelDialog:
                 await refresh()
             self._panel.update()
 
-        with ui.dialog() as dialog, ui.card().classes("text-sm").style("max-width: 820px"):
+        with (
+            ui.dialog() as dialog,
+            ui.card().classes("text-sm").style("max-width: 820px"),
+        ):
             ui.label("Fuel").classes("text-h6")
             # Passengers across the top, spread from the front (0) to the back (1)
             with ui.row().classes("w-full items-center no-wrap gap-2"):
@@ -329,16 +357,20 @@ class FuelDialog:
                         "gap-x-6 gap-y-0 items-center"
                     ):
 
-                        def figure(name, bold=False):
+                        def figure(name: str, bold: bool = False):
                             weight = " font-bold" if bold else ""
                             ui.label(name).classes(weight)
                             return ui.label("-").classes("text-right" + weight)
 
-                        def entry(name, value):
+                        def entry(name: str, value: float):
                             ui.label(name)
                             return (
                                 ui.number(
-                                    value=value, min=0, step=0.1, suffix="t", format="%.2f",
+                                    value=value,
+                                    min=0,
+                                    step=0.1,
+                                    suffix="t",
+                                    format="%.2f",
                                     on_change=plan_input_changed,
                                 )
                                 .props("dense borderless input-class=text-right")
@@ -380,17 +412,26 @@ class FuelDialog:
                     )
                     tanks_total.tooltip("Fuel on board / the tanks' capacity")
                     # Built by tanks_svg from numbers and escaped text only
-                    diagram = ui.html("", sanitize=False).style(f"width: {TANKS_WIDTH}px")
+                    diagram = ui.html("", sanitize=False).style(
+                        f"width: {TANKS_WIDTH}px"
+                    )
                     diagram.set_visibility(False)
                     no_tanks = ui.label("The tanks need the sim")
                     note = ui.label("").style(f"color: {NOTE_COLOUR}")
                     note.set_visibility(False)
             # Loading, then Close
             with ui.row().classes("w-full items-center justify-end gap-2"):
-                target = ui.number(
-                    min=0, step=0.1, suffix="t", format="%.1f",
-                    on_change=target_changed,
-                ).props("dense hide-bottom-space").classes("w-24")
+                target = (
+                    ui.number(
+                        min=0,
+                        step=0.1,
+                        suffix="t",
+                        format="%.1f",
+                        on_change=target_changed,
+                    )
+                    .props("dense hide-bottom-space")
+                    .classes("w-24")
+                )
                 target.tooltip("Target fuel: the block until changed")
                 apply_button = ui.button("Load", on_click=apply)
                 ui.button("Reset", on_click=reset).props("flat")

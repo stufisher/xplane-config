@@ -71,7 +71,11 @@ SHOTS = {
         ("flight_log", "icon:menu_book", "log"),
         # Several openers are clicked in turn: the flight log, then its
         # Landings card or the first flight's replay button
-        ("landings", ("icon:menu_book", f"css:{LANDINGS_CARD}"), ".q-dialog .nicegui-echart canvas"),
+        (
+            "landings",
+            ("icon:menu_book", f"css:{LANDINGS_CARD}"),
+            ".q-dialog .nicegui-echart canvas",
+        ),
         ("replay", ("icon:menu_book", "icon:3d_rotation"), "replay"),
     ],
     "descent": [
@@ -178,7 +182,7 @@ def start_server(xplane_dir, at, storage):
         env["PLAN_OFFLINE_AT"] = at
     code = "from plan.ui.app import main; main(show=False)"
     # Own process group, so its worker processes are stopped with it
-    server = subprocess.Popen(
+    server = subprocess.Popen(  # noqa: S603 - this script's own code
         [sys.executable, "-c", code, *args], env=env, start_new_session=True
     )
     for _ in range(120):
@@ -205,9 +209,11 @@ def stop_server(server):
 
 def icon_button(page, icon):
     """Quasar renders a button's icon as its ligature text"""
-    return page.locator("button").filter(
-        has=page.locator("i.q-icon", has_text=re.compile(f"^{icon}$"))
-    ).first
+    return (
+        page.locator("button")
+        .filter(has=page.locator("i.q-icon", has_text=re.compile(f"^{icon}$")))
+        .first
+    )
 
 
 def select_plan(page, run):
@@ -321,7 +327,9 @@ def wait_for_plans(page):
     # load the plan and close the popup
     row = rows.nth(min(PLANNER_ROW, rows.count() - 1))
     cells = row.locator("td")
-    route = f"{cells.nth(1).inner_text()} to {cells.nth(2).inner_text()}".replace("\n", " ")
+    route = f"{cells.nth(1).inner_text()} to {cells.nth(2).inner_text()}".replace(
+        "\n", " "
+    )
     log(f"planner: previewing {route}")
     cells.nth(2).click()
     wait_for_line(page, ".q-dialog .leaflet-container")
@@ -335,7 +343,9 @@ def wait_for_divert(page):
     Quasar marks a table still loading with q-table--loading"""
     rows = page.locator(".q-dialog .q-table").first.locator(DATA_ROWS)
     loading = page.locator(".q-dialog .q-table--loading")
-    positions = page.locator(".q-dialog").get_by_text("Reading the sim's airport positions")
+    positions = page.locator(".q-dialog").get_by_text(
+        "Reading the sim's airport positions"
+    )
     deadline = time.monotonic() + DIVERT_TIMEOUT_S
     logged = False
     while not rows.count() or loading.count():
@@ -363,7 +373,7 @@ def wait_for_chart_drawn(page):
     spinner = page.locator(".q-dialog .q-spinner")
     try:
         spinner.first.wait_for(state="visible", timeout=5000)
-    except Exception:
+    except Exception:  # noqa: S110 - it may never show
         pass
     spinner.first.wait_for(state="hidden", timeout=READY_TIMEOUT_S * 1000)
 
@@ -389,7 +399,9 @@ def wait_for_log(page):
     there are none"""
     dialog = page.locator(".q-dialog")
     dialog.get_by_text("Flight log").first.wait_for(timeout=READY_TIMEOUT_S * 1000)
-    log(f"flight_log: {dialog.locator('.q-list .q-item:not(.q-item--header)').count()} flights shown")
+    log(
+        f"flight_log: {dialog.locator('.q-list .q-item:not(.q-item--header)').count()} flights shown"
+    )
 
 
 def wait_for_review(page):
@@ -406,7 +418,9 @@ def wait_for_review(page):
         deadline = time.monotonic() + READY_TIMEOUT_S
         while loading.count():
             if time.monotonic() > deadline:
-                raise TimeoutError(f"overview map tiles not loaded after {READY_TIMEOUT_S} s")
+                raise TimeoutError(
+                    f"overview map tiles not loaded after {READY_TIMEOUT_S} s"
+                )
             time.sleep(0.5)
         # Tiles fade in once loaded
         time.sleep(1)
@@ -484,7 +498,9 @@ def shoot_runways(page, out):
             # Let the popup's transition and drawing finish
             time.sleep(2)
         cards.append(Image.open(io.BytesIO(card.screenshot())).convert("RGB"))
-        colours.append(_rgb(card.evaluate("(c) => getComputedStyle(c).backgroundColor")))
+        colours.append(
+            _rgb(card.evaluate("(c) => getComputedStyle(c).backgroundColor"))
+        )
         with step(f"closing the {which} popup"):
             page.keyboard.press("Escape")
             card.wait_for(state="hidden", timeout=READY_TIMEOUT_S * 1000)
@@ -499,7 +515,13 @@ def shoot_runways(page, out):
         edge = card.height - CARD_PADDING
         joined.paste(card.crop((0, 0, card.width, edge)), (x, RUNWAYS_GAP))
         joined.paste(
-            colour, (x, RUNWAYS_GAP + edge, x + card.width, RUNWAYS_GAP + tallest - CARD_PADDING)
+            colour,
+            (
+                x,
+                RUNWAYS_GAP + edge,
+                x + card.width,
+                RUNWAYS_GAP + tallest - CARD_PADDING,
+            ),
         )
         joined.paste(
             card.crop((0, edge, card.width, card.height)),
@@ -509,7 +531,9 @@ def shoot_runways(page, out):
     # Fitted into a shot the size of the others, centred on the background
     size = (VIEWPORT["width"] * DEVICE_SCALE, VIEWPORT["height"] * DEVICE_SCALE)
     scale = min(size[0] / joined.width, size[1] / joined.height)
-    joined = joined.resize((round(joined.width * scale), round(joined.height * scale)), Image.LANCZOS)
+    joined = joined.resize(
+        (round(joined.width * scale), round(joined.height * scale)), Image.LANCZOS
+    )
     shot = Image.new("RGB", size, background)
     shot.paste(joined, ((size[0] - joined.width) // 2, (size[1] - joined.height) // 2))
     shot.save(out / "runways.png")
@@ -526,9 +550,11 @@ def opener(page, how):
     if kind == "icon":
         return icon_button(page, value)
     if kind == "label":
-        return page.locator(".cursor-pointer.underline").filter(
-            has_text=re.compile(f"^{value}")
-        ).first
+        return (
+            page.locator(".cursor-pointer.underline")
+            .filter(has_text=re.compile(f"^{value}"))
+            .first
+        )
     return page.locator(value).first
 
 
@@ -657,7 +683,9 @@ def capture(out, xplane_dir, flight_log, names):
                 finally:
                     stop_server(server)
             browser.close()
-        log(f"{total - len(failed)} of {total} shots taken in {time.monotonic() - began:.0f} s")
+        log(
+            f"{total - len(failed)} of {total} shots taken in {time.monotonic() - began:.0f} s"
+        )
     finally:
         shutil.rmtree(storage)
     return failed

@@ -9,12 +9,16 @@ import math
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from typing import Callable
+from typing import Iterable
+from typing import Sequence
 
 import httpx
 import numpy as np
 from PIL import Image
 
 from . import paths
+from .types import LatLon
 from .units import M_TO_FT
 
 logger = logging.getLogger(__name__)
@@ -57,11 +61,13 @@ POLDER_DEEPEST_M = 10
 POLDER_ROUGH_M = 0.06
 # Window the curvature is averaged over, tile px
 POLDER_WINDOW_PX = 9
+# (x0, y0, x1, y1), the first and last tile each way, both included
+TileRange = tuple[int, int, int, int]
 # Sun from the north-west, 45° up, as on most shaded relief
 SUN_AZIMUTH, SUN_ALTITUDE = 315, 45
 
 
-def _tile_xy(lat, lon, zoom):
+def _tile_xy(lat: float, lon: float, zoom: int) -> tuple[float, float]:
     """Fractional Web Mercator tile coordinates"""
     n = 2**zoom
     x = (lon + 180) / 360 * n
@@ -69,7 +75,7 @@ def _tile_xy(lat, lon, zoom):
     return x, y
 
 
-def _tile(z, x, y) -> np.ndarray | None:
+def _tile(z: int, x: int, y: int) -> np.ndarray | None:
     """Heights of one tile, m, from the cache or downloaded into it"""
     path = os.path.join(CACHE_DIR, str(z), str(x), f"{y}.png")
     if not os.path.exists(path):
@@ -93,7 +99,7 @@ def _tile(z, x, y) -> np.ndarray | None:
     return rgb[..., 0] * 256 + rgb[..., 1] + rgb[..., 2] / 256 - 32768
 
 
-def _window(a: np.ndarray, size: int, reduce) -> np.ndarray:
+def _window(a: np.ndarray, size: int, reduce: np.ufunc) -> np.ndarray:
     """reduce (np.minimum or np.maximum) over a size x size window round
     each cell, done along rows then columns"""
     pad = size // 2
@@ -112,7 +118,9 @@ def _window(a: np.ndarray, size: int, reduce) -> np.ndarray:
 def _lakes(heights: np.ndarray) -> np.ndarray:
     """Where heights holds a lake: patches flat to LAKE_FLAT_M at least
     LAKE_MIN_PX across, as the tiles give a lake's surface one height"""
-    flat = _window(heights, 3, np.maximum) - _window(heights, 3, np.minimum) <= LAKE_FLAT_M
+    flat = (
+        _window(heights, 3, np.maximum) - _window(heights, 3, np.minimum) <= LAKE_FLAT_M
+    )
     # Opening drops flat patches too small to be a lake
     core = _window(flat, LAKE_MIN_PX, np.minimum)
     lakes = _window(core, LAKE_MIN_PX, np.maximum) & flat
@@ -139,27 +147,33 @@ def _polders(heights: np.ndarray) -> np.ndarray:
     smooth sea bed at least LAKE_MIN_PX across, as buildings and trees make
     land rough"""
     p = np.pad(heights, 1, mode="edge")
-    curvature = np.abs(p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] - 4 * heights)
+    curvature = np.abs(
+        p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] - 4 * heights
+    )
     smooth = _mean(curvature, POLDER_WINDOW_PX) <= POLDER_ROUGH_M
     shallow = (heights <= 0) & (heights > -POLDER_DEEPEST_M)
     # Opening drops smooth patches too small to be sea
-    sea = _window(_window(shallow & smooth, LAKE_MIN_PX, np.minimum), LAKE_MIN_PX, np.maximum)
+    sea = _window(
+        _window(shallow & smooth, LAKE_MIN_PX, np.minimum), LAKE_MIN_PX, np.maximum
+    )
     return shallow & ~sea
 
 
-def _tile_range(lats, lons, zoom):
+def _tile_range(
+    lats: Sequence[float] | np.ndarray, lons: Sequence[float] | np.ndarray, zoom: int
+) -> TileRange:
     """(x0, y0, x1, y1) of the tiles covering lats and lons"""
     x0, y0 = _tile_xy(max(lats), min(lons), zoom)
     x1, y1 = _tile_xy(min(lats), max(lons), zoom)
     return int(x0), int(y0), int(x1), int(y1)
 
 
-def _count(tiles) -> int:
+def _count(tiles: TileRange) -> int:
     x0, y0, x1, y1 = tiles
     return (x1 - x0 + 1) * (y1 - y0 + 1)
 
 
-def _mosaic(zoom, tiles) -> np.ndarray | None:
+def _mosaic(zoom: int, tiles: TileRange) -> np.ndarray | None:
     """Heights of the tiles joined into one array, missing tiles at 0; None
     when none could be had"""
     x0, y0, x1, y1 = tiles
@@ -177,17 +191,26 @@ def _mosaic(zoom, tiles) -> np.ndarray | None:
     return mosaic if have_any else None
 
 
-def _sample(mosaic, zoom, tiles, lat, lon):
+def _sample(
+    mosaic: np.ndarray, zoom: int, tiles: TileRange, lat: np.ndarray, lon: np.ndarray
+) -> np.ndarray:
     """mosaic's values at each lat, lon"""
     n = 2**zoom
     mx = ((lon + 180) / 360 * n - tiles[0]) * TILE_SIZE
-    my = ((1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n - tiles[1]) * TILE_SIZE
+    my = (
+        (1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n - tiles[1]
+    ) * TILE_SIZE
     mx = np.clip(mx.astype(int), 0, mosaic.shape[1] - 1)
     my = np.clip(my.astype(int), 0, mosaic.shape[0] - 1)
     return mosaic[my, mx]
 
 
-def relief(lat_lon, width, height, metres_per_px):
+def relief(
+    lat_lon: Callable[[float, float], LatLon],
+    width: int,
+    height: int,
+    metres_per_px: float,
+) -> tuple[str, list[tuple[float, float, float]]] | None:
     """(base64 PNG, [(lat, lon, ft) of spot heights, highest first]) of light
     shaded relief for a width x height view, lat_lon(px, py) giving each
     pixel's position; None when no tiles could be had"""
@@ -252,15 +275,19 @@ def relief(lat_lon, width, height, metres_per_px):
     return base64.b64encode(buffer.getvalue()).decode(), spots
 
 
-def _summits(heights):
+def _summits(heights: np.ndarray) -> list[tuple[int, int]]:
     """(row, col) of the highest summits away from the edges, where the scale
     bar and north arrow sit, spaced apart and highest first"""
     inner = np.full(heights.shape, -1.0)
-    inner[EDGE_PX:-EDGE_PX, EDGE_PX:-EDGE_PX] = heights[EDGE_PX:-EDGE_PX, EDGE_PX:-EDGE_PX]
+    inner[EDGE_PX:-EDGE_PX, EDGE_PX:-EDGE_PX] = heights[
+        EDGE_PX:-EDGE_PX, EDGE_PX:-EDGE_PX
+    ]
     # Each block's highest pixel
     rows, cols = (n // SPOT_BLOCK_PX for n in inner.shape)
     blocks = inner[: rows * SPOT_BLOCK_PX, : cols * SPOT_BLOCK_PX]
-    blocks = blocks.reshape(rows, SPOT_BLOCK_PX, cols, SPOT_BLOCK_PX).transpose(0, 2, 1, 3)
+    blocks = blocks.reshape(rows, SPOT_BLOCK_PX, cols, SPOT_BLOCK_PX).transpose(
+        0, 2, 1, 3
+    )
     blocks = blocks.reshape(rows, cols, -1)
     best = blocks.argmax(axis=2)
     tops = np.take_along_axis(blocks, best[..., None], axis=2)[..., 0]
@@ -302,7 +329,9 @@ def heights(lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     water = (mosaic <= 0) & ~_polders(mosaic)
     if zoom >= LAKE_ZOOM:
         water |= _lakes(mosaic)
-    return _sample(mosaic, zoom, tiles, lats, lons), _sample(water, zoom, tiles, lats, lons)
+    return _sample(mosaic, zoom, tiles, lats, lons), _sample(
+        water, zoom, tiles, lats, lons
+    )
 
 
 # Spacing of the samples along and across a corridor, nm
@@ -312,7 +341,13 @@ CORRIDOR_STEP_NM = 0.2
 class Ground:
     """Terrain heights over an area, loaded once and sampled along corridors"""
 
-    def __init__(self, mosaic, zoom, tiles, bounds):
+    def __init__(
+        self,
+        mosaic: np.ndarray,
+        zoom: int,
+        tiles: TileRange,
+        bounds: tuple[float, float, float, float],
+    ):
         self._mosaic = mosaic
         self._zoom = zoom
         self._tiles = tiles
@@ -320,7 +355,7 @@ class Ground:
         self.bounds = bounds
 
     @classmethod
-    def load(cls, points, margin_nm) -> "Ground | None":
+    def load(cls, points: Sequence[LatLon], margin_nm: float) -> "Ground | None":
         """Heights round points ((lat, lon) pairs) out to margin_nm, from the
         finest zoom whose tiles stay within MAX_HEIGHT_TILES; None when no
         tile could be had"""
@@ -339,13 +374,20 @@ class Ground:
         if mosaic is None:
             return None
         # The sea and polders count as sea level
-        return cls(np.maximum(mosaic, 0) * M_TO_FT, zoom, tiles, (south, west, north, east))
+        return cls(
+            np.maximum(mosaic, 0) * M_TO_FT, zoom, tiles, (south, west, north, east)
+        )
 
-    def covers(self, points) -> bool:
+    def covers(self, points: Iterable[LatLon]) -> bool:
         south, west, north, east = self.bounds
         return all(south <= lat <= north and west <= lon <= east for lat, lon in points)
 
-    def corridor(self, path, half_width_nm, step_nm=CORRIDOR_STEP_NM):
+    def corridor(
+        self,
+        path: Sequence[LatLon],
+        half_width_nm: float,
+        step_nm: float = CORRIDOR_STEP_NM,
+    ) -> tuple[np.ndarray, np.ndarray]:
         """(distance along path, nm; highest ground across the corridor, ft) at
         points every step_nm along path, a list of (lat, lon), checking
         half_width_nm either side"""

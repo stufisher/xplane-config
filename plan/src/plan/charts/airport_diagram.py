@@ -1,8 +1,9 @@
 """Airport diagram data from apt.dat: pavement, runways, the named taxi network,
 gates and the tower, for the airport chart."""
 
-from dataclasses import dataclass, field
 import mmap
+from dataclasses import dataclass
+from dataclasses import field
 
 from ..core.apt import find_airport_rows
 from ..core.xplane import XPlanePaths
@@ -72,7 +73,7 @@ class AirportDiagram:
     gates: list[Gate] = field(default_factory=list)
     tower: tuple[float, float] | None = None
     # (service, MHz, name)
-    frequencies: list = field(default_factory=list)
+    frequencies: list[tuple[str, float, str]] = field(default_factory=list)
 
 
 def _node(parts: list[str]) -> Node:
@@ -86,9 +87,10 @@ def read_diagram(paths: XPlanePaths, icao: str) -> AirportDiagram | None:
     from .chart import airport_details
 
     try:
-        with open(paths.apt, "rb") as f, mmap.mmap(
-            f.fileno(), 0, access=mmap.ACCESS_READ
-        ) as apd:
+        with (
+            open(paths.apt, "rb") as f,
+            mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as apd,
+        ):
             found = find_airport_rows(apd, icao.encode())
     except OSError:
         return None
@@ -127,7 +129,12 @@ def read_diagram(paths: XPlanePaths, icao: str) -> AirportDiagram | None:
             ends = []
             for i in (8, 17):
                 ends.append(
-                    (parts[i], float(parts[i + 1]), float(parts[i + 2]), float(parts[i + 3]))
+                    (
+                        parts[i],
+                        float(parts[i + 1]),
+                        float(parts[i + 2]),
+                        float(parts[i + 3]),
+                    )
                 )
             surface = int(parts[2]) if parts[2].isdigit() else 1
             diagram.runways.append(DiagramRunway(float(parts[1]), surface, ends))

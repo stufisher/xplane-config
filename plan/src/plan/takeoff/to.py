@@ -2,18 +2,19 @@
 # https://developer.x-plane.com/article/airport-data-apt-dat-12-00-file-format-specification/
 # https://github.com/jbud/Flex-Calculator-TS/blob/master/src/airframes/a20n.ts
 import asyncio
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 
-from nicegui import run as ng_run
-
+from ..core.apt import APT
 from ..core.rest import REST
 from ..core.udp import UDP
-from ..core.apt import APT
 from ..core.units import M_TO_FT
 from ..core.weather import Weather
-from .flex import FlexMath, calculate_trim, TakeoffInstance, VSpeeds
 from .airframe import a20n
+from .flex import FlexMath
+from .flex import TakeoffInstance
+from .flex import VSpeeds
+from .flex import calculate_trim
 
 logger = logging.getLogger(__name__)
 

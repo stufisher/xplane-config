@@ -41,20 +41,20 @@ class Row(Element):
 
 
 class Col(Element):
-    def __init__(self, gap=1) -> None:
+    def __init__(self, gap: int = 1) -> None:
         super().__init__(tag="div")
-        self.classes(f"flex-col flex flex-1 gap-{gap*3}")
+        self.classes(f"flex-col flex flex-1 gap-{gap * 3}")
 
 
 class Card(ui.card):
-    def __init__(self, grow=False, *args, **kwargs):
+    def __init__(self, grow: bool = False, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.style("align-items: normal")
         self.classes("items-baseline gap-1" + (" flex-1" if grow else ""))
 
 
 class ToggleButton(ui.button):
-    def __init__(self, *args, state=False, **kwargs) -> None:
+    def __init__(self, *args, state: bool = False, **kwargs) -> None:
         self._state = state
         super().__init__(*args, **kwargs)
         self.on("click", self.toggle)
@@ -69,7 +69,7 @@ class ToggleButton(ui.button):
 
     def update(self) -> None:
         with self.props.suspend_updates():
-            self.props(f'color={"secondary" if self._state else "primary"}')
+            self.props(f"color={'secondary' if self._state else 'primary'}")
         super().update()
 
 

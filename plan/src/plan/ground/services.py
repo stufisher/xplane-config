@@ -4,14 +4,14 @@ commands"""
 import logging
 
 from ..core.feature import BaseFeature
-from .drefs import (
-    CHOCKS_DREF,
-    CHOCKS_SUB,
-    EXT_POWER_SUB,
-    EXT_POWER_TOGGLE_CMD,
-    GROUND_COMMANDS,
-    PUSHBACK_SUB,
-)
+from ..core.rest import REST
+from ..core.udp import UDP
+from .drefs import CHOCKS_DREF
+from .drefs import CHOCKS_SUB
+from .drefs import EXT_POWER_SUB
+from .drefs import EXT_POWER_TOGGLE_CMD
+from .drefs import GROUND_COMMANDS
+from .drefs import PUSHBACK_SUB
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ OFFLINE_STATE = {"chocks": True, "ext_power": True, "pushback": False}
 class GroundServices(BaseFeature):
     """Reads the subscribed state from drefs and changes it over rest"""
 
-    def __init__(self, drefs, rest):
+    def __init__(self, drefs: REST | UDP, rest: REST):
         self._drefs = drefs
         self._rest = rest
 
@@ -58,7 +58,7 @@ class GroundServices(BaseFeature):
 class OfflineGroundServices(GroundServices, offline=True):
     """Stand-in ground services for --offline, kept here as the sim would"""
 
-    def __init__(self, drefs, rest):
+    def __init__(self, drefs: REST | UDP, rest: REST):
         super().__init__(drefs, rest)
         self._state = dict(OFFLINE_STATE)
 

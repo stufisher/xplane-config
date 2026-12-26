@@ -1,30 +1,41 @@
 import math
 from types import SimpleNamespace
+from typing import Any
+from typing import Callable
 
-from nicegui import run, ui
+from nicegui import events
+from nicegui import run
+from nicegui import ui
 
-from .divert import (
-    TERRAIN_AREA_NM,
-    Divert,
-    RunwayEnd,
-    autobrake,
-    plan_route,
-    published_final_nm,
-)
+from ..core.location import Location
 from ..core.terrain import Ground
+from ..core.types import MetarLookup
 from ..core.units import MS_TO_KT
-from ..planner.generate_view import (
-    BRAKE_COLOURS,
-    approach_colour,
-    approach_text,
-    busy,
-    MAP_WIDTH,
-    colour_weather_cells,
-    runway_wind,
-    severity_colour,
-)
+from ..core.weather import Wind
+from ..core.weather import challenge
+from ..core.weather import is_wet
+from ..core.weather import metar_temp
+from ..core.weather import metar_wind
 from ..map.route_map import RouteMap
-from ..core.weather import challenge, is_wet, metar_temp, metar_wind
+from ..planner.generate import ApproachClass
+from ..planner.generate import Generator
+from ..planner.generate_view import BRAKE_COLOURS
+from ..planner.generate_view import MAP_WIDTH
+from ..planner.generate_view import approach_colour
+from ..planner.generate_view import approach_text
+from ..planner.generate_view import busy
+from ..planner.generate_view import colour_weather_cells
+from ..planner.generate_view import runway_wind
+from ..planner.generate_view import severity_colour
+from .divert import TERRAIN_AREA_NM
+from .divert import Divert
+from .divert import Nearby
+from .divert import Route
+from .divert import RunwayEnd
+from .divert import Speeds
+from .divert import autobrake
+from .divert import plan_route
+from .divert import published_final_nm
 
 # Minutes added to the direct flight time for joining final and flying it
 APPROACH_MINUTES = 3
@@ -32,7 +43,7 @@ APPROACH_MINUTES = 3
 TERRAIN_COLOURS = {"ridge": "#ffc107", "conflict": "#f44336"}
 
 
-def terrain_cell(route) -> dict:
+def terrain_cell(route: Route | None) -> dict[str, str]:
     """Terrain icon, colour and tooltip for a runway's planned route; no icon
     when terrain changed nothing"""
     if route is None:
@@ -60,7 +71,15 @@ class DivertDialog:
     """Airports near the aircraft, or any found by search; then a runway,
     which on_divert(icao, label, runway) turns into vectors on the main page."""
 
-    def __init__(self, divert: Divert, generator, location, metar, speeds, on_divert):
+    def __init__(
+        self,
+        divert: Divert,
+        generator: Generator,
+        location: Callable[[], Location],
+        metar: MetarLookup,
+        speeds: Callable[[Wind | None, RunwayEnd], Speeds],
+        on_divert: Callable[[str, str, RunwayEnd], None],
+    ):
         """location() gives the sim Location, metar(icao) the latest METAR or
         None, speeds(wind, runway) the approach Speeds, on_divert(icao, label,
         runway) starts guidance to a runway."""
@@ -75,8 +94,11 @@ class DivertDialog:
         # ICAO the map draws a line to from the aircraft
         self._target = None
 
-        with ui.dialog() as self._dialog, ui.card().style(
-            "width: 1080px; max-width: 95vw; max-height: 95vh; overflow-y: auto"
+        with (
+            ui.dialog() as self._dialog,
+            ui.card().style(
+                "width: 1080px; max-width: 95vw; max-height: 95vh; overflow-y: auto"
+            ),
         ):
             with ui.row().classes("w-full items-center no-wrap"):
                 ui.label("Divert").classes("text-lg")
@@ -95,40 +117,84 @@ class DivertDialog:
                     "Small airfields", on_change=self._load_nearby
                 ).props("dense")
                 self._small.tooltip("Also list small airfields near the aircraft")
-                self._refresh = ui.button(icon="my_location", on_click=self._load_nearby)
+                self._refresh = ui.button(
+                    icon="my_location", on_click=self._load_nearby
+                )
                 self._refresh.tooltip("Airports nearest the aircraft")
                 ui.button(icon="close", on_click=self._dialog.close).props(
                     "flat round dense"
                 ).tooltip("Close")
 
             with ui.row().classes("w-full no-wrap gap-2"):
-                self._airports_table = ui.table(
-                    columns=[
-                        {"name": "iata", "label": "IATA", "field": "iata",
-                         "align": "left", "sortable": True},
-                        {"name": "city", "label": "City", "field": "city",
-                         "align": "left", "sortable": True},
-                        {"name": "icao", "label": "ICAO", "field": "icao",
-                         "align": "left"},
-                        {"name": "name", "label": "Name", "field": "name",
-                         "align": "left"},
-                        {"name": "nm", "label": "nm", "field": "nm", "sortable": True},
-                        {"name": "brg", "label": "Brg", "field": "brg"},
-                        {"name": "eta", "label": "ETA min", "field": "eta",
-                         "sortable": True},
-                        {"name": "rwy", "label": "Rwy ft", "field": "rwy",
-                         "sortable": True},
-                        {"name": "wx", "label": "Weather", "field": "wx",
-                         "align": "left"},
-                        {"name": "reach", "label": "Reach", "field": "reach",
-                         "align": "left"},
-                    ],
-                    rows=[],
-                    row_key="icao",
-                    selection="single",
-                    on_select=self._select_airport,
-                ).props("dense virtual-scroll").classes("flex-1 min-w-0").style(
-                    "height: 200px"
+                self._airports_table = (
+                    ui.table(
+                        columns=[
+                            {
+                                "name": "iata",
+                                "label": "IATA",
+                                "field": "iata",
+                                "align": "left",
+                                "sortable": True,
+                            },
+                            {
+                                "name": "city",
+                                "label": "City",
+                                "field": "city",
+                                "align": "left",
+                                "sortable": True,
+                            },
+                            {
+                                "name": "icao",
+                                "label": "ICAO",
+                                "field": "icao",
+                                "align": "left",
+                            },
+                            {
+                                "name": "name",
+                                "label": "Name",
+                                "field": "name",
+                                "align": "left",
+                            },
+                            {
+                                "name": "nm",
+                                "label": "nm",
+                                "field": "nm",
+                                "sortable": True,
+                            },
+                            {"name": "brg", "label": "Brg", "field": "brg"},
+                            {
+                                "name": "eta",
+                                "label": "ETA min",
+                                "field": "eta",
+                                "sortable": True,
+                            },
+                            {
+                                "name": "rwy",
+                                "label": "Rwy ft",
+                                "field": "rwy",
+                                "sortable": True,
+                            },
+                            {
+                                "name": "wx",
+                                "label": "Weather",
+                                "field": "wx",
+                                "align": "left",
+                            },
+                            {
+                                "name": "reach",
+                                "label": "Reach",
+                                "field": "reach",
+                                "align": "left",
+                            },
+                        ],
+                        rows=[],
+                        row_key="icao",
+                        selection="single",
+                        on_select=self._select_airport,
+                    )
+                    .props("dense virtual-scroll")
+                    .classes("flex-1 min-w-0")
+                    .style("height: 200px")
                 )
                 colour_weather_cells(self._airports_table, "wx", "reach")
                 self._map = RouteMap()
@@ -140,25 +206,56 @@ class DivertDialog:
                 ui.label("Reading the sim's airport positions…").classes("text-sm")
             self._loading.set_visibility(False)
             self._airport_label = ui.label("").classes("text-sm")
-            self._runways_table = ui.table(
-                columns=[
-                    {"name": "rwy", "label": "Runway", "field": "rwy", "align": "left"},
-                    {"name": "length", "label": "Length ft", "field": "length",
-                     "sortable": True},
-                    {"name": "hdg", "label": "Hdg", "field": "hdg"},
-                    {"name": "wind", "label": "Wind", "field": "wind", "align": "left"},
-                    {"name": "brake", "label": "Brake", "field": "brake",
-                     "align": "left"},
-                    {"name": "ils", "label": "ILS", "field": "ils", "align": "left"},
-                    {"name": "app", "label": "Approaches", "field": "app",
-                     "align": "left"},
-                    {"name": "terrain", "label": "Terrain", "field": "terrain"},
-                ],
-                rows=[],
-                row_key="rwy",
-                selection="single",
-                on_select=self._select_runway,
-            ).props("dense").classes("w-full")
+            self._runways_table = (
+                ui.table(
+                    columns=[
+                        {
+                            "name": "rwy",
+                            "label": "Runway",
+                            "field": "rwy",
+                            "align": "left",
+                        },
+                        {
+                            "name": "length",
+                            "label": "Length ft",
+                            "field": "length",
+                            "sortable": True,
+                        },
+                        {"name": "hdg", "label": "Hdg", "field": "hdg"},
+                        {
+                            "name": "wind",
+                            "label": "Wind",
+                            "field": "wind",
+                            "align": "left",
+                        },
+                        {
+                            "name": "brake",
+                            "label": "Brake",
+                            "field": "brake",
+                            "align": "left",
+                        },
+                        {
+                            "name": "ils",
+                            "label": "ILS",
+                            "field": "ils",
+                            "align": "left",
+                        },
+                        {
+                            "name": "app",
+                            "label": "Approaches",
+                            "field": "app",
+                            "align": "left",
+                        },
+                        {"name": "terrain", "label": "Terrain", "field": "terrain"},
+                    ],
+                    rows=[],
+                    row_key="rwy",
+                    selection="single",
+                    on_select=self._select_runway,
+                )
+                .props("dense")
+                .classes("w-full")
+            )
             colour_weather_cells(self._runways_table, "app", "brake", "terrain")
 
     async def open(self):
@@ -175,7 +272,7 @@ class DivertDialog:
             return None
         return loc.latitude, loc.longitude, loc.altitude_ft, loc.variation
 
-    def _show_route(self, icao=None):
+    def _show_route(self, icao: str | None = None):
         """Aircraft joined to the airport by a straight line"""
         self._target = icao
         points = []
@@ -207,14 +304,14 @@ class DivertDialog:
         loc = self._location()
         return (loc.groundspeed or 0) * MS_TO_KT if loc else 0
 
-    def _eta(self, distance):
+    def _eta(self, distance: float) -> int | str:
         """Minutes to an airport at the current ground speed, "" when slow"""
         speed = self._speed()
         if speed < 50:
             return ""
         return round(distance / speed * 60 + APPROACH_MINUTES)
 
-    def _row(self, airport, variation):
+    def _row(self, airport: Nearby, variation: float) -> dict[str, Any]:
         metar = self._metar(airport.icao)
         wx = challenge(metar, [])
         if airport.too_high_nm:
@@ -264,7 +361,7 @@ class DivertDialog:
         self._airports_table.update()
         self._show_route()
 
-    async def _search_airport(self, e):
+    async def _search_airport(self, e: events.ValueChangeEventArguments[str | None]):
         if not e.value:
             return
         aircraft = self._aircraft()
@@ -284,7 +381,9 @@ class DivertDialog:
         self._airports_table.update()
         await self._select_airport(SimpleNamespace(selection=[row]))
 
-    async def _select_airport(self, e):
+    async def _select_airport(
+        self, e: events.TableSelectionEventArguments | SimpleNamespace
+    ):
         if not e.selection:
             return
         row = e.selection[0]
@@ -308,7 +407,9 @@ class DivertDialog:
             apps = approaches.get(runway.name, [])
             best = min((cls.tier for _, cls in apps), default=5)
             s = self._speeds(wind, runway)
-            brake = autobrake(s, runway.elevation_ft, runway.length_ft, wet, metar_temp(metar))
+            brake = autobrake(
+                s, runway.elevation_ft, runway.length_ft, wet, metar_temp(metar)
+            )
             rows.append(
                 {
                     "rwy": runway.name,
@@ -330,7 +431,11 @@ class DivertDialog:
         self._runways_table.update()
         await self._check_terrain(row, approaches)
 
-    async def _check_terrain(self, row, approaches):
+    async def _check_terrain(
+        self,
+        row: dict[str, Any],
+        approaches: dict[str, list[tuple[str | None, ApproachClass]]],
+    ):
         """Plan each runway's vectors with the terrain and mark those it
         changes"""
         aircraft = self._aircraft()
@@ -362,7 +467,7 @@ class DivertDialog:
             table_row.update(terrain_cell(routes.get(table_row["rwy"])))
         self._runways_table.update()
 
-    def _select_runway(self, e):
+    def _select_runway(self, e: events.TableSelectionEventArguments):
         if not e.selection or not self._airport:
             return
         name = e.selection[0]["rwy"]

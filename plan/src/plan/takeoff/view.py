@@ -47,7 +47,16 @@ def opposite_runway(name: str) -> str:
     return f"{number:02d}{side}"
 
 
-def _text(x, y, content, size=13, fill=INK, anchor="start", weight="normal", extra=""):
+def _text(
+    x: float,
+    y: float,
+    content: str,
+    size: float = 13,
+    fill: str = INK,
+    anchor: str = "start",
+    weight: str = "normal",
+    extra: str = "",
+) -> str:
     return (
         f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FONT}" font-size="{size}" '
         f'fill="{fill}" text-anchor="{anchor}" font-weight="{weight}" {extra}>'
@@ -64,7 +73,7 @@ def _threshold(y: float) -> str:
     return "".join(keys)
 
 
-def runway_drawing(name, length_ft, bottom) -> str:
+def runway_drawing(name: str, length_ft: int, bottom: float) -> str:
     """The runway from RWY_TOP down to bottom, px, with name at the bottom
     end, the opposite runway's at the top and its length alongside"""
     parts = [
@@ -125,14 +134,16 @@ def _runway(takeoff: FlexVSpeeds) -> str:
     return "".join(parts)
 
 
-def _speed_marks(takeoff: FlexVSpeeds, length_px) -> list[str]:
+def _speed_marks(takeoff: FlexVSpeeds, length_px: float) -> list[str]:
     """V1, VR and V2 across the runway where each is roughly reached: steady
     acceleration in groundspeed from the start of the roll, set so V2 comes
     at LIFTOFF_SHARE of the required distance, the rest being the climb to
     35ft; an estimate, as the calculation gives only the speeds and total"""
     if not takeoff.v2 or not takeoff.requiredRunway or not takeoff.availRunway:
         return []
-    headwind, _ = wind_components((takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading)
+    headwind, _ = wind_components(
+        (takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading
+    )
     v2_ground = max(takeoff.v2 - headwind, 1)
     roll_ft = takeoff.requiredRunway * LIFTOFF_SHARE
     out = []
@@ -146,7 +157,9 @@ def _speed_marks(takeoff: FlexVSpeeds, length_px) -> list[str]:
             f'<line x1="{RWY_LEFT + 2}" y1="{y:.1f}" x2="{RWY_LEFT + RWY_WIDTH - 2}" '
             f'y2="{y:.1f}" stroke="{SPEED_MARK}" stroke-width="1.5" stroke-dasharray="4 3"/>'
         )
-        out.append(_text(RWY_LEFT + 4, y - 3, f"{name} {speed}", 10, SPEED_MARK, weight="bold"))
+        out.append(
+            _text(RWY_LEFT + 4, y - 3, f"{name} {speed}", 10, SPEED_MARK, weight="bold")
+        )
     return out
 
 
@@ -187,7 +200,11 @@ def _summary(takeoff: FlexVSpeeds) -> str:
         (f"{'Headwind' if headwind >= 0 else 'Tailwind'} {abs(headwind):.0f} kt", INK),
         (
             f"Crosswind {abs(crosswind):.0f} kt"
-            + (f" from {'right' if crosswind > 0 else 'left'}" if round(crosswind) else ""),
+            + (
+                f" from {'right' if crosswind > 0 else 'left'}"
+                if round(crosswind)
+                else ""
+            ),
             INK,
         ),
     ]

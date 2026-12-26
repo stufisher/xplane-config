@@ -5,8 +5,6 @@ Only what those files use is supported: a regular lat/lon grid (template 3.0),
 complex packing with spatial differencing (template 5.3) or JPEG 2000 (5.40).
 """
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import glob
 import io
 import logging
@@ -15,6 +13,10 @@ import os
 import struct
 import threading
 import time
+from dataclasses import dataclass
+from datetime import datetime
+from datetime import timedelta
+from datetime import timezone
 
 import httpx
 import numpy as np
@@ -80,7 +82,9 @@ def signed(value: int, bits: int) -> int:
     return -(value & (sign - 1)) if value & sign else value
 
 
-def unpack_bits(data: bytes, starts, widths):
+def unpack_bits(
+    data: bytes, starts: np.ndarray, widths: np.ndarray | int
+) -> np.ndarray:
     """Unsigned values from the bit each starts at and its width, up to 32"""
     # Eight bytes from the one each value starts in, as one number
     padded = np.frombuffer(data + bytes(8), dtype=np.uint8)
@@ -266,21 +270,23 @@ def unpack_jpeg2000(section5: bytes, section7: bytes, npoints: int):
     return (reference + packed * 2.0**binary_scale) / 10.0**decimal_scale
 
 
-def cubic_weights(f):
+def cubic_weights(f: np.ndarray) -> np.ndarray:
     """Catmull-Rom weights, (4, n), of the points at -1, 0, 1 and 2 for
     fractions f between the middle two"""
-    return np.stack([
-        ((2 - f) * f - 1) * f / 2,
-        ((3 * f - 5) * f * f + 2) / 2,
-        ((4 - 3 * f) * f + 1) * f / 2,
-        (f - 1) * f * f / 2,
-    ])
+    return np.stack(
+        [
+            ((2 - f) * f - 1) * f / 2,
+            ((3 * f - 5) * f * f + 2) / 2,
+            ((4 - 3 * f) * f + 1) * f / 2,
+            (f - 1) * f * f / 2,
+        ]
+    )
 
 
 class ScalarField:
     """One field over the whole globe"""
 
-    def __init__(self, run: datetime, grid: Grid, values):
+    def __init__(self, run: datetime, grid: Grid, values: np.ndarray):
         self.run = run
         self.grid = grid
         # (nj, ni)
@@ -299,10 +305,12 @@ class ScalarField:
             present = np.count_nonzero(message.bitmap)
             values[message.bitmap] = unpack(message.section5, message.section7, present)
         return cls(
-            message.run, grid, np.array(values, dtype=np.float32).reshape(grid.nj, grid.ni)
+            message.run,
+            grid,
+            np.array(values, dtype=np.float32).reshape(grid.nj, grid.ni),
         )
 
-    def nearest(self, lats, lons):
+    def nearest(self, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
         """Values at the grid point nearest each (lat, lon) pair"""
         g = self.grid
         y = (g.lat1 - lats) / g.dj if g.south else (lats - g.lat1) / g.dj
@@ -310,7 +318,7 @@ class ScalarField:
         i = np.rint((lons - g.lon1) % 360 / g.di).astype(int) % g.ni
         return self.values[j, i]
 
-    def sample(self, lats, lons):
+    def sample(self, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
         """Values at every lat, as rows, and lon, as columns: smooth through
         the grid points, and never beyond the four around each position"""
         g = self.grid
@@ -330,7 +338,9 @@ class ScalarField:
         top, bottom = j - first, np.minimum(j + 1, g.nj - 1) - first
         low, high = np.minimum(left, right), np.maximum(left, right)
         return np.clip(
-            smooth, np.minimum(low[top], low[bottom]), np.maximum(high[top], high[bottom])
+            smooth,
+            np.minimum(low[top], low[bottom]),
+            np.maximum(high[top], high[bottom]),
         )
 
 
@@ -359,7 +369,8 @@ class TurbulenceAloft:
         self._messages = {
             pressure_altitude_ft(m.level / 100): m
             for m in sorted(read_messages(path), key=lambda m: -m.level)
-            if (m.level_type, m.category, m.parameter) == (ISOBARIC, PHYSICAL, TURBULENCE)
+            if (m.level_type, m.category, m.parameter)
+            == (ISOBARIC, PHYSICAL, TURBULENCE)
         }
         if not self._messages:
             raise ValueError(f"no turbulence in {os.path.basename(path)}")
@@ -403,7 +414,7 @@ class WindField:
         fy = min(max(y - j0, 0.0), 1.0)
         fx = x - math.floor(x)
 
-        def blend(values):
+        def blend(values: np.ndarray) -> float:
             top = values[j0, i0] * (1 - fx) + values[j0, i1] * fx
             bottom = values[j0 + 1, i0] * (1 - fx) + values[j0 + 1, i1] * fx
             return float(top * (1 - fy) + bottom * fy)
@@ -471,7 +482,10 @@ class WindsAloft(Winds):
         # Lowest altitude first: altitude in ft against the level's field
         self._levels = sorted(
             (
-                (pressure_altitude_ft(level / 100), WindField(pair[U_WIND], pair[V_WIND]))
+                (
+                    pressure_altitude_ft(level / 100),
+                    WindField(pair[U_WIND], pair[V_WIND]),
+                )
                 for level, pair in by_level.items()
                 if U_WIND in pair and V_WIND in pair
             ),
@@ -498,7 +512,9 @@ class WindsAloft(Winds):
 class BlendedWinds(Winds):
     """Winds between the times of several files, as [(weight, winds)]"""
 
-    def __init__(self, valid: datetime, version: str, parts: list[tuple[float, WindsAloft]]):
+    def __init__(
+        self, valid: datetime, version: str, parts: list[tuple[float, WindsAloft]]
+    ):
         self.valid = valid
         self.version = version
         self.runs = sorted({run for _, winds in parts for run in winds.runs})
@@ -564,7 +580,9 @@ class LiveGfs:
     def _fetch(self, run: datetime, hour: int) -> str | None:
         """Path of the run's forecast for hour, downloaded unless already
         cached; None when NOMADS does not have it yet"""
-        path = os.path.join(self._directory, f"{self.prefix}-{run:%Y%m%d-%H}z-f{hour:03d}.grib")
+        path = os.path.join(
+            self._directory, f"{self.prefix}-{run:%Y%m%d-%H}z-f{hour:03d}.grib"
+        )
         if os.path.exists(path):
             return path
         params = {
@@ -573,7 +591,9 @@ class LiveGfs:
             **self.params,
         }
         try:
-            response = httpx.get(NOMADS_URL.format(grid=self.grid), params=params, timeout=60)
+            response = httpx.get(
+                NOMADS_URL.format(grid=self.grid), params=params, timeout=60
+            )
         except httpx.HTTPError as e:
             logger.warning(f"Could not fetch live {self.name}: {e}")
             return None

@@ -5,10 +5,16 @@ import logging
 from typing import Callable
 
 from ..core.feature import BaseFeature
-from ..takeoff.to import CG_DREF, WEIGHT_DREF
+from ..core.rest import REST
+from ..core.udp import UDP
+from ..takeoff.to import CG_DREF
+from ..takeoff.to import WEIGHT_DREF
 from . import drefs as fuel_drefs
 from .mac import MacLength
-from .model import Tank, layout, moved_cg, tanks_from_sim
+from .model import Tank
+from .model import layout
+from .model import moved_cg
+from .model import tanks_from_sim
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +46,7 @@ class Loading(BaseFeature):
     """drefs gives the subscribed datarefs and on_ground whether loading is
     allowed"""
 
-    def __init__(self, drefs, rest, on_ground: Callable[[], bool]):
+    def __init__(self, drefs: REST | UDP, rest: REST, on_ground: Callable[[], bool]):
         self._drefs = drefs
         # The datarefs with any weight and CG stand-ins, for the takeoff too
         self.values = drefs
@@ -51,7 +57,7 @@ class Loading(BaseFeature):
         self._tanks_key = None
         self._mac = MacLength()
 
-    def on_drefs_changed(self, drefs):
+    def on_drefs_changed(self, drefs: dict[str, float]):
         """Measure the MAC length as the CG moves"""
         if CG_DREF in drefs or fuel_drefs.CG_Z_DREF in drefs:
             value = self._drefs.get_dref_value
@@ -85,7 +91,7 @@ class Loading(BaseFeature):
         """The aircraft's CG with its fuel, % MAC, None until the sim sends it"""
         return self.values.get_dref_value(CG_DREF)
 
-    def _to_mac(self, z):
+    def _to_mac(self, z: float | None) -> float | None:
         """% MAC of a position z, m, from the CG's; None until the MAC length
         is measured"""
         value = self._drefs.get_dref_value
@@ -123,7 +129,9 @@ class Loading(BaseFeature):
                 return None
             xs = await self._rest.get_dataref(fuel_drefs.TANK_X_DREF)
             zs = await self._rest.get_dataref(fuel_drefs.TANK_Z_DREF)
-            self._tanks = tanks_from_sim(capacity, ratios, xs or [], int(count), zs or [])
+            self._tanks = tanks_from_sim(
+                capacity, ratios, xs or [], int(count), zs or []
+            )
             self._tanks_key = layout_key
         contents = [c or 0 for c in value(fuel_drefs.TOLISS_TANK_DREFS)]
         return self._tanks, contents
@@ -142,7 +150,9 @@ class Loading(BaseFeature):
         )
         return tuple(values)
 
-    async def set_payload(self, count: int, distrib: float, fwd: float, aft: float) -> bool:
+    async def set_payload(
+        self, count: int, distrib: float, fwd: float, aft: float
+    ) -> bool:
         """Board count passengers spread by distrib and load fwd and aft
         cargo; only on the ground"""
         if not self._on_ground():
@@ -151,7 +161,9 @@ class Loading(BaseFeature):
         await self._write_payload(count, distrib, fwd, aft)
         return True
 
-    async def _write_payload(self, count, distrib, fwd, aft):
+    async def _write_payload(
+        self, count: float, distrib: float, fwd: float, aft: float
+    ):
         """Write the payload, then have ToLiss apply it to its weight and CG"""
         for dref, value in (
             (fuel_drefs.PAX_DREF, count),
@@ -185,10 +197,10 @@ class Loading(BaseFeature):
 class OfflineValues:
     """The sim's datarefs with the weight and CG mocked"""
 
-    def __init__(self, drefs):
+    def __init__(self, drefs: REST | UDP):
         self._drefs = drefs
 
-    def get_dref_value(self, dref):
+    def get_dref_value(self, dref: str | list[str]):
         if isinstance(dref, list):
             return [self.get_dref_value(d) for d in dref]
         if dref == WEIGHT_DREF:
@@ -202,7 +214,7 @@ class OfflineLoading(Loading, offline=True):
     """Stand-in fuel and payload for --offline that loading changes, with the
     CG at 0 m"""
 
-    def __init__(self, drefs, rest, on_ground: Callable[[], bool]):
+    def __init__(self, drefs: REST | UDP, rest: REST, on_ground: Callable[[], bool]):
         super().__init__(drefs, rest, on_ground)
         self.values = OfflineValues(drefs)
         self._tanks = [
@@ -212,7 +224,7 @@ class OfflineLoading(Loading, offline=True):
         self._fuel = [fill[t.index] for t in self._tanks]
         self._payload = OFFLINE_PAYLOAD
 
-    def on_drefs_changed(self, drefs):
+    def on_drefs_changed(self, drefs: dict[str, float]):
         pass
 
     @property
@@ -227,7 +239,9 @@ class OfflineLoading(Loading, offline=True):
     def zfwcg_mac(self) -> float:
         return OFFLINE_ZFWCG_MAC
 
-    def cg_preview(self, contents: list[float], wanted: dict[int, float]) -> float | None:
+    def cg_preview(
+        self, contents: list[float], wanted: dict[int, float]
+    ) -> float | None:
         moved = moved_cg(OFFLINE_WEIGHT_KG, 0.0, self._tanks, contents, wanted)
         return None if moved is None else OFFLINE_CG_MAC + moved[0] / OFFLINE_M_PER_PCT
 
@@ -237,7 +251,9 @@ class OfflineLoading(Loading, offline=True):
     async def payload(self) -> tuple[float, float, float, float]:
         return self._payload
 
-    async def _write_payload(self, count, distrib, fwd, aft):
+    async def _write_payload(
+        self, count: float, distrib: float, fwd: float, aft: float
+    ):
         self._payload = (count, distrib, fwd, aft)
 
     async def _write_fuel(self, contents: dict[int, float]):

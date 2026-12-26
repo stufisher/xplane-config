@@ -1,12 +1,21 @@
+from typing import Awaitable
 from typing import Callable
 
 from nicegui import ui
 
 from ..core.cifp import with_transition
+from ..core.fms import FMSPlan
 from ..core.plan import Plan
-from ..core.weather import icing_reason, is_wet, metar_wind, wet_reason
+from ..core.types import ArrivalLookup
+from ..core.types import MetarLookup
+from ..core.weather import icing_reason
+from ..core.weather import is_wet
+from ..core.weather import metar_wind
+from ..core.weather import wet_reason
+from ..planner.generate import DepartureChange
 from ..planner.generate import Generator
-from ..planner.generate_view import CHANGE_COLOUR, runway_wind
+from ..planner.generate_view import CHANGE_COLOUR
+from ..planner.generate_view import runway_wind
 from ..ui.style import NOTE_COLOUR
 from ..ui.widgets import ToggleButton
 from .view import takeoff_svg
@@ -19,10 +28,10 @@ class TakeoffDialog:
         self,
         plan: Plan,
         generator: Generator,
-        metar: Callable,
-        arrival: Callable,
-        departure_change: Callable,
-        use_departure: Callable,
+        metar: MetarLookup,
+        arrival: ArrivalLookup,
+        departure_change: Callable[[FMSPlan], DepartureChange | None],
+        use_departure: Callable[[str | None, str | None], Awaitable[None]],
         busy: Callable[[bool], None],
     ):
         self._plan = plan
@@ -54,7 +63,7 @@ class TakeoffDialog:
         """Wet follows the departure's METAR until set by hand again"""
         self._wet_override = None
 
-    def wet(self, icao) -> bool:
+    def wet(self, icao: str) -> bool:
         """Wet as set in the takeoff popup, else as the METAR reports"""
         if self._wet_override is not None:
             return self._wet_override
@@ -83,8 +92,11 @@ class TakeoffDialog:
         change = self._departure_change(plan)
         runways = sorted(self._generator.runway_approaches(plan.ADEP)) or [plan.DEPRWY]
 
-        def sid_options(rwy):
-            keys = [with_transition(n, t) for n, t in self._generator.sid_choices(plan.ADEP, rwy)]
+        def sid_options(rwy: str) -> dict[str, str]:
+            keys = [
+                with_transition(n, t)
+                for n, t in self._generator.sid_choices(plan.ADEP, rwy)
+            ]
             current = with_transition(plan.SID, plan.SIDTRANS)
             if rwy == plan.DEPRWY and current and current not in keys:
                 keys.insert(0, current)
@@ -103,10 +115,14 @@ class TakeoffDialog:
                     f"Tailwind {change.tailwind:.0f}kt on {plan.DEPRWY}\n"
                     f"Proposed: {change.runway} · {sid}"
                     + (f"\n{change.runway} · {on_runway}" if on_runway else "")
-                ).classes("text-xs").style(f"white-space: pre-line; color: {CHANGE_COLOUR}")
+                ).classes("text-xs").style(
+                    f"white-space: pre-line; color: {CHANGE_COLOUR}"
+                )
             # Wet set from the METAR, and icing conditions anti-ice may need
-            notes = ui.label("").classes("text-xs").style(
-                f"white-space: pre-line; color: {NOTE_COLOUR}"
+            notes = (
+                ui.label("")
+                .classes("text-xs")
+                .style(f"white-space: pre-line; color: {NOTE_COLOUR}")
             )
             with ui.row().classes("w-full items-center no-wrap"):
                 runway_select = ui.select(
@@ -124,7 +140,9 @@ class TakeoffDialog:
                     .style("min-width: 160px")
                 )
                 flaps = (
-                    ui.select({1: "1+F", 2: "2", 3: "3"}, value=self._flaps, label="Flaps")
+                    ui.select(
+                        {1: "1+F", 2: "2", 3: "3"}, value=self._flaps, label="Flaps"
+                    )
                     .props("dense")
                     .style("min-width: 70px")
                 )
@@ -153,7 +171,9 @@ class TakeoffDialog:
                     lines.append(f"Wet set from the METAR ({wet_from})")
                 icing = icing_reason(metar)
                 if icing and not anti_ice.value:
-                    lines.append(f"Icing conditions possible ({icing}): consider engine anti-ice")
+                    lines.append(
+                        f"Icing conditions possible ({icing}): consider engine anti-ice"
+                    )
                 notes.set_text("\n".join(lines))
                 notes.set_visibility(bool(lines))
 
@@ -190,9 +210,13 @@ class TakeoffDialog:
             async def runway_picked():
                 rwy = runway_select.value
                 options = sid_options(rwy)
-                sid, trans = self._generator.sid_for(plan.ADEP, rwy, plan.SID, plan.SIDTRANS)
+                sid, trans = self._generator.sid_for(
+                    plan.ADEP, rwy, plan.SID, plan.SIDTRANS
+                )
                 wanted = with_transition(sid, trans)
-                sid_select.set_options(options, value=wanted if wanted in options else "")
+                sid_select.set_options(
+                    options, value=wanted if wanted in options else ""
+                )
                 await calculate()
 
             def take_proposal():
@@ -212,7 +236,9 @@ class TakeoffDialog:
                     ui.button("Proposed", on_click=take_proposal).props("outline dense")
                 ui.button(
                     "Use",
-                    on_click=lambda: self._use_departure(runway_select.value, sid_select.value),
+                    on_click=lambda: self._use_departure(
+                        runway_select.value, sid_select.value
+                    ),
                 ).props("dense")
                 reset = ui.button(
                     "Reset to plan", on_click=lambda: self._use_departure(None, None)
@@ -221,9 +247,9 @@ class TakeoffDialog:
                     (plan.DEPRWY, plan.SID, plan.SIDTRANS)
                     != (planned.DEPRWY, planned.SID, planned.SIDTRANS)
                 )
-                ui.button("To MCDU", on_click=self.update_mcdu_perf).props("flat dense").tooltip(
-                    "Write this takeoff to the MCDU PERF page"
-                )
+                ui.button("To MCDU", on_click=self.update_mcdu_perf).props(
+                    "flat dense"
+                ).tooltip("Write this takeoff to the MCDU PERF page")
                 ui.button("Close", on_click=self._dialog.close).props("flat dense")
         self._dialog.open()
         await calculate()

@@ -2,9 +2,7 @@ import asyncio
 import base64
 import json
 import logging
-import os
 import re
-import signal
 import time
 import typing
 
@@ -76,15 +74,18 @@ def get_dref_and_index(dataref: str):
 
 class REST:
     def __init__(
-        self, host: str = "localhost", on_drefs_changed: callable = None, port: int = 8086
+        self,
+        host: str = "localhost",
+        on_drefs_changed: typing.Callable[[dict[str, float]], None] | None = None,
+        port: int = 8086,
     ):
-        self._client = httpx.AsyncClient(verify=False)
+        self._client = httpx.AsyncClient(verify=False)  # noqa: S501 - plain http
         self._base_url = f"http://{host}:{port}/api/v3"
         self._commands = "/commands"
         self._datarefs = "/datarefs"
 
         self.__commands: dict[str, int] = {}
-        self.__datarefs: dict[str, dict[str, any]] = {}
+        self.__datarefs: dict[str, dict[str, typing.Any]] = {}
 
         self._dref_cache = {}
         self._websocket_running = True
@@ -106,7 +107,9 @@ class REST:
             success = True
             resp = await self._client.get(self._base_url + self._commands)
             if resp.status_code == 200:
-                self.__commands = {row["name"]: row["id"] for row in resp.json()["data"]}
+                self.__commands = {
+                    row["name"]: row["id"] for row in resp.json()["data"]
+                }
             else:
                 success = False
 
@@ -141,8 +144,11 @@ class REST:
         return self._xplane_running
 
     async def _request(
-        self, method: typing.Literal["get", "post", "patch"], *args, **kwargs
-    ):
+        self,
+        method: typing.Literal["get", "post", "patch"],
+        *args,
+        **kwargs,
+    ) -> httpx.Response:
         if method == "get":
             client_method = self._client.get
         elif method == "post":
@@ -163,7 +169,7 @@ class REST:
         self,
         identifier: str,
         item_type: typing.Literal["dataref", "command"] = "dataref",
-        should_raise=False,
+        should_raise: bool = False,
     ):
         if not self._xplane_running:
             await self.resolve_rest()
@@ -189,7 +195,14 @@ class REST:
                 )
                 return
 
-    async def _call(self, identifier, item_type, method, path, **kwargs):
+    async def _call(
+        self,
+        identifier: str,
+        item_type: typing.Literal["dataref", "command"],
+        method: typing.Literal["get", "post", "patch"],
+        path: str,
+        **kwargs,
+    ):
         """(resolved dataref or command ID, response) for a request on its ID,
         path holding {id}; a refused ID is taken as one from before an X-Plane
         restart, so the IDs are fetched again and the request tried once more.
@@ -231,7 +244,7 @@ class REST:
                 result = base64.b64decode(result).decode("ascii").replace("\x00", "")
             return result
 
-    async def set_dataref(self, dataref: str, value: any):
+    async def set_dataref(self, dataref: str, value: typing.Any):
         dref, index = get_dref_and_index(dataref)
         extra_params = {}
         if index is not None:
@@ -256,7 +269,11 @@ class REST:
 
     async def execute_command(self, command: str, duration: int = 0):
         _, resp = await self._call(
-            command, "command", "post", "/command/{id}/activate", json={"duration": duration}
+            command,
+            "command",
+            "post",
+            "/command/{id}/activate",
+            json={"duration": duration},
         )
         if resp is None:
             return
@@ -330,7 +347,7 @@ class REST:
             if self._on_drefs_changed:
                 self._on_drefs_changed(changed)
 
-    def _parse_socket_response(self, data: dict[str, any]):
+    def _parse_socket_response(self, data: dict[str, typing.Any]):
         if data["type"] == "dataref_update_values":
             for id, values in data["data"].items():
                 if isinstance(values, list):
@@ -369,7 +386,7 @@ class REST:
                 self._xplane_ready = False
                 continue
 
-    def get_dref_value(self, dref: str):
+    def get_dref_value(self, dref: str | list[str]):
         if isinstance(dref, list):
             return [self._dref_cache.get(d) for d in dref]
         return self._dref_cache.get(dref)
@@ -402,7 +419,7 @@ class REST:
         logger.warning(f"Could not find button `{button}`")
         return False
 
-    async def read_display(self, color="b"):
+    async def read_display(self, color: str = "b") -> list[str | None]:
         lines = []
         for dataref in CONTENT:
             lines.append(await self.get_dataref(dataref + color))
@@ -413,13 +430,13 @@ class REST:
     async def find_row_in_display(
         self,
         text: str,
-        color="b",
-        secondary=None,
-        direction="UP",
-        iterate=True,
-        timeout=5,
-        side=None,
-    ):
+        color: str = "b",
+        secondary: str | None = None,
+        direction: typing.Literal["UP", "DOWN"] = "UP",
+        iterate: bool = True,
+        timeout: float = 5,
+        side: typing.Literal["L", "R"] | None = None,
+    ) -> int | None:
         """Row holding text; side "L" or "R" matches only that column's entry"""
         start_time = time.time()
         found = False
@@ -462,7 +479,7 @@ class REST:
 
 if __name__ == "__main__":
 
-    def on_drefs_changed(drefs):
+    def on_drefs_changed(drefs: dict[str, float]):
         print("drefs", drefs)
 
     rest = REST(on_drefs_changed=on_drefs_changed)

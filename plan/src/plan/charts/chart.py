@@ -1,24 +1,29 @@
 """Approach chart data from the sim's CIFP and apt.dat: every leg of an
 approach with its constraints, the localizer and the airport's frequencies."""
 
-from dataclasses import dataclass, field
-from functools import cache
 import mmap
 import os
+from dataclasses import dataclass
+from dataclasses import field
+from functools import cache
 
-from ..core.apt import find_airport_rows, parse_airport_data, threshold
-from ..core.cifp import (
-    CHART_APPROACH_TYPES,
-    Leg,
-    parse_int,
-    procedure_legs,
-    procedure_names,
-    read_rows,
-    runway_from_row,
-)
-from ..core.earth_nav import NavaidRow, read_navaids
+from ..core.apt import find_airport_rows
+from ..core.apt import parse_airport_data
+from ..core.apt import threshold
+from ..core.cifp import CHART_APPROACH_TYPES
+from ..core.cifp import Leg
+from ..core.cifp import parse_int
+from ..core.cifp import procedure_legs
+from ..core.cifp import procedure_names
+from ..core.cifp import read_rows
+from ..core.cifp import runway_from_row
+from ..core.earth_nav import Ils
+from ..core.earth_nav import NavaidRow
+from ..core.earth_nav import read_navaids
 from ..core.fms import get_waypoint
 from ..core.geo import nm
+from ..core.types import AirportRecord
+from ..core.types import LatLon
 from ..core.xplane import XPlanePaths
 
 # apt.dat frequency rows, in kHz
@@ -98,9 +103,10 @@ def airport_details(apt_path: str, icao: str):
     """(frequencies as (service, MHz, name), transition altitude, transition
     level) from icao's apt.dat rows; the transition ones None when not given"""
     try:
-        with open(apt_path, "rb") as f, mmap.mmap(
-            f.fileno(), 0, access=mmap.ACCESS_READ
-        ) as apd:
+        with (
+            open(apt_path, "rb") as f,
+            mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as apd,
+        ):
             found = find_airport_rows(apd, icao.encode())
     except OSError:
         return [], None, None
@@ -127,9 +133,10 @@ def traffic_patterns(apt_path: str, icao: str) -> dict[str, str]:
     """Runway (35L) -> "left" or "right" from the VFR traffic pattern rows of
     icao's ATC flows in apt.dat, the first given for each runway"""
     try:
-        with open(apt_path, "rb") as f, mmap.mmap(
-            f.fileno(), 0, access=mmap.ACCESS_READ
-        ) as apd:
+        with (
+            open(apt_path, "rb") as f,
+            mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as apd,
+        ):
             found = find_airport_rows(apd, icao.encode())
     except OSError:
         return {}
@@ -151,7 +158,9 @@ def runway_rows(
     neither, None when the CIFP has no file for icao"""
     try:
         runways = [
-            runway_from_row(row) for kind, row in read_rows(paths.cifp, icao) if kind == "RWY"
+            runway_from_row(row)
+            for kind, row in read_rows(paths.cifp, icao)
+            if kind == "RWY"
         ]
     except OSError:
         return None
@@ -170,7 +179,12 @@ def runway_rows(
     return found
 
 
-def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
+def locate_legs(
+    paths: XPlanePaths,
+    icao: str,
+    legs: list[Leg],
+    runways: dict[str, tuple[LatLon, int | None]],
+):
     """Set each leg's fix position, and its navaid's for legs measured from
     it; runways as runway_rows gives them"""
     positions = {}
@@ -197,7 +211,10 @@ def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
         if leg.path not in ("AF", "FD", "CD", "VD") or not leg.navaid:
             continue
         found = get_waypoint(
-            [leg.navaid, "1", "1", leg.navaid_region], icao, paths.earth_fix, paths.earth_nav
+            [leg.navaid, "1", "1", leg.navaid_region],
+            icao,
+            paths.earth_fix,
+            paths.earth_nav,
         )
         if found:
             leg.navaid_lat, leg.navaid_lon = found.latitude, found.longitude
@@ -207,8 +224,8 @@ def read_approach(
     paths: XPlanePaths,
     icao: str,
     approach: str,
-    localizers: dict | None = None,
-    far_ends: dict | None = None,
+    localizers: dict[str, Ils] | None = None,
+    far_ends: dict[str, LatLon | None] | None = None,
     airport_elevation: int | None = None,
 ) -> ApproachChart | None:
     """The approach's legs with their fix positions, None when the CIFP lacks
@@ -284,7 +301,11 @@ class Navaid:
 
     @property
     def frequency_text(self) -> str:
-        return f"{self.frequency:.0f}" if self.kind.startswith("NDB") else f"{self.frequency:.2f}"
+        return (
+            f"{self.frequency:.0f}"
+            if self.kind.startswith("NDB")
+            else f"{self.frequency:.2f}"
+        )
 
     @property
     def morse(self) -> str:
@@ -292,12 +313,42 @@ class Navaid:
 
 
 MORSE = {
-    "A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.", "G": "--.",
-    "H": "....", "I": "..", "J": ".---", "K": "-.-", "L": ".-..", "M": "--", "N": "-.",
-    "O": "---", "P": ".--.", "Q": "--.-", "R": ".-.", "S": "...", "T": "-", "U": "..-",
-    "V": "...-", "W": ".--", "X": "-..-", "Y": "-.--", "Z": "--..", "0": "-----",
-    "1": ".----", "2": "..---", "3": "...--", "4": "....-", "5": ".....", "6": "-....",
-    "7": "--...", "8": "---..", "9": "----.",
+    "A": ".-",
+    "B": "-...",
+    "C": "-.-.",
+    "D": "-..",
+    "E": ".",
+    "F": "..-.",
+    "G": "--.",
+    "H": "....",
+    "I": "..",
+    "J": ".---",
+    "K": "-.-",
+    "L": ".-..",
+    "M": "--",
+    "N": "-.",
+    "O": "---",
+    "P": ".--.",
+    "Q": "--.-",
+    "R": ".-.",
+    "S": "...",
+    "T": "-",
+    "U": "..-",
+    "V": "...-",
+    "W": ".--",
+    "X": "-..-",
+    "Y": "-.--",
+    "Z": "--..",
+    "0": "-----",
+    "1": ".----",
+    "2": "..---",
+    "3": "...--",
+    "4": "....-",
+    "5": ".....",
+    "6": "-....",
+    "7": "--...",
+    "8": "---..",
+    "9": "----.",
 }
 # A navaid further than this from the airport is another one with the same ident, nm
 NAVAID_RANGE_NM = 80
@@ -338,7 +389,8 @@ def vor_dmes_near(
 def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid | None:
     """The navaid with ident nearest near, with a DME at it noted in its kind"""
     rows = [
-        r for r in _navaids_by_ident(paths.earth_nav).get(ident, [])
+        r
+        for r in _navaids_by_ident(paths.earth_nav).get(ident, [])
         if nm(near, (r.lat, r.lon)) <= NAVAID_RANGE_NM
     ]
     if not rows:
@@ -363,7 +415,9 @@ def approach_label(approach: str) -> str:
     return f"{approach} – {title_for(approach, runway)}"
 
 
-def chart_airports(paths: XPlanePaths, airports: dict) -> dict[str, str]:
+def chart_airports(
+    paths: XPlanePaths, airports: dict[str, AirportRecord]
+) -> dict[str, str]:
     """ICAO -> "ICAO name" for every airport with procedures in the CIFP, by
     ICAO; airports maps ICAO -> airports-py record"""
     try:
@@ -371,7 +425,8 @@ def chart_airports(paths: XPlanePaths, airports: dict) -> dict[str, str]:
     except OSError:
         return {}
     return {
-        icao: f"{icao} {airports.get(icao, {}).get('airport', '')}".strip() for icao in icaos
+        icao: f"{icao} {airports.get(icao, {}).get('airport', '')}".strip()
+        for icao in icaos
     }
 
 
@@ -387,7 +442,9 @@ def missed_text(chart: ApproachChart) -> str:
             parts.append(f"{turn}{what} {course}{' to ' + alt if alt else ''}".strip())
         elif leg.path in ("CF", "TF", "DF", "IF"):
             via = f"on course {course} " if leg.path == "CF" and course else ""
-            parts.append(f"{turn}{via}to {leg.fix}{' at ' + alt if alt else ''}".strip())
+            parts.append(
+                f"{turn}{via}to {leg.fix}{' at ' + alt if alt else ''}".strip()
+            )
         elif leg.path in ("HM", "HA", "HF"):
             parts.append(f"hold at {leg.fix}{' at ' + alt if alt else ''}")
         elif leg.path in ("VM", "VI", "CI"):
@@ -395,7 +452,9 @@ def missed_text(chart: ApproachChart) -> str:
                 parts.append(f"{turn}heading {course}".strip())
             parts.append("then as directed (vectors)")
         elif leg.path in ("CD", "VD", "FD"):
-            parts.append(f"{turn}on course {course} to {leg.distance or ''} DME {leg.navaid}")
+            parts.append(
+                f"{turn}on course {course} to {leg.distance or ''} DME {leg.navaid}"
+            )
     text = ", ".join(dict.fromkeys(p for p in parts if p))
     return text[:1].upper() + text[1:] if text else "Not in navdata"
 

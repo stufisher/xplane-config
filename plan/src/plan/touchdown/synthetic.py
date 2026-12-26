@@ -2,20 +2,38 @@
 crosswind from the left. Gives the offline flights a replay, and without its
 noise the replay's ideal landing for a runway, Vapp and wind."""
 
-from functools import cache
 import math
 import random
+from functools import cache
+from typing import TYPE_CHECKING
 
-from ..core.units import FT_TO_M, KT_TO_MS
-from .geometry import GEAR_X_M, MAINS, REF_HEIGHT_M, lowest_main, wheel_z
-from .replay import LandingRecording, LandingSample
+from ..core.apt import Runway
+from ..core.units import FT_TO_M
+from ..core.units import KT_TO_MS
+from .geometry import GEAR_X_M
+from .geometry import MAINS
+from .geometry import REF_HEIGHT_M
+from .geometry import lowest_main
+from .geometry import wheel_z
+from .replay import LandingRecording
+from .replay import LandingSample
 from .touchdown import _offsets
+
+if TYPE_CHECKING:
+    from .replay_view import ReplayEvent
+    from .replay_view import ReplaySample
 
 G = 9.80665
 
 RUNWAY = {
-    "name": "27L", "length_m": 3000, "width_m": 45, "elevation_ft": 400,
-    "gs_deg": 3.0, "tch_ft": 50, "aiming_point_m": 400, "tdz_m": 900,
+    "name": "27L",
+    "length_m": 3000,
+    "width_m": 45,
+    "elevation_ft": 400,
+    "gs_deg": 3.0,
+    "tch_ft": 50,
+    "aiming_point_m": 400,
+    "tdz_m": 900,
 }
 VAPP_KT = 137
 HEADWIND_KT = 10
@@ -43,7 +61,7 @@ GEAR_ZETA = 0.45
 AUTOBRAKE_MED = 3.0  # m/s²
 
 
-def smooth(u):
+def smooth(u: float) -> float:
     u = min(max(u, 0.0), 1.0)
     return u * u * (3 - 2 * u)
 
@@ -51,28 +69,36 @@ def smooth(u):
 class Wobble:
     """Smooth pseudo-random signal: a few sines with random phases."""
 
-    def __init__(self, rng, amp, periods):
-        self.parts = [(amp / len(periods), 2 * math.pi / p, rng.uniform(0, 2 * math.pi))
-                      for p in periods]
+    def __init__(self, rng: random.Random, amp: float, periods: list[float]):
+        self.parts = [
+            (amp / len(periods), 2 * math.pi / p, rng.uniform(0, 2 * math.pi))
+            for p in periods
+        ]
 
-    def __call__(self, t):
+    def __call__(self, t: float):
         return sum(a * math.sin(w * t + ph) for a, w, ph in self.parts)
 
 
 def simulate(
-    gs_deg=RUNWAY["gs_deg"], tch_ft=RUNWAY["tch_ft"], vapp_kt=VAPP_KT, headwind_kt=HEADWIND_KT,
-    cross_kt=-XWIND_KT, noise=1.0,
-):
+    gs_deg: float = RUNWAY["gs_deg"],
+    tch_ft: float = RUNWAY["tch_ft"],
+    vapp_kt: float = VAPP_KT,
+    headwind_kt: float = HEADWIND_KT,
+    cross_kt: float = -XWIND_KT,
+    noise: float = 1.0,
+) -> "tuple[list[ReplaySample], list[ReplayEvent]]":
     """Samples and events in the viewer's runway frame. cross_kt is from the
     right; noise 0 flies it exactly"""
-    rng = random.Random(27)
+    rng = random.Random(27)  # noqa: S311 - simulated flying
     tan_gs = math.tan(math.radians(gs_deg))
     tch = tch_ft * FT_TO_M
     approach_gs = (vapp_kt - headwind_kt) * KT_TO_MS
     crab = math.degrees(math.asin(max(-0.5, min(0.5, cross_kt / vapp_kt))))
     # Into wind, the synthetic landing's 1.3° for its 15 kt
     decrab_bank = max(-3.0, min(3.0, DECRAB_BANK * -cross_kt / XWIND_KT))
-    gauss = lambda sd: rng.gauss(0, sd) * noise
+
+    def gauss(sd: float) -> float:
+        return rng.gauss(0, sd) * noise
 
     w_gs = Wobble(rng, 1.5 * KT_TO_MS * noise, [17, 31])
     w_ias = Wobble(rng, 1.5 * noise, [3.1, 7.3, 13])
@@ -97,10 +123,10 @@ def simulate(
     touched = [False, False, False]
     flare = retard = td = None
     abrake_t = rev_t = slow_t = None
-    samples = []
+    samples: "list[ReplaySample]" = []
     step = 0
 
-    def event(label):
+    def event(label: str):
         events.setdefault(label, round(t, 2))
 
     while True:
@@ -155,8 +181,7 @@ def simulate(
             th = math.radians(pitch)
             x_m = GEAR_X_M[MAINS[0]]
             h_eq = -MAIN_STATIC_M - x_m * math.sin(th) + REF_HEIGHT_M * math.cos(th)
-            accel_z = (-GEAR_OMEGA ** 2 * (h - h_eq)
-                       - 2 * GEAR_ZETA * GEAR_OMEGA * vz)
+            accel_z = -(GEAR_OMEGA**2) * (h - h_eq) - 2 * GEAR_ZETA * GEAR_OMEGA * vz
             vz += accel_z * DT
 
             speedbrake = smooth((tg - 0.4) / 0.6)
@@ -198,25 +223,41 @@ def simulate(
         if step % OUT_EVERY == 0:
             struts = [max(0.0, -wheel_z(h, pitch, bank, i)) for i in range(3)]
             on_ground = [1 if s > 0 else 0 for s in struts]
-            noisy_g = 1 + accel_z / G + (gauss(0.008) if phase != "ground" else gauss(0.015))
-            samples.append({
-                "t": round(t, 2),
-                "x_m": round(x, 2), "y_m": round(y, 2), "h_ft": round(h / FT_TO_M, 2),
-                "pitch": round(pitch + gauss(0.04), 2),
-                "bank": round(bank + gauss(0.04), 2),
-                "hdg_rel": round(hdg, 2),
-                "ias_kt": round(gs / KT_TO_MS + headwind_kt + w_ias(t) + gauss(0.3), 1),
-                "gs_kt": round(gs / KT_TO_MS, 1),
-                "vs_fpm": round(vz / FT_TO_M * 60 + gauss(20) + (30 * noise * math.sin(t * 1.7) if phase != "ground" else 0)),
-                "g": round(noisy_g, 3),
-                "flap": 4, "gear_down": 1, "gear_lever": 1,
-                "gear_ind": [2, 2, 2], "gear_door": [0, 0, 0],
-                "speedbrake": round(speedbrake, 3),
-                "thr1": round(thr, 3), "thr2": round(thr, 3),
-                "ap": ap,
-                "on_ground": on_ground,
-                "strut_m": [round(s, 3) for s in struts],
-            })
+            noisy_g = (
+                1 + accel_z / G + (gauss(0.008) if phase != "ground" else gauss(0.015))
+            )
+            samples.append(
+                {
+                    "t": round(t, 2),
+                    "x_m": round(x, 2),
+                    "y_m": round(y, 2),
+                    "h_ft": round(h / FT_TO_M, 2),
+                    "pitch": round(pitch + gauss(0.04), 2),
+                    "bank": round(bank + gauss(0.04), 2),
+                    "hdg_rel": round(hdg, 2),
+                    "ias_kt": round(
+                        gs / KT_TO_MS + headwind_kt + w_ias(t) + gauss(0.3), 1
+                    ),
+                    "gs_kt": round(gs / KT_TO_MS, 1),
+                    "vs_fpm": round(
+                        vz / FT_TO_M * 60
+                        + gauss(20)
+                        + (30 * noise * math.sin(t * 1.7) if phase != "ground" else 0)
+                    ),
+                    "g": round(noisy_g, 3),
+                    "flap": 4,
+                    "gear_down": 1,
+                    "gear_lever": 1,
+                    "gear_ind": [2, 2, 2],
+                    "gear_door": [0, 0, 0],
+                    "speedbrake": round(speedbrake, 3),
+                    "thr1": round(thr, 3),
+                    "thr2": round(thr, 3),
+                    "ap": ap,
+                    "on_ground": on_ground,
+                    "strut_m": [round(s, 3) for s in struts],
+                }
+            )
             if phase == "ground" and gs <= END_GS_KT * KT_TO_MS:
                 break
 
@@ -238,7 +279,7 @@ def _simulated():
     return simulate()
 
 
-def recording_on(end, other, elevation_ft: float) -> LandingRecording:
+def recording_on(end: Runway, other: Runway, elevation_ft: float) -> LandingRecording:
     """The landing as the recorder would have saved it on apt.dat runway end
     (towards other), its threshold elevation_ft"""
     samples, _ = _simulated()
@@ -252,32 +293,40 @@ def recording_on(end, other, elevation_ft: float) -> LandingRecording:
         east = x * math.sin(hdg) + y * math.cos(hdg)
         lever = _lever(s["thr1"])
         strut = s["strut_m"]
-        out.append(LandingSample(
-            t=s["t"],
-            lat=end.lat + north / m_per_deg,
-            lon=end.lon + east / (m_per_deg * math.cos(math.radians(end.lat))),
-            alt_ft=round(elevation_ft + s["h_ft"], 1),
-            agl_ft=round(s["h_ft"] - REF_HEIGHT_M / FT_TO_M, 1),
-            pitch=s["pitch"],
-            bank=s["bank"],
-            heading=(rwy_hdg + s["hdg_rel"]) % 360,
-            track=rwy_hdg,
-            ias_kt=s["ias_kt"],
-            gs_kt=s["gs_kt"],
-            vs_fpm=s["vs_fpm"],
-            g=s["g"],
-            flap=s["flap"],
-            spoiler_l=s["speedbrake"],
-            spoiler_r=s["speedbrake"],
-            speedbrake_lever=-0.5,
-            thr1=lever,
-            thr2=lever,
-            ap=s["ap"],
-            gear_lever=1,
-            gear_ind_n=2, gear_ind_l=2, gear_ind_r=2,
-            door_n=0.0, door_l=0.0, door_r=0.0,
-            strut0=strut[0], strut1=strut[1], strut2=strut[2],
-        ))
+        out.append(
+            LandingSample(
+                t=s["t"],
+                lat=end.lat + north / m_per_deg,
+                lon=end.lon + east / (m_per_deg * math.cos(math.radians(end.lat))),
+                alt_ft=round(elevation_ft + s["h_ft"], 1),
+                agl_ft=round(s["h_ft"] - REF_HEIGHT_M / FT_TO_M, 1),
+                pitch=s["pitch"],
+                bank=s["bank"],
+                heading=(rwy_hdg + s["hdg_rel"]) % 360,
+                track=rwy_hdg,
+                ias_kt=s["ias_kt"],
+                gs_kt=s["gs_kt"],
+                vs_fpm=s["vs_fpm"],
+                g=s["g"],
+                flap=s["flap"],
+                spoiler_l=s["speedbrake"],
+                spoiler_r=s["speedbrake"],
+                speedbrake_lever=-0.5,
+                thr1=lever,
+                thr2=lever,
+                ap=s["ap"],
+                gear_lever=1,
+                gear_ind_n=2,
+                gear_ind_l=2,
+                gear_ind_r=2,
+                door_n=0.0,
+                door_l=0.0,
+                door_r=0.0,
+                strut0=strut[0],
+                strut1=strut[1],
+                strut2=strut[2],
+            )
+        )
     idle, cl, mct = TOLISS_DETENTS
     return LandingRecording(samples=out, thr_idle=idle, thr_cl=cl, thr_mct=mct)
 

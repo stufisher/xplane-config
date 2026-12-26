@@ -1,26 +1,39 @@
 import asyncio
-from datetime import date, datetime, time, timedelta, timezone
 import logging
+from datetime import date
+from datetime import datetime
+from datetime import time
+from datetime import timedelta
+from datetime import timezone
+from typing import Callable
 
 from nicegui import background_tasks
 
-from .apt import APT
-from .fms import FMS, Waypoint, airport_position
+from ..fuel import drefs as fuel_drefs
+from ..fuel.loading import Loading
+from ..ground import drefs as ground_drefs
+from ..ground.services import GroundServices
+from ..takeoff.to import CG_DREF
+from ..takeoff.to import WEIGHT_DREF
+from ..takeoff.to import FlexVSpeeds
+from ..takeoff.to import TOCalculator
+from ..touchdown import drefs as touchdown_drefs
+from ..touchdown import replay_drefs
+from ..touchdown.replay import LandingRecorder
+from ..touchdown.replay import LandingRecording
+from ..touchdown.touchdown import Touchdown
+from ..touchdown.touchdown import TouchdownMonitor
 from . import location
+from .apt import APT
+from .fms import FMS
+from .fms import FMSPlan
+from .fms import Waypoint
+from .fms import airport_position
 from .location import Location
 from .rest import REST
 from .udp import UDP
 from .weather import WeatherSource
 from .xplane import XPlanePaths
-from ..fuel import drefs as fuel_drefs
-from ..fuel.loading import Loading
-from ..ground import drefs as ground_drefs
-from ..ground.services import GroundServices
-from ..takeoff.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
-from ..touchdown import drefs as touchdown_drefs
-from ..touchdown import replay_drefs
-from ..touchdown.replay import LandingRecorder
-from ..touchdown.touchdown import TouchdownMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -49,20 +62,19 @@ SUBSCRIPTIONS = [
 ]
 
 
-
 class Plan:
     def __init__(
         self,
         apt: APT,
-        update_time: callable = None,
-        update_location: callable = None,
+        update_time: Callable[[], None] | None = None,
+        update_location: Callable[[], None] | None = None,
         paths: XPlanePaths = XPlanePaths(),
         host: str = "localhost",
         rest_drefs: bool = False,
         is_offline: bool = False,
-        on_touchdown: callable = None,
+        on_touchdown: Callable[[Touchdown, float | None], None] | None = None,
         rest_port: int = 8086,
-        on_landing_recorded: callable = None,
+        on_landing_recorded: Callable[[LandingRecording], None] | None = None,
     ):
         self._fms = FMS(apt, paths)
         # MCDU input and display always go through REST
@@ -104,7 +116,7 @@ class Plan:
         self.landing_recorder = LandingRecorder()
         self._on_landing_recorded = on_landing_recorded
 
-    def on_drefs_changed(self, drefs: dict[str, any]):
+    def on_drefs_changed(self, drefs: dict[str, float]):
         for dref in drefs:
             if dref == TIME_DREF:
                 if self._update_time:
@@ -115,7 +127,9 @@ class Plan:
                     self._update_location()
         if touchdown_drefs.TRIGGERS.intersection(drefs):
             self._check_touchdown()
-        if touchdown_drefs.TRIGGERS.intersection(drefs) or replay_drefs.TRIGGERS.intersection(drefs):
+        if touchdown_drefs.TRIGGERS.intersection(
+            drefs
+        ) or replay_drefs.TRIGGERS.intersection(drefs):
             self._record_landing()
         self.loading.on_drefs_changed(drefs)
 
@@ -153,22 +167,27 @@ class Plan:
         magnetic variation"""
         value = self._drefs.get_dref_value
         wind = value(touchdown_drefs.WIND_DIR_DREF)
-        psi, mag_psi = value(touchdown_drefs.HEADING_DREF), value(location.MAG_HEADING_DREF)
+        psi, mag_psi = (
+            value(touchdown_drefs.HEADING_DREF),
+            value(location.MAG_HEADING_DREF),
+        )
         if None in (wind, psi, mag_psi):
             return None
         return (wind + psi - mag_psi) % 360
 
     async def _init(self):
         await self._rest._init()
-        self._drefs.set_subscribed_drefs(self._merged(
-            SUBSCRIPTIONS
-            + location.SUBSCRIPTIONS
-            + fuel_drefs.SUBSCRIPTIONS
-            + ground_drefs.SUBSCRIPTIONS
-            + touchdown_drefs.SUBSCRIPTIONS
-            + replay_drefs.SUBSCRIPTIONS
-            + self._extra_drefs
-        ))
+        self._drefs.set_subscribed_drefs(
+            self._merged(
+                SUBSCRIPTIONS
+                + location.SUBSCRIPTIONS
+                + fuel_drefs.SUBSCRIPTIONS
+                + ground_drefs.SUBSCRIPTIONS
+                + touchdown_drefs.SUBSCRIPTIONS
+                + replay_drefs.SUBSCRIPTIONS
+                + self._extra_drefs
+            )
+        )
         background_tasks.create(self._drefs.socket_client())
 
     def _merged(self, keys: list[str]) -> list[str]:
@@ -186,7 +205,7 @@ class Plan:
         """Make a local flight from runway (RW27) at icao the current plan"""
         self._plan = await self._fms.local_plan(icao, runway)
 
-    async def with_fields(self, base, **fields):
+    async def with_fields(self, base: FMSPlan, **fields: str | None) -> FMSPlan:
         """A copy of base, the current plan or a copy of it, with other
         departure or arrival fields and their procedures; the current plan and
         its file stay as they are"""
@@ -251,7 +270,12 @@ class Plan:
         return self.weather.forecast(self._plan.ADEP)
 
     async def mcdu_init(
-        self, cost=10, flt_number="A123", cruise_alt=350, plan=None, alternate=None
+        self,
+        cost: int | str = 10,
+        flt_number: str = "A123",
+        cruise_alt: int | str = 350,
+        plan: FMSPlan | None = None,
+        alternate: str | None = None,
     ):
         """Fill INIT and the flight plan's procedures; plan, when given, is a
         copy of the current plan with another departure or arrival, and
@@ -295,7 +319,7 @@ class Plan:
         logger.info(f"MCDU: Setting departure runway {dep_runway}")
         row_id = await self._rest.find_row_in_display(dep_runway)
         if row_id is not None:
-            await self._rest.press_button(f"{row_id+1}L")
+            await self._rest.press_button(f"{row_id + 1}L")
         else:
             logger.warning(f"Could not set departure runway `{dep_runway}`")
 
@@ -305,15 +329,12 @@ class Plan:
         logger.info(f"MCDU: Setting departure SID {sid}")
         row_id = await self._rest.find_row_in_display(sid)
         if row_id is not None:
-            await self._rest.press_button(f"{row_id+1}L")
+            await self._rest.press_button(f"{row_id + 1}L")
         else:
             logger.warning(f"Could not set departure SID `{sid}`")
 
         # The first TRANS entry, at 2R, is NO TRANS
-        if not (
-            plan.SIDTRANS
-            and await self._select_transition(plan.SIDTRANS, "SID")
-        ):
+        if not (plan.SIDTRANS and await self._select_transition(plan.SIDTRANS, "SID")):
             await self._rest.press_button("2R")
         await self._rest.press_button("6R")
 
@@ -334,7 +355,7 @@ class Plan:
                 app = prefixes[app[0]] + app[1:]
             row_id = await self._rest.find_row_in_display(app)
             if row_id is not None:
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
             else:
                 # Try dashed variant
                 if (
@@ -344,7 +365,7 @@ class Plan:
                     logger.info(f"MCDU: Trying dashed variant of APP `{app}`")
                     row_id = await self._rest.find_row_in_display(app, direction="DOWN")
                     if row_id is not None:
-                        await self._rest.press_button(f"{row_id+1}L")
+                        await self._rest.press_button(f"{row_id + 1}L")
                     else:
                         logger.warning(f"Could not set departure APP `{app}`")
                 else:
@@ -356,7 +377,7 @@ class Plan:
                 logger.info(f"MCDU: Setting arrival STAR {star}")
                 row_id = await self._rest.find_row_in_display(star)
                 if row_id is not None:
-                    await self._rest.press_button(f"{row_id+1}L")
+                    await self._rest.press_button(f"{row_id + 1}L")
                 else:
                     logger.warning(f"Could not set departure STAR `{star}`")
             else:
@@ -366,11 +387,11 @@ class Plan:
         elif des_runway:
             logger.info(f"MCDU: No procedures, setting dest runway {des_runway}")
             if row_id is not None:
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
             # Set no STAR
             row_id = await self._rest.find_row_in_display("NO STAR")
             if row_id is not None:
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
 
         else:
             logger.warning("MCDU: No Desintation")
@@ -389,7 +410,7 @@ class Plan:
             if manual_id is None:
                 logger.info("MCDU: Removing discontinuity")
                 await self._rest.press_button("CLR")
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
                 await self._rest.press_button("6R")
             else:
                 logger.info("Not removing discontinuity, part of manual")
@@ -401,11 +422,17 @@ class Plan:
         if row_id is None:
             logger.warning(f"Could not set {kind} transition `{transition}`")
             return False
-        await self._rest.press_button(f"{row_id+1}R")
+        await self._rest.press_button(f"{row_id + 1}R")
         return True
 
     async def calc_takeoff(
-        self, icao, runway, to_flaps="1", runway_condition=0, packs=True, anti_ice=False
+        self,
+        icao: str,
+        runway: str,
+        to_flaps: str = "1",
+        runway_condition: int = 0,
+        packs: bool = True,
+        anti_ice: bool = False,
     ) -> FlexVSpeeds | None:
         """Takeoff speeds, flex and trim for runway (RW27 or 27) at icao, kept
         as self.takeoff; None, logged, without the weight, CG, weather or
@@ -428,13 +455,18 @@ class Plan:
         self.takeoff = flex_vspeeds
         return flex_vspeeds
 
-    async def takeoff_runway(self, icao, runway) -> FlexVSpeeds | None:
+    async def takeoff_runway(self, icao: str, runway: str) -> FlexVSpeeds | None:
         """The runway (RW27 or 27) and its wind for the takeoff drawing when
         the speeds can't be calculated"""
         return await self._to.runway_only(icao, runway.replace("RW", ""))
 
     async def mcdu_perf(
-        self, to_flaps="1", runway_condition=0, packs=True, anti_ice=False, plan=None
+        self,
+        to_flaps: str = "1",
+        runway_condition: int = 0,
+        packs: bool = True,
+        anti_ice: bool = False,
+        plan: FMSPlan | None = None,
     ):
         """Calculate the takeoff for plan's departure runway, the current
         plan's when not given, and write it into the MCDU PERF page"""

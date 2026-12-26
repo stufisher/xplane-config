@@ -1,10 +1,11 @@
 import json
-from typing import Callable
 
 from nicegui import ui
 
 from ..core.grib import Winds
-from ..planner.enroute import RouteWindPiece, route_wind
+from ..core.types import ArrivalLookup
+from ..planner.enroute import RouteWindPiece
+from ..planner.enroute import route_wind
 
 # Colour of each tailwind, kt, from the strongest headwind: the last one whose
 # start the wind reaches
@@ -57,7 +58,7 @@ def piece_text(piece: RouteWindPiece) -> str:
 class RouteWind:
     """Colours the route on the map by its wind"""
 
-    def __init__(self, plan: Callable):
+    def __init__(self, plan: ArrivalLookup):
         # The plan drawn on the map
         self._plan = plan
         self._leaflet = None
@@ -80,18 +81,22 @@ class RouteWind:
     def update(self):
         """Draw again when the route or the winds have changed"""
         plan = self._plan() if self._winds else None
-        pieces = json.dumps([
+        pieces = json.dumps(
             [
-                [round(v, 5) for v in piece.start],
-                [round(v, 5) for v in piece.end],
-                band_colour(piece.tailwind),
-                piece_text(piece),
+                [
+                    [round(v, 5) for v in piece.start],
+                    [round(v, 5) for v in piece.end],
+                    band_colour(piece.tailwind),
+                    piece_text(piece),
+                ]
+                for piece in (route_wind(plan, self._winds) if plan else [])
             ]
-            for piece in (route_wind(plan, self._winds) if plan else [])
-        ])
+        )
         if pieces != self._drawn:
             self._drawn = pieces
             self._send()
 
     def _send(self):
-        self._leaflet.client.run_javascript(f"routeWind({self._leaflet.id}, {self._drawn})")
+        self._leaflet.client.run_javascript(
+            f"routeWind({self._leaflet.id}, {self._drawn})"
+        )

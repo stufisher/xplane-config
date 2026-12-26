@@ -1,24 +1,29 @@
 """SVG VFR chart round an airport: relief, airspace by class with its limits,
 VFR reporting points, nearby airports and the airport's runways."""
 
+import math
 from dataclasses import dataclass
 from html import escape
-import math
+from typing import Sequence
 
-from .chart_view import (
-    INK,
-    MUTED,
-    PAPER,
-    _airport_header,
-    _arrow,
-    _box,
-    _line,
-    _overlaps,
-    _Projection,
-    _relief,
-    _text,
-)
-from .vfr import Airspace, Circuit, NearbyAirport, ReportingPoint
+from ..core.types import Box
+from ..core.types import LatLon
+from .chart_view import INK
+from .chart_view import MUTED
+from .chart_view import PAPER
+from .chart_view import Point
+from .chart_view import _airport_header
+from .chart_view import _arrow
+from .chart_view import _box
+from .chart_view import _line
+from .chart_view import _overlaps
+from .chart_view import _Projection
+from .chart_view import _relief
+from .chart_view import _text
+from .vfr import Airspace
+from .vfr import Circuit
+from .vfr import NearbyAirport
+from .vfr import ReportingPoint
 
 WIDTH = 760
 HEIGHT = 700
@@ -60,10 +65,10 @@ class VfrChart:
     lon: float
     elevation: int | None
     # (service, MHz, name), from apt.dat
-    frequencies: list
+    frequencies: list[tuple[str, float, str]]
     transition_alt: int | None
     # Runway ends as (name, (lat, lon), (lat, lon) of the far end)
-    runways: list
+    runways: list[tuple[str, LatLon, LatLon | None]]
     airspaces: list[Airspace]
     points: list[ReportingPoint]
     airports: list[NearbyAirport]
@@ -74,24 +79,32 @@ class VfrChart:
 
 
 def _limit(text: str) -> str:
-    """"2500 MSL" -> "2500", "GND" stays, flight levels kept"""
+    """ "2500 MSL" -> "2500", "GND" stays, flight levels kept"""
     return text.replace(" MSL", "").replace("MSL", "").strip() or "?"
 
 
 def _header(chart: VfrChart) -> str:
-    transition = f"Trans alt {chart.transition_alt}" if chart.transition_alt else "Trans alt -"
-    return _airport_header(chart, "VFR", ("ATIS", "APP", "TWR", "GND", "DEL"), [transition])
+    transition = (
+        f"Trans alt {chart.transition_alt}" if chart.transition_alt else "Trans alt -"
+    )
+    return _airport_header(
+        chart, "VFR", ("ATIS", "APP", "TWR", "GND", "DEL"), [transition]
+    )
 
 
-def _polygon_label_point(points_xy, box):
+def _polygon_label_point(points_xy: Sequence[Point], box: Box):
     """A point to label an airspace at: its visible vertices' mean, inside
     the map"""
     inside = [
-        (x, y) for x, y in points_xy if box[0] + 30 < x < box[2] - 30 and box[1] + 20 < y < box[3] - 20
+        (x, y)
+        for x, y in points_xy
+        if box[0] + 30 < x < box[2] - 30 and box[1] + 20 < y < box[3] - 20
     ]
     if not inside:
         return None
-    return sum(x for x, _ in inside) / len(inside), sum(y for _, y in inside) / len(inside)
+    return sum(x for x, _ in inside) / len(inside), sum(y for _, y in inside) / len(
+        inside
+    )
 
 
 def _map(chart: VfrChart, terrain: bool) -> str:
@@ -109,10 +122,18 @@ def _map(chart: VfrChart, terrain: bool) -> str:
         f'<clipPath id="vfr"><rect x="{left}" y="{MAP_TOP}" width="{right - left}" '
         f'height="{MAP_BOTTOM - MAP_TOP}"/></clipPath><g clip-path="url(#vfr)">'
     )
-    taken = [(right - 40, MAP_TOP, right, MAP_TOP + 64), (left, MAP_BOTTOM - 30, left + 140, MAP_BOTTOM)]
+    taken: list[Box] = [
+        (right - 40, MAP_TOP, right, MAP_TOP + 64),
+        (left, MAP_BOTTOM - 30, left + 140, MAP_BOTTOM),
+    ]
     if chart.circuit:
         taken.append(
-            (right - INSET_WIDTH - 10, MAP_BOTTOM - INSET_HEIGHT - 26, right, MAP_BOTTOM)
+            (
+                right - INSET_WIDTH - 10,
+                MAP_BOTTOM - INSET_HEIGHT - 26,
+                right,
+                MAP_BOTTOM,
+            )
         )
     labels = []
 
@@ -170,7 +191,9 @@ def _map(chart: VfrChart, terrain: bool) -> str:
         x1, y1 = project(threshold)
         x2, y2 = project(far)
         parts.append(_line(x1, y1, x2, y2, 4))
-        taken.append((min(x1, x2) - 4, min(y1, y2) - 4, max(x1, x2) + 4, max(y1, y2) + 4))
+        taken.append(
+            (min(x1, x2) - 4, min(y1, y2) - 4, max(x1, x2) + 4, max(y1, y2) + 4)
+        )
     cx, cy = project((chart.lat, chart.lon))
     parts.append(
         f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="14" fill="none" stroke="{INK}" stroke-width="1.5"/>'
@@ -181,7 +204,15 @@ def _map(chart: VfrChart, terrain: bool) -> str:
         lines = [f"{space.cls} {space.name}", _limit(space.upper), _limit(space.lower)]
         width = max(len(t) for t in lines) * 5.6 + 6
         height = 38
-        for dx, dy in ((0, 0), (0, 40), (0, -40), (60, 0), (-60, 0), (60, 40), (-60, -40)):
+        for dx, dy in (
+            (0, 0),
+            (0, 40),
+            (0, -40),
+            (60, 0),
+            (-60, 0),
+            (60, 40),
+            (-60, -40),
+        ):
             bx, by = x - width / 2 + dx, y - height / 2 + dy
             if not any(_overlaps((bx, by, bx + width, by + height), o) for o in taken):
                 break
@@ -215,7 +246,14 @@ def _map(chart: VfrChart, terrain: bool) -> str:
     parts.append(_line(sx + bar, sy - 4, sx + bar, sy + 4))
     parts.append(_text(sx + bar / 2, sy - 6, f"{nm} NM", 9, "middle"))
     parts.append(
-        _text(right - 6, MAP_BOTTOM - 6, "Limits in ft AMSL, upper over lower", 8, "end", fill=MUTED)
+        _text(
+            right - 6,
+            MAP_BOTTOM - 6,
+            "Limits in ft AMSL, upper over lower",
+            8,
+            "end",
+            fill=MUTED,
+        )
     )
     return "".join(parts)
 
@@ -232,10 +270,10 @@ def _circuit_legs(chart: VfrChart):
         return None
     k = math.cos(math.radians(threshold[0]))
 
-    def to_nm(p):
+    def to_nm(p: LatLon):
         return ((p[1] - threshold[1]) * 60 * k, (p[0] - threshold[0]) * 60)
 
-    def to_lat_lon(x, y):
+    def to_lat_lon(x: float, y: float):
         return threshold[0] + y / 60, threshold[1] + x / (60 * k)
 
     fx, fy = to_nm(far)
@@ -253,7 +291,7 @@ def _circuit_legs(chart: VfrChart):
     return [(name, points[i], points[i + 1]) for i, name in enumerate(names)]
 
 
-def _circuit_inset(chart: VfrChart, legs) -> str:
+def _circuit_inset(chart: VfrChart, legs: Sequence[tuple[str, LatLon, LatLon]]) -> str:
     """Zoomed runway and circuit with each leg named and its direction
     arrowed, in the map's bottom right corner"""
     right = WIDTH - MARGIN
@@ -265,16 +303,27 @@ def _circuit_inset(chart: VfrChart, legs) -> str:
     parts = [
         f'<rect x="{x0}" y="{y0}" width="{INSET_WIDTH}" height="{INSET_HEIGHT}" '
         f'fill="{PAPER}" stroke="{INK}" stroke-width="1"/>',
-        _text(x0 + 6, y0 + 14, f"CIRCUIT RWY {circuit.runway} {circuit.side.upper()}-HAND", 10,
-              weight="bold"),
+        _text(
+            x0 + 6,
+            y0 + 14,
+            f"CIRCUIT RWY {circuit.runway} {circuit.side.upper()}-HAND",
+            10,
+            weight="bold",
+        ),
     ]
     if not circuit.published:
         parts.append(_text(x1 - 6, y0 + 14, "assumed", 8, "end", fill=MUTED))
     if chart.variation is not None:
         side = "E" if chart.variation >= 0 else "W"
         parts.append(
-            _text(x1 - 6, y1 - 6, f"Headings magnetic, VAR {abs(chart.variation):.0f}°{side}",
-                  7, "end", fill=MUTED)
+            _text(
+                x1 - 6,
+                y1 - 6,
+                f"Headings magnetic, VAR {abs(chart.variation):.0f}°{side}",
+                7,
+                "end",
+                fill=MUTED,
+            )
         )
     # Runway, numbered at each end
     ends = {name: (threshold, far) for name, threshold, far in chart.runways}
@@ -293,16 +342,24 @@ def _circuit_inset(chart: VfrChart, legs) -> str:
     side = 1 if (-uy) * inward[0] + ux * inward[1] > 0 else -1
     nx_, ny_ = -uy * side, ux * side
     parts.append(
-        _text(tx + ux * 14 + nx_ * 12, ty + uy * 14 + ny_ * 12 + 4, circuit.runway, 9, "middle", "bold")
+        _text(
+            tx + ux * 14 + nx_ * 12,
+            ty + uy * 14 + ny_ * 12 + 4,
+            circuit.runway,
+            9,
+            "middle",
+            "bold",
+        )
     )
-    for (name, start, end) in legs:
+    for name, start, end in legs:
         ax, ay = project(start)
         bx, by = project(end)
         # Magnetic heading of the leg, from its true track and the variation
         if chart.variation is not None:
             true = math.degrees(
                 math.atan2(
-                    (end[1] - start[1]) * math.cos(math.radians(start[0])), end[0] - start[0]
+                    (end[1] - start[1]) * math.cos(math.radians(start[0])),
+                    end[0] - start[0],
                 )
             )
             heading = round(true - chart.variation) % 360 or 360
@@ -310,8 +367,11 @@ def _circuit_inset(chart: VfrChart, legs) -> str:
         parts.append(_line(ax, ay, bx, by, 1.6, colour=CIRCUIT))
         mx, my = (ax + bx) / 2, (ay + by) / 2
         # Direction arrow just past the middle of the leg
-        parts.append(_arrow(mx, my, mx + (bx - ax) * 0.08, my + (by - ay) * 0.08, 7)
-                     .replace(f'fill="{INK}"', f'fill="{CIRCUIT}"'))
+        parts.append(
+            _arrow(mx, my, mx + (bx - ax) * 0.08, my + (by - ay) * 0.08, 7).replace(
+                f'fill="{INK}"', f'fill="{CIRCUIT}"'
+            )
+        )
         # Name along the leg, off it on the side away from the circuit's middle
         length = math.hypot(bx - ax, by - ay) or 1
         nx, ny = -(by - ay) / length, (bx - ax) / length
@@ -332,8 +392,18 @@ def _circuit_inset(chart: VfrChart, legs) -> str:
         angle = math.degrees(math.atan2(by - ay, bx - ax))
         if angle > 90 or angle < -90:
             angle += 180
-        parts.append(_text(lx, ly, name, 8, "middle", "bold", CIRCUIT,
-                           extra=f'transform="rotate({angle:.1f} {lx:.1f} {ly - 3:.1f})"'))
+        parts.append(
+            _text(
+                lx,
+                ly,
+                name,
+                8,
+                "middle",
+                "bold",
+                CIRCUIT,
+                extra=f'transform="rotate({angle:.1f} {lx:.1f} {ly - 3:.1f})"',
+            )
+        )
     return "".join(parts)
 
 

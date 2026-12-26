@@ -3,8 +3,56 @@ landings, from their debriefs."""
 
 from collections import Counter
 from statistics import median
+from typing import NotRequired
+from typing import TypedDict
 
-from .debrief import FAULTS, fmt, signed
+from .debrief import FAULTS
+from .debrief import DebriefItem
+from .debrief import Grade
+from .debrief import fmt
+from .debrief import signed
+
+
+class ReviewedLanding(TypedDict):
+    # Flight id
+    id: int
+    label: str
+    debrief: list[DebriefItem]
+
+
+class FaultLanding(TypedDict):
+    """A landing a fault was seen in"""
+
+    id: int
+    label: str
+    # Seconds into its replay
+    t: float
+    flown: str
+
+
+class Fault(TypedDict):
+    """A fault with the landings it was seen in"""
+
+    key: str
+    # Key of FAULTS, and its wording
+    fault: str
+    text: str
+    check: str
+    target: str
+    tip: str | None
+    grade: Grade
+    landings: list[FaultLanding]
+    # Seen in count of the landings checked; added once all are counted
+    count: NotRequired[int]
+    of: NotRequired[int]
+    typical: NotRequired[str | None]
+
+
+class LandingsReview(TypedDict):
+    # How many landings were read
+    landings: int
+    faults: list[Fault]
+
 
 RANK = {"ok": 0, "warn": 1, "bad": 2}
 # Each check's measure as the review shows it, and the faults it measures;
@@ -29,7 +77,7 @@ OWN_FIGURES = {"gate_1000", "gate_500", "final", "td_point"}
 ONLY_WHEN_MISSED = {"bounce": "td_sink"}
 
 
-def review(landings: list[dict]) -> dict:
+def review(landings: list[ReviewedLanding]) -> LandingsReview:
     """landings, newest first, each {id, label, debrief} with debrief the
     replay's checks. Gives the faults seen in more than one landing (in any,
     for a single landing), the most common share first, each {key, fault,
@@ -37,8 +85,8 @@ def review(landings: list[dict]) -> dict:
     landing {id, label, t, flown}"""
     n = len(landings)
     least = 2 if n > 1 else 1
-    found: dict[tuple[str, str], dict] = {}
-    checked: Counter = Counter()
+    found: dict[tuple[str, str], Fault] = {}
+    checked: Counter[str] = Counter()
     values: dict[tuple[str, str], list[float]] = {}
     for landing in landings:
         for it in landing["debrief"]:
@@ -47,13 +95,26 @@ def review(landings: list[dict]) -> dict:
             checked[it["key"]] += 1
             for fault in it["faults"]:
                 # The target and tip are the newest landing's, as landings come newest first
-                row = found.setdefault((it["key"], fault), {
-                    "key": it["key"], "fault": fault, "text": FAULTS.get(fault, fault), "check": it["title"],
-                    "target": it["target"], "tip": None if it["key"] in OWN_FIGURES else it["tip"],
-                    "grade": "ok", "landings": [],
-                })
+                row = found.setdefault(
+                    (it["key"], fault),
+                    {
+                        "key": it["key"],
+                        "fault": fault,
+                        "text": FAULTS.get(fault, fault),
+                        "check": it["title"],
+                        "target": it["target"],
+                        "tip": None if it["key"] in OWN_FIGURES else it["tip"],
+                        "grade": "ok",
+                        "landings": [],
+                    },
+                )
                 row["landings"].append(
-                    {"id": landing["id"], "label": landing["label"], "t": it["t"], "flown": it["flown"]}
+                    {
+                        "id": landing["id"],
+                        "label": landing["label"],
+                        "t": it["t"],
+                        "flown": it["flown"],
+                    }
                 )
                 if it["value"] is not None:
                     values.setdefault((it["key"], fault), []).append(it["value"])
@@ -68,9 +129,12 @@ def review(landings: list[dict]) -> dict:
         if measured is not None and row["fault"] not in measured:
             show = None
         row.update(
-            count=count, of=checked[ONLY_WHEN_MISSED.get(row["key"], row["key"])],
+            count=count,
+            of=checked[ONLY_WHEN_MISSED.get(row["key"], row["key"])],
             typical=show(median(values[k])) if show and values.get(k) else None,
         )
         faults.append(row)
-    faults.sort(key=lambda r: (-r["count"] / max(1, r["of"]), -RANK[r["grade"]], -r["count"]))
+    faults.sort(
+        key=lambda r: (-r["count"] / max(1, r["of"]), -RANK[r["grade"]], -r["count"])
+    )
     return {"landings": n, "faults": faults}

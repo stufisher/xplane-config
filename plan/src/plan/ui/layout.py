@@ -1,13 +1,20 @@
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
+from typing import Callable
 
 from nicegui import ui
 
 from ..ground.dialog import GroundDialog
-from .style import ECAM_CYAN, PRIMARY_COLOUR
-from .widgets import Card, Col, LogElementHandler, Row, ToggleButton, bar
+from .style import ECAM_CYAN
+from .style import PRIMARY_COLOUR
+from .widgets import Card
+from .widgets import Col
+from .widgets import LogElementHandler
+from .widgets import Row
+from .widgets import ToggleButton
+from .widgets import bar
 
 if TYPE_CHECKING:
     from .app import UI
@@ -95,7 +102,7 @@ def page_setup():
     ui.query(".nicegui-content").classes("flex-row")
 
 
-def plan_card(app: "UI", open_help: Callable):
+def plan_card(app: "UI", open_help: Callable[[], ui.dialog]):
     """Plan choice and toolbar, then the MCDU INIT inputs"""
     with Card():
         plan_select, spinner = plan_bar(app, open_help)
@@ -103,16 +110,13 @@ def plan_card(app: "UI", open_help: Callable):
     return plan_select, spinner, flight_no, cost_index, cruise_alt
 
 
-def plan_bar(app: "UI", open_help: Callable):
+def plan_bar(app: "UI", open_help: Callable[[], ui.dialog]):
     with bar():
-        plan_select = (
-            ui.select(
-                [],
-                on_change=lambda e: app.select_plan(e.value),
-                with_input=True,
-            )
-            .classes("flex-1 w-50")
-        )
+        plan_select = ui.select(
+            [],
+            on_change=lambda e: app.select_plan(e.value),
+            with_input=True,
+        ).classes("flex-1 w-50")
         spinner = ui.spinner(size="lg")
         spinner.set_visibility(False)
         with ui.button_group():
@@ -121,13 +125,9 @@ def plan_bar(app: "UI", open_help: Callable):
                 on_click=lambda e: app.update_plans(),
             )
             plan_refresh_button.tooltip("Refresh plans")
-            divert_button = ui.button(
-                icon="alt_route", on_click=app.open_divert
-            )
+            divert_button = ui.button(icon="alt_route", on_click=app.open_divert)
             divert_button.tooltip("Divert to a nearby airport")
-            planner_button = ui.button(
-                icon="table_view", on_click=app.open_planner
-            )
+            planner_button = ui.button(icon="table_view", on_click=app.open_planner)
             planner_button.tooltip("Plans table and new plans")
             help_button = ui.button(icon="help_outline", on_click=open_help)
             help_button.tooltip("Flying a 3° approach")
@@ -140,9 +140,9 @@ def flight_inputs(app: "UI"):
         flight_no = ui.input(
             "Flight No.", value="A123", placeholder="Flight No."
         ).classes("flex-1 min-w-0")
-        cost_index = ui.input(
-            "Cost", value="20", placeholder="Cost Code"
-        ).classes("flex-1 min-w-0")
+        cost_index = ui.input("Cost", value="20", placeholder="Cost Code").classes(
+            "flex-1 min-w-0"
+        )
         cruise_alt = ui.input(
             "Cruise Alt.",
             value="",
@@ -150,9 +150,13 @@ def flight_inputs(app: "UI"):
             prefix="FL",
         ).classes("flex-1 min-w-0")
         with ui.button_group().classes("shrink-0"):
-            checklist_button = ui.button(icon="checklist", on_click=app._checklist.toggle)
+            checklist_button = ui.button(
+                icon="checklist", on_click=app._checklist.toggle
+            )
             checklist_button.tooltip("Checklist")
-            flight_log_button = ui.button(icon="menu_book", on_click=app.open_flight_log)
+            flight_log_button = ui.button(
+                icon="menu_book", on_click=app.open_flight_log
+            )
             flight_log_button.tooltip("Flight log")
     return flight_no, cost_index, cruise_alt
 
@@ -212,9 +216,7 @@ def route_lines_row(app: "UI"):
                 icon="add_road",
                 on_click=app.move_aircraft_to_runway,
             )
-            spawn_aircaft_button.tooltip(
-                "Spawn aircraft at departure airport runway"
-            )
+            spawn_aircaft_button.tooltip("Spawn aircraft at departure airport runway")
             spawn_aircaft_gate_button = ui.button(
                 icon="luggage",
                 on_click=app.move_aircraft_to_gate,
@@ -232,8 +234,10 @@ def route_lines_row(app: "UI"):
 
 def fuel_row(app: "UI"):
     # Fuel and the alternate across the full width, under the buttons
-    with ui.row().classes("w-full gap-x-1 gap-y-0").style(
-        "font-size: 0.85rem; flex: none"
+    with (
+        ui.row()
+        .classes("w-full gap-x-1 gap-y-0")
+        .style("font-size: 0.85rem; flex: none")
     ):
         ui.label("FUEL")
         app._fuel.build()
@@ -262,7 +266,9 @@ def route_bar(app: "UI"):
             charts_button = ui.button(
                 icon="map", on_click=lambda: app._charts.show(choose=True)
             )
-            charts_button.tooltip("Charts: any airport's approach, VFR or airport chart")
+            charts_button.tooltip(
+                "Charts: any airport's approach, VFR or airport chart"
+            )
     return route, live_weather
 
 
@@ -283,7 +289,7 @@ def map_card(app: "UI"):
         app._checklist.build_dock(lambda: refit_map(app, card))
 
 
-def refit_map(app: "UI", card):
+def refit_map(app: "UI", card: ui.card):
     """Has the map fill its new size once the docked checklist opens or
     closes and the page has laid out"""
     with card:

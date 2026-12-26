@@ -6,11 +6,14 @@ from nicegui import ui
 from ..approach.gate import Gate
 from ..approach.view import approach_live_html
 from ..core.plan import Plan
+from ..core.types import MetarLookup
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
-from .score import landing_detail_html, landing_html
-from .touchdown import Touchdown, locate
+from .score import landing_detail_html
+from .score import landing_html
+from .touchdown import Touchdown
+from .touchdown import locate
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +29,7 @@ class LandingScore:
         self,
         plan: Plan,
         generator: Generator,
-        metar: Callable,
+        metar: MetarLookup,
         divert_icao: Callable[[], str | None],
         replay: Callable[[], None] | None = None,
         replay_saved: Callable[[], bool] | None = None,
@@ -79,7 +82,7 @@ class LandingScore:
             self._showing_approach = False
             self._row.set_visibility(False)
 
-    def on_touchdown(self, touchdown: Touchdown, track_true):
+    def on_touchdown(self, touchdown: Touchdown, track_true: float | None):
         """Show the landing, placed on a runway of the destination, diversion
         or nearest airport"""
         icaos = [
@@ -91,7 +94,9 @@ class LandingScore:
         ]
         if track_true is not None:
             for icao in dict.fromkeys(i for i in icaos if i):
-                if locate(touchdown, icao, self._generator.runway_ends(icao), track_true):
+                if locate(
+                    touchdown, icao, self._generator.runway_ends(icao), track_true
+                ):
                     break
         if touchdown.runway:
             planned = planned_landing(
@@ -114,7 +119,7 @@ class LandingScore:
         self._row.set_visibility(True)
         self.show(close_after=LANDING_POPUP_S)
 
-    def show(self, close_after=None):
+    def show(self, close_after: float | None = None):
         """Score breakdown of the last landing; close_after closes it on its
         own after that many seconds"""
         touchdown = self.last
@@ -126,11 +131,14 @@ class LandingScore:
                 ui.label("Landing").classes("text-h6")
                 # Built by landing_detail_html from escaped values
                 ui.html(
-                    landing_detail_html(touchdown, self.previous, self.last_gates), sanitize=False
+                    landing_detail_html(touchdown, self.previous, self.last_gates),
+                    sanitize=False,
                 )
                 with ui.row().classes("w-full justify-end"):
                     if self._replay:
-                        replay = ui.button("Replay", icon="3d_rotation", on_click=self._replay).props("flat")
+                        replay = ui.button(
+                            "Replay", icon="3d_rotation", on_click=self._replay
+                        ).props("flat")
                         if self._replay_saved:
                             # Greyed out until the rollout ends and the replay is
                             # saved, then pulsing if that happens while it's open
@@ -140,7 +148,9 @@ class LandingScore:
                             def refresh():
                                 saved = self._replay_saved()
                                 if saved and not replay.enabled:
-                                    replay.classes("animate-pulse").props("color=primary")
+                                    replay.classes("animate-pulse").props(
+                                        "color=primary"
+                                    )
                                 replay.set_enabled(saved)
 
                             ui.timer(1, refresh)

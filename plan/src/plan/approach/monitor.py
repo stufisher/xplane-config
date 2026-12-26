@@ -1,19 +1,27 @@
 """Records the stabilised approach gates as the aircraft descends through them"""
 
 import logging
-from typing import Callable
 
-from ..core.geo import nm
-from ..core.location import ELEVATION_DREF, LAT_DREF, LON_DREF
-from ..core.plan import FLAP_LEVER_DREF, VLS_DREF, Plan
-from ..core.units import M_TO_FT
 from ..checklist.checks import IAS_DREF
+from ..core.geo import nm
+from ..core.location import ELEVATION_DREF
+from ..core.location import LAT_DREF
+from ..core.location import LON_DREF
+from ..core.plan import FLAP_LEVER_DREF
+from ..core.plan import VLS_DREF
+from ..core.plan import Plan
+from ..core.types import ArrivalLookup
+from ..core.units import M_TO_FT
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
-from ..touchdown.drefs import AGL_DREF, BANK_DREF, VS_DREF
+from ..touchdown.drefs import AGL_DREF
+from ..touchdown.drefs import BANK_DREF
+from ..touchdown.drefs import VS_DREF
 from . import drefs
-from .gate import GATES_FT, Gate, stable
+from .gate import GATES_FT
+from .gate import Gate
+from .gate import stable
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +32,7 @@ GATE_RANGE_NM = 10
 GEAR_DOWN_LOCKED = 2
 
 
-def _runway(name):
+def _runway(name: str | None) -> str | None:
     return name.replace("RW", "") if name else None
 
 
@@ -32,7 +40,7 @@ class ApproachMonitor:
     """The gates of the current approach, each recorded once: the first
     sample at or below it while descending, after one above it"""
 
-    def __init__(self, plan: Plan, generator: Generator, arrival: Callable):
+    def __init__(self, plan: Plan, generator: Generator, arrival: ArrivalLookup):
         self._plan = plan
         self._generator = generator
         # The arrival shown, the diversion's while diverting
@@ -52,7 +60,7 @@ class ApproachMonitor:
         self.gates = []
         self._armed = set()
 
-    def _value(self, dref):
+    def _value(self, dref: str) -> float | None:
         return self._plan.dref_value(dref)
 
     def _where(self):
@@ -67,7 +75,11 @@ class ApproachMonitor:
         runway = _runway(arrival.DESRWY)
         end = ends.get(runway) or next(iter(ends.values()))
         lat, lon = self._value(LAT_DREF), self._value(LON_DREF)
-        if lat is None or lon is None or nm((lat, lon), (end.lat, end.lon)) > GATE_RANGE_NM:
+        if (
+            lat is None
+            or lon is None
+            or nm((lat, lon), (end.lat, end.lon)) > GATE_RANGE_NM
+        ):
             return None
         return arrival.ADES, runway, arrival.APP, end.elevation
 
@@ -96,13 +108,22 @@ class ApproachMonitor:
                 return gate
         return None
 
-    def _record(self, gate_ft, icao, runway, approach, height) -> Gate:
+    def _record(
+        self,
+        gate_ft: int,
+        icao: str,
+        runway: str | None,
+        approach: str | None,
+        height: float,
+    ) -> Gate:
         value = self._value
         agl = value(AGL_DREF)
         gear = [value(d) for d in drefs.GEAR_IND_DREFS]
         lever = value(drefs.GEAR_LEVER_DREF)
         vls = value(VLS_DREF) or None
-        ils = bool(approach and approach.startswith("I")) and bool(value(drefs.GS_RECEIVED_DREF))
+        ils = bool(approach and approach.startswith("I")) and bool(
+            value(drefs.GS_RECEIVED_DREF)
+        )
         gate = Gate(
             approach=self.approach,
             gate_ft=gate_ft,
@@ -117,7 +138,9 @@ class ApproachMonitor:
             vls_kt=vls,
             vs_fpm=value(VS_DREF),
             flap_lever=value(FLAP_LEVER_DREF),
-            gear_down=None if None in gear else all(g == GEAR_DOWN_LOCKED for g in gear),
+            gear_down=None
+            if None in gear
+            else all(g == GEAR_DOWN_LOCKED for g in gear),
             gear_lever_down=None if lever is None else lever != 0,
             bank_deg=value(BANK_DREF),
             gs_dev_dots=value(drefs.GS_DEV_DREF) if ils else None,
@@ -126,7 +149,7 @@ class ApproachMonitor:
         gate.stable = stable(gate)
         return gate
 
-    def _vapp(self, icao, runway) -> float | None:
+    def _vapp(self, icao: str, runway: str | None) -> float | None:
         """The app's VAPP for the runway, as the landing score works it out"""
         if not runway:
             return None

@@ -4,13 +4,25 @@ import json
 import sqlite3
 import threading
 import typing
-from dataclasses import astuple, dataclass, field, fields
+from dataclasses import astuple
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import fields
 from pathlib import Path
+from typing import TYPE_CHECKING
+from typing import Collection
+from typing import Iterable
 
 from ..approach.gate import Gate
 from ..core.paths import DATA_DIR
-from ..touchdown.replay import LandingRecording, LandingSample
-from ..touchdown.touchdown import FAIR_SHARE, GOOD_SHARE, Touchdown
+from ..touchdown.replay import LandingRecording
+from ..touchdown.replay import LandingSample
+from ..touchdown.touchdown import FAIR_SHARE
+from ..touchdown.touchdown import GOOD_SHARE
+from ..touchdown.touchdown import Touchdown
+
+if TYPE_CHECKING:
+    from ..checklist.model import AuditItem
 
 DB_FILE = "flights.sqlite"
 DAY_S = 86400
@@ -127,13 +139,17 @@ class Flight:
         return _span(self.on_z, self.in_z)
 
     @property
-    def checklist(self) -> list[dict] | None:
-        return json.loads(self.checklist_json) if self.checklist_json is not None else None
+    def checklist(self) -> "list[AuditItem] | None":
+        return (
+            json.loads(self.checklist_json) if self.checklist_json is not None else None
+        )
 
     @property
     def missed(self) -> int | None:
         found = self.checklist
-        return None if found is None else sum(1 for f in found if f["status"] == "missed")
+        return (
+            None if found is None else sum(1 for f in found if f["status"] == "missed")
+        )
 
     @property
     def trip_used_kg(self) -> float | None:
@@ -242,8 +258,19 @@ class FlightRow:
 
 # Flight columns the list shows
 ROW_COLUMNS = [
-    "id", "date", "flight_no", "dep", "arr", "diverted_to",
-    "out_z", "off_z", "on_z", "in_z", "fob_off_kg", "fob_on_kg", "trip_planned_kg",
+    "id",
+    "date",
+    "flight_no",
+    "dep",
+    "arr",
+    "diverted_to",
+    "out_z",
+    "off_z",
+    "on_z",
+    "in_z",
+    "fob_off_kg",
+    "fob_on_kg",
+    "trip_planned_kg",
 ]
 
 
@@ -290,7 +317,7 @@ APPROACHES_SQL = """(SELECT MIN(stable) AS stable FROM approach_gates
     GROUP BY flight_id, approach)"""
 
 # The list's order, newest first
-LIST_ORDER = f"f.date DESC, COALESCE({_out_sql("f.")}, f.off_z) DESC, f.id DESC"
+LIST_ORDER = f"f.date DESC, COALESCE({_out_sql('f.')}, f.off_z) DESC, f.id DESC"
 
 ROWS_SQL = f"""
 SELECT {", ".join(f"f.{c}" for c in ROW_COLUMNS)}, t.score,
@@ -325,7 +352,7 @@ def _like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _where(find: "ListFilter | None") -> tuple[str, tuple]:
+def _where(find: "ListFilter | None") -> tuple[str, tuple[str, ...]]:
     """The WHERE clause, on flights row f, and its parameters for find"""
     if find is None:
         return "", ()
@@ -349,7 +376,9 @@ def _where(find: "ListFilter | None") -> tuple[str, tuple]:
             )
             params += list(find.icaos) * 3
     if find.replay:
-        conditions.append("EXISTS (SELECT 1 FROM landing_replays r WHERE r.flight_id = f.id)")
+        conditions.append(
+            "EXISTS (SELECT 1 FROM landing_replays r WHERE r.flight_id = f.id)"
+        )
     if find.unstable:
         conditions.append(f"{STABLE_SQL} = 0")
     if find.missed:
@@ -359,6 +388,7 @@ def _where(find: "ListFilter | None") -> tuple[str, tuple]:
             f"EXISTS (SELECT 1 FROM touchdowns t WHERE t.flight_id = f.id AND {GRADE_SQL[find.grade]})"
         )
     return ("WHERE " + " AND ".join(conditions) if conditions else ""), tuple(params)
+
 
 TOTALS_SQL = f"""
 SELECT
@@ -391,14 +421,14 @@ FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
 """
 
 
-def _span(start, end) -> float | None:
+def _span(start: float | None, end: float | None) -> float | None:
     """Seconds from start to end, zulu seconds of the day, across midnight"""
     if start is None or end is None:
         return None
     return (end - start) % DAY_S
 
 
-def _columns(cls, skip=()) -> list[tuple[str, str]]:
+def _columns(cls: type, skip: Collection[str] = ()) -> list[tuple[str, str]]:
     """(name, SQL type) for each of the dataclass's fields"""
     hints = typing.get_type_hints(cls)
     sql = {int: "INTEGER", float: "REAL", str: "TEXT", bool: "INTEGER"}
@@ -406,12 +436,16 @@ def _columns(cls, skip=()) -> list[tuple[str, str]]:
     for f in fields(cls):
         if f.name in skip:
             continue
-        kind = next(t for t in typing.get_args(hints[f.name]) or (hints[f.name],) if t is not type(None))
+        kind = next(
+            t
+            for t in typing.get_args(hints[f.name]) or (hints[f.name],)
+            if t is not type(None)
+        )
         columns.append((f.name, sql[kind]))
     return columns
 
 
-def _sql(columns) -> str:
+def _sql(columns: Iterable[tuple[str, str]]) -> str:
     return ", ".join(f"{name} {kind}" for name, kind in columns)
 
 
@@ -422,7 +456,9 @@ TOUCHDOWN_COLUMNS = _columns(Touchdown)
 GATE_COLUMNS = _columns(Gate)
 LANDING_COLUMNS = _columns(LandingSample)
 # Gate fields kept as 0 or 1
-GATE_BOOLS = [f.name for f in fields(Gate) if typing.get_type_hints(Gate)[f.name] == bool | None]
+GATE_BOOLS = [
+    f.name for f in fields(Gate) if typing.get_type_hints(Gate)[f.name] == bool | None
+]
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS flights (id INTEGER PRIMARY KEY AUTOINCREMENT, {_sql(FLIGHT_COLUMNS)});
@@ -490,7 +526,9 @@ class FlightStore:
             return self._shared
         db = getattr(self._local, "db", None)
         if db is None:
-            db = sqlite3.connect(f"{Path(self._path).resolve().as_uri()}?mode=ro", uri=True)
+            db = sqlite3.connect(
+                f"{Path(self._path).resolve().as_uri()}?mode=ro", uri=True
+            )
             db.row_factory = sqlite3.Row
             self._local.db = db
         return db
@@ -506,7 +544,9 @@ class FlightStore:
             flight.id = cursor.lastrowid
         else:
             sets = ", ".join(f"{c} = ?" for c in COLUMNS)
-            self._db.execute(f"UPDATE flights SET {sets} WHERE id = ?", [*values, flight.id])
+            self._db.execute(
+                f"UPDATE flights SET {sets} WHERE id = ?", [*values, flight.id]
+            )
         self._db.commit()
         return flight
 
@@ -519,7 +559,8 @@ class FlightStore:
             values = [flight_id, *astuple(touchdown), touchdown.score]
             marks = ", ".join("?" for _ in names)
             self._db.execute(
-                f"INSERT OR REPLACE INTO touchdowns ({', '.join(names)}) VALUES ({marks})", values
+                f"INSERT OR REPLACE INTO touchdowns ({', '.join(names)}) VALUES ({marks})",
+                values,
             )
         self._db.commit()
 
@@ -548,11 +589,18 @@ class FlightStore:
         with self._db:
             for table in ("landing_samples", "landing_replays"):
                 self._db.execute(
-                    f"DELETE FROM {table} WHERE flight_id = ? AND approach = ?", (flight_id, approach)
+                    f"DELETE FROM {table} WHERE flight_id = ? AND approach = ?",
+                    (flight_id, approach),
                 )
             self._db.execute(
                 "INSERT INTO landing_replays (flight_id, approach, thr_idle, thr_cl, thr_mct) VALUES (?, ?, ?, ?, ?)",
-                (flight_id, approach, recording.thr_idle, recording.thr_cl, recording.thr_mct),
+                (
+                    flight_id,
+                    approach,
+                    recording.thr_idle,
+                    recording.thr_cl,
+                    recording.thr_mct,
+                ),
             )
             self._db.executemany(
                 f"INSERT INTO landing_samples ({', '.join(names)}) VALUES ({marks})",
@@ -561,7 +609,9 @@ class FlightStore:
 
     def has_landing(self, flight_id: int) -> bool:
         """Whether the flight has a landing replay"""
-        row = self._db.execute("SELECT 1 FROM landing_replays WHERE flight_id = ? LIMIT 1", (flight_id,))
+        row = self._db.execute(
+            "SELECT 1 FROM landing_replays WHERE flight_id = ? LIMIT 1", (flight_id,)
+        )
         return row.fetchone() is not None
 
     def landing_flights(self, icao: str, runway: str, limit: int = 20) -> list[int]:
@@ -577,16 +627,20 @@ class FlightStore:
     def replay_flights(self, limit: int) -> list[int]:
         """Flights with a landing replay, newest first"""
         rows = self._db.execute(
-            "SELECT DISTINCT flight_id FROM landing_replays ORDER BY flight_id DESC LIMIT ?", (limit,)
+            "SELECT DISTINCT flight_id FROM landing_replays ORDER BY flight_id DESC LIMIT ?",
+            (limit,),
         )
         return [row[0] for row in rows]
 
-    def landing(self, flight_id: int, approach: int | None = None) -> tuple[int, LandingRecording] | None:
+    def landing(
+        self, flight_id: int, approach: int | None = None
+    ) -> tuple[int, LandingRecording] | None:
         """(approach, its replay) for the given approach, or the flight's last
         one recorded; None without any"""
         if approach is None:
             row = self._db.execute(
-                "SELECT MAX(approach) FROM landing_replays WHERE flight_id = ?", (flight_id,)
+                "SELECT MAX(approach) FROM landing_replays WHERE flight_id = ?",
+                (flight_id,),
             ).fetchone()
             approach = row[0]
         meta = self._db.execute(
@@ -602,7 +656,9 @@ class FlightStore:
         ).fetchall()
         return approach, LandingRecording(
             samples=[LandingSample(*row) for row in rows],
-            thr_idle=meta["thr_idle"], thr_cl=meta["thr_cl"], thr_mct=meta["thr_mct"],
+            thr_idle=meta["thr_idle"],
+            thr_cl=meta["thr_cl"],
+            thr_mct=meta["thr_mct"],
         )
 
     def add_points(self, flight_id: int, points: list[TrackPoint]):
@@ -617,16 +673,21 @@ class FlightStore:
     def track(self, flight_id: int) -> list[TrackPoint]:
         names = ", ".join(name for name, _ in POINT_COLUMNS)
         rows = self._db.execute(
-            f"SELECT {names} FROM track_points WHERE flight_id = ? ORDER BY id", (flight_id,)
+            f"SELECT {names} FROM track_points WHERE flight_id = ? ORDER BY id",
+            (flight_id,),
         ).fetchall()
         return [TrackPoint(*row) for row in rows]
 
     def crop_track(self, flight_id: int, first: int, last: int):
         """Keep only the flight's track points first to last, inclusive
         indices into track()"""
-        ids = [row[0] for row in self._db.execute(
-            "SELECT id FROM track_points WHERE flight_id = ? ORDER BY id", (flight_id,)
-        )]
+        ids = [
+            row[0]
+            for row in self._db.execute(
+                "SELECT id FROM track_points WHERE flight_id = ? ORDER BY id",
+                (flight_id,),
+            )
+        ]
         if not 0 <= first <= last < len(ids):
             raise ValueError(f"no track points {first} to {last} of {len(ids)}")
         self._db.execute(
@@ -638,37 +699,53 @@ class FlightStore:
     def count(self, find: ListFilter | None = None) -> int:
         """Flights, or those find matches"""
         where, params = _where(find)
-        return self._db.execute(f"SELECT COUNT(*) FROM flights f {where}", params).fetchone()[0]
+        return self._db.execute(
+            f"SELECT COUNT(*) FROM flights f {where}", params
+        ).fetchone()[0]
 
-    def rows(self, offset: int, limit: int, find: ListFilter | None = None) -> list[FlightRow]:
+    def rows(
+        self, offset: int, limit: int, find: ListFilter | None = None
+    ) -> list[FlightRow]:
         """A page of the list, newest first; only the flights find matches,
         when given"""
         where, params = _where(find)
-        rows = self._db.execute(ROWS_SQL.format(where=where), (*params, limit, offset)).fetchall()
+        rows = self._db.execute(
+            ROWS_SQL.format(where=where), (*params, limit, offset)
+        ).fetchall()
         return [
             FlightRow(
-                fix_off_block(Flight(**{c: row[c] for c in ROW_COLUMNS})), row["score"], row["missed"],
+                fix_off_block(Flight(**{c: row[c] for c in ROW_COLUMNS})),
+                row["score"],
+                row["missed"],
                 _bool(row["stable"]),
             )
             for row in rows
         ]
 
-    def neighbours(self, flight_id: int, find: ListFilter | None = None) -> tuple[int | None, int | None]:
+    def neighbours(
+        self, flight_id: int, find: ListFilter | None = None
+    ) -> tuple[int | None, int | None]:
         """The ids of the flights listed just before and after this one, the
         newer and the older, among those find matches; None at either end"""
         where, params = _where(find)
-        row = self._db.execute(NEIGHBOURS_SQL.format(where=where), (*params, flight_id)).fetchone()
+        row = self._db.execute(
+            NEIGHBOURS_SQL.format(where=where), (*params, flight_id)
+        ).fetchone()
         return (row["newer"], row["older"]) if row else (None, None)
 
     def flight(self, flight_id: int) -> Flight | None:
         """One flight with its touchdown"""
-        row = self._db.execute("SELECT * FROM flights WHERE id = ?", (flight_id,)).fetchone()
+        row = self._db.execute(
+            "SELECT * FROM flights WHERE id = ?", (flight_id,)
+        ).fetchone()
         if row is None:
             return None
         touchdown = self._db.execute(
             "SELECT * FROM touchdowns WHERE flight_id = ?", (flight_id,)
         ).fetchone()
-        return fix_off_block(Flight(**dict(row), touchdown=_touchdown(touchdown) if touchdown else None))
+        return fix_off_block(
+            Flight(**dict(row), touchdown=_touchdown(touchdown) if touchdown else None)
+        )
 
     def totals(self) -> LogTotals:
         return LogTotals(**dict(self._db.execute(TOTALS_SQL).fetchone()))
@@ -716,7 +793,9 @@ class FlightStore:
             FROM flights f JOIN touchdowns t ON t.flight_id = f.id
             ORDER BY f.date, COALESCE({_out_sql("f.")}, f.off_z)
         """).fetchall()
-        return [Landing(**{**dict(row), "stable": _bool(row["stable"])}) for row in rows]
+        return [
+            Landing(**{**dict(row), "stable": _bool(row["stable"])}) for row in rows
+        ]
 
     def delete(self, flight_id: int):
         """The flight, its track, touchdown, gates and landing replays"""
@@ -724,15 +803,15 @@ class FlightStore:
         self._db.commit()
 
 
-def _touchdown(row) -> Touchdown:
+def _touchdown(row: sqlite3.Row) -> Touchdown:
     return Touchdown(**{name: row[name] for name, _ in TOUCHDOWN_COLUMNS})
 
 
-def _bool(value) -> bool | None:
+def _bool(value: int | None) -> bool | None:
     return None if value is None else bool(value)
 
 
-def _gate(row) -> Gate:
+def _gate(row: sqlite3.Row) -> Gate:
     values = dict(row)
     for name in GATE_BOOLS:
         values[name] = _bool(values[name])

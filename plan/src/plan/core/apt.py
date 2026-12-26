@@ -1,14 +1,17 @@
-from dataclasses import dataclass
 import json
 import logging
 import math
 import mmap
 import os
 import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
 
 from nicegui import run
 
-from .geo import point_at, true_bearing
+from .geo import point_at
+from .geo import true_bearing
 from .units import NM_TO_M
 from .xplane import XPlanePaths
 
@@ -91,9 +94,10 @@ def find_airport_rows(apd: mmap.mmap, icao: bytes):
 def parse_airport_data(apt_path: str, icao_code: str):
     runways = {}
     gates = {}
-    with open(apt_path, "rb") as apd_file, mmap.mmap(
-        apd_file.fileno(), 0, access=mmap.ACCESS_READ
-    ) as apd:
+    with (
+        open(apt_path, "rb") as apd_file,
+        mmap.mmap(apd_file.fileno(), 0, access=mmap.ACCESS_READ) as apd,
+    ):
         airport = find_airport_rows(apd, icao_code.encode())
     if airport is None:
         return runways, gates
@@ -166,8 +170,11 @@ class APT:
         return runways[name]
 
     async def get_ramps(
-        self, icao_code: str, aircraft_type="jets", location_types=["gate", "tie_down"]
-    ):
+        self,
+        icao_code: str,
+        aircraft_type: str = "jets",
+        location_types: Sequence[str] = ["gate", "tie_down"],
+    ) -> dict[str, Gate]:
         if icao_code not in self._airport_ramps:
             await self._parse(icao_code)
 
@@ -193,7 +200,12 @@ class APT:
 def opposite_end(ends: dict[str, Runway], end: Runway) -> Runway | None:
     """The other end of end's runway among an airport's ends (name -> Runway)"""
     return next(
-        (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
+        (
+            o
+            for o in ends.values()
+            if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir
+        ),
+        None,
     )
 
 
@@ -223,7 +235,6 @@ def heading_and_length(runway: Runway, opposite_runway: Runway) -> HeadingLength
         * 180
         / math.pi
     )
-    magnetic_offset = 11.5
     heading = int(math.fmod(heading + 360, 360))
 
     R = 6371e3
@@ -260,11 +271,13 @@ _INDEX_ROWS = re.compile(
     rb"|^100 +(?:\S+ +){8}(\S+) +(\S+)",
     re.M,
 )
+# (lat, lon, elevation ft, name, city)
+SimAirport = tuple[float, float, int, str, str]
 # Bumped when the cached index's fields change
 _INDEX_VERSION = 4
 
 
-def _scan_positions(apt_path: str) -> dict:
+def _scan_positions(apt_path: str) -> dict[str, SimAirport]:
     """ICAO -> (lat, lon, elevation ft, name, city) of every land airport: its
     datum, else its first runway end; city "" when not given"""
     found = {}
@@ -282,7 +295,10 @@ def _scan_positions(apt_path: str) -> dict:
                 (lat, lon, airport["elev"], airport["name"], airport["city"]),
             )
 
-    with open(apt_path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+    with (
+        open(apt_path, "rb") as f,
+        mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m,
+    ):
         for match in _INDEX_ROWS.finditer(m):
             kind, elev, ident, name, code, city, dlat, dlon, rlat, rlon = match.groups()
             if ident is not None:
@@ -317,7 +333,7 @@ def _scan_positions(apt_path: str) -> dict:
     return found
 
 
-def airport_positions(apt_path: str, cache_dir) -> dict:
+def airport_positions(apt_path: str, cache_dir: str | Path) -> dict[str, SimAirport]:
     """ICAO -> (lat, lon, elevation ft, name, city) from the sim's apt.dat,
     cached on disk until apt.dat changes; empty when apt.dat can't be read"""
     try:
