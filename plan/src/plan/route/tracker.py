@@ -1,11 +1,14 @@
 import logging
+from types import EllipsisType
 from typing import TYPE_CHECKING, Callable
 
 from nicegui import background_tasks, run, ui
 
 from ..core.geo import nm
+from ..core.grib import Winds
 from ..core.plan import Plan
 from ..core.terrain import Ground
+from ..core.types import MetarLookup
 from ..core.units import M_TO_FT, MS_TO_KT, NM_TO_FT
 from ..core.weather import metar_wind
 from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
@@ -26,6 +29,9 @@ from .divert import (
     speeds,
     vectors,
     via_passed,
+    DivertTarget,
+    RunwayEnd,
+    Vectors,
 )
 from .divert_view import ils_text
 
@@ -50,8 +56,8 @@ class DivertTracker:
         divert: Divert,
         map_view: "MapView",
         progress: "RouteProgress",
-        metar: Callable,
-        winds_aloft: Callable,
+        metar: MetarLookup,
+        winds_aloft: Callable[[], Winds | None],
         on_change: Callable[[], None],
         show_landing: Callable[[], None],
     ):
@@ -65,9 +71,9 @@ class DivertTracker:
         self._on_change = on_change
         self._show_landing = show_landing
         # Airport label and runway being diverted to, None when not diverting
-        self.target = None
+        self.target: DivertTarget | None = None
         # Approach to the diversion runway, None for a visual
-        self.approach = None
+        self.approach: str | None = None
         self._layers = []
         # Route length when the diversion started, for its progress bar
         self._total = None
@@ -109,7 +115,9 @@ class DivertTracker:
             ).tooltip("Stop diverting")
         self._box.set_visibility(False)
 
-    def start(self, icao, label, runway, approach=...):
+    def start(
+        self, icao: str, label: str, runway: RunwayEnd, approach: str | None | EllipsisType = ...
+    ):
         """Divert to runway at icao; approach defaults to the runway's
         preferred one"""
         self.target = (icao, label, runway)
@@ -132,7 +140,7 @@ class DivertTracker:
         self._on_change()
         background_tasks.create(self._plan_terrain(self.target))
 
-    async def _plan_terrain(self, target):
+    async def _plan_terrain(self, target: DivertTarget):
         """Plan the route again with the terrain, once its tiles are loaded"""
         loc = self._plan.location
         if loc.latitude is None:
@@ -281,7 +289,7 @@ class DivertTracker:
         )
         speed = ground_speed or 0
 
-        def trk(track, at_airport=False):
+        def trk(track: float, at_airport: bool = False) -> str:
             if at_airport:
                 return track_text(track, wind, loc.variation, s.vapp)
             return track_text(track, wind_here, loc.variation, speed)
@@ -338,7 +346,7 @@ class DivertTracker:
         self._show_progress(v, eta)
         self.update_path(log=True)
 
-    def _draw(self, v):
+    def _draw(self, v: Vectors | None):
         """Dashed route and its turn points on the map, None to remove them"""
         for layer in self._layers:
             try:
@@ -363,7 +371,7 @@ class DivertTracker:
             marker.run_method("bindTooltip", name, TOOLTIP_OPTIONS)
             self._layers.append(marker)
 
-    def _show_progress(self, v, eta):
+    def _show_progress(self, v: Vectors, eta: str):
         """The bar as progress from where the diversion started to the runway,
         with the intercept and final marked"""
         icao, _, runway = self.target
@@ -372,7 +380,7 @@ class DivertTracker:
         total = self._total
         flown = total - v.total_nm
 
-        def percent(along):
+        def percent(along: float) -> float:
             return 0 if not total else max(0, min(100, 100 * along / total))
 
         direct, intercept, final = v.legs
@@ -420,7 +428,7 @@ class DivertTracker:
             tip=eta,
         )
 
-    def update_path(self, log=False):
+    def update_path(self, log: bool = False):
         """Height against the glide path under the legs once on final,
         coloured by how far off it is; log writes its inputs to the log"""
         if not self.target:
@@ -455,7 +463,7 @@ class DivertTracker:
                 f"{check.where}"
             )
 
-    def use_runway(self, runway, approach):
+    def use_runway(self, runway: str, approach: str | None):
         """Divert to another runway at the same airport, its vectors planned
         afresh"""
         icao, label, _ = self.target

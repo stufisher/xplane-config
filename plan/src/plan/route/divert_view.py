@@ -1,8 +1,10 @@
 import math
 from types import SimpleNamespace
+from typing import Any, Callable
 
-from nicegui import run, ui
+from nicegui import events, run, ui
 
+from ..core.location import Location
 from .divert import (
     TERRAIN_AREA_NM,
     Divert,
@@ -10,8 +12,12 @@ from .divert import (
     autobrake,
     plan_route,
     published_final_nm,
+    Nearby,
+    Route,
+    Speeds,
 )
 from ..core.terrain import Ground
+from ..core.types import MetarLookup
 from ..core.units import MS_TO_KT
 from ..planner.generate_view import (
     BRAKE_COLOURS,
@@ -24,7 +30,8 @@ from ..planner.generate_view import (
     severity_colour,
 )
 from ..map.route_map import RouteMap
-from ..core.weather import challenge, is_wet, metar_temp, metar_wind
+from ..core.weather import Wind, challenge, is_wet, metar_temp, metar_wind
+from ..planner.generate import ApproachClass, Generator
 
 # Minutes added to the direct flight time for joining final and flying it
 APPROACH_MINUTES = 3
@@ -32,7 +39,7 @@ APPROACH_MINUTES = 3
 TERRAIN_COLOURS = {"ridge": "#ffc107", "conflict": "#f44336"}
 
 
-def terrain_cell(route) -> dict:
+def terrain_cell(route: Route | None) -> dict[str, str]:
     """Terrain icon, colour and tooltip for a runway's planned route; no icon
     when terrain changed nothing"""
     if route is None:
@@ -60,7 +67,15 @@ class DivertDialog:
     """Airports near the aircraft, or any found by search; then a runway,
     which on_divert(icao, label, runway) turns into vectors on the main page."""
 
-    def __init__(self, divert: Divert, generator, location, metar, speeds, on_divert):
+    def __init__(
+        self,
+        divert: Divert,
+        generator: Generator,
+        location: Callable[[], Location],
+        metar: MetarLookup,
+        speeds: Callable[[Wind | None, RunwayEnd], Speeds],
+        on_divert: Callable[[str, str, RunwayEnd], None],
+    ):
         """location() gives the sim Location, metar(icao) the latest METAR or
         None, speeds(wind, runway) the approach Speeds, on_divert(icao, label,
         runway) starts guidance to a runway."""
@@ -175,7 +190,7 @@ class DivertDialog:
             return None
         return loc.latitude, loc.longitude, loc.altitude_ft, loc.variation
 
-    def _show_route(self, icao=None):
+    def _show_route(self, icao: str | None = None):
         """Aircraft joined to the airport by a straight line"""
         self._target = icao
         points = []
@@ -207,14 +222,14 @@ class DivertDialog:
         loc = self._location()
         return (loc.groundspeed or 0) * MS_TO_KT if loc else 0
 
-    def _eta(self, distance):
+    def _eta(self, distance: float) -> int | str:
         """Minutes to an airport at the current ground speed, "" when slow"""
         speed = self._speed()
         if speed < 50:
             return ""
         return round(distance / speed * 60 + APPROACH_MINUTES)
 
-    def _row(self, airport, variation):
+    def _row(self, airport: Nearby, variation: float) -> dict[str, Any]:
         metar = self._metar(airport.icao)
         wx = challenge(metar, [])
         if airport.too_high_nm:
@@ -264,7 +279,7 @@ class DivertDialog:
         self._airports_table.update()
         self._show_route()
 
-    async def _search_airport(self, e):
+    async def _search_airport(self, e: events.ValueChangeEventArguments[str | None]):
         if not e.value:
             return
         aircraft = self._aircraft()
@@ -284,7 +299,7 @@ class DivertDialog:
         self._airports_table.update()
         await self._select_airport(SimpleNamespace(selection=[row]))
 
-    async def _select_airport(self, e):
+    async def _select_airport(self, e: events.TableSelectionEventArguments | SimpleNamespace):
         if not e.selection:
             return
         row = e.selection[0]
@@ -330,7 +345,9 @@ class DivertDialog:
         self._runways_table.update()
         await self._check_terrain(row, approaches)
 
-    async def _check_terrain(self, row, approaches):
+    async def _check_terrain(
+        self, row: dict[str, Any], approaches: dict[str, list[tuple[str | None, ApproachClass]]]
+    ):
         """Plan each runway's vectors with the terrain and mark those it
         changes"""
         aircraft = self._aircraft()
@@ -362,7 +379,7 @@ class DivertDialog:
             table_row.update(terrain_cell(routes.get(table_row["rwy"])))
         self._runways_table.update()
 
-    def _select_runway(self, e):
+    def _select_runway(self, e: events.TableSelectionEventArguments):
         if not e.selection or not self._airport:
             return
         name = e.selection[0]["rwy"]

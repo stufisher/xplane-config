@@ -1,10 +1,18 @@
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Sequence
 
 from nicegui import ui
 
+from ..core.fms import FMSPlan
+from ..core.forecast import Storms, Turbulence
+from ..core.grib import Winds
 from ..core.plan import Plan
+from ..core.types import LatLon, MetarLookup
 from ..core.units import MS_TO_KT
 from ..planner.enroute import (
+    EnrouteHazard,
+    EnrouteStorm,
+    EnrouteTurbulence,
+    EnrouteWind,
     TURB_ICON,
     enroute_hazards,
     enroute_storms,
@@ -24,6 +32,8 @@ if TYPE_CHECKING:
 
 # Ground speed below which an ETA comes from the block time estimate
 MIN_ETA_SPEED_KT = 50
+# (% along the bar, symbol, its colour, hover text)
+ProgressMarker = tuple[float, str, str, str]
 
 
 class RouteProgress:
@@ -33,11 +43,11 @@ class RouteProgress:
         self,
         plan: Plan,
         fuel: "FuelPanel",
-        metar: Callable,
-        metar_stations: Callable,
-        winds_aloft: Callable,
-        storms: Callable,
-        turbulence: Callable,
+        metar: MetarLookup,
+        metar_stations: Callable[[], dict[str, LatLon]],
+        winds_aloft: Callable[[], Winds | None],
+        storms: Callable[[], Storms | None],
+        turbulence: Callable[[], Turbulence | None],
         diverting: Callable[[], bool],
     ):
         self._plan = plan
@@ -109,7 +119,7 @@ class RouteProgress:
         if not self._diverting():
             self.show(plan, position, route_length(path), wind, hazards, storms, turbulence)
 
-    def eta_text(self, minutes, estimate=False):
+    def eta_text(self, minutes: float, estimate: bool = False) -> str:
         """e.g. "ETA 42 min (14:35Z)", the time from the sim's zulu clock"""
         text = f"ETA {'~' if estimate else ''}{minutes:.0f} min"
         if self._plan.time is not None:
@@ -117,7 +127,7 @@ class RouteProgress:
             text += f" ({int(arrival // 3600):02d}:{int(arrival % 3600 // 60):02d}Z)"
         return text + (", block estimate" if estimate else "")
 
-    def _plan_eta(self, remaining_nm, on_route, failed=()):
+    def _plan_eta(self, remaining_nm: float, on_route: bool, failed: Sequence[str] = ()) -> str:
         """ETA at the current ground speed once the aircraft is on the route
         and above MIN_ETA_SPEED_KT; otherwise, as on the ground or before
         joining, the planner's block time for the distance left. With failed
@@ -132,16 +142,25 @@ class RouteProgress:
             text = f"{text}*\n* without {', '.join(failed)}, which could not be loaded"
         return text
 
-    def show(self, plan, position, total, wind, hazards, storms, turbulence):
+    def show(
+        self,
+        plan: FMSPlan | None,
+        position: float | None,
+        total: float,
+        wind: EnrouteWind | None,
+        hazards: list[EnrouteHazard],
+        storms: list[EnrouteStorm],
+        turbulence: list[EnrouteTurbulence],
+    ):
         """Redraw the route progress bar when anything on it has changed"""
 
-        def where(along):
+        def where(along: float) -> str:
             if position is None:
                 return f"at {along:.0f}nm"
             ahead = along - position
             return f"{abs(ahead):.0f}nm {'ahead' if ahead >= 0 else 'behind'}"
 
-        def percent(along):
+        def percent(along: float) -> float:
             return 0 if not total else max(0, min(100, 100 * along / total))
 
         markers = [
@@ -204,7 +223,16 @@ class RouteProgress:
             ),
         )
 
-    def draw(self, owner, left, right, filled, text, markers, tip=""):
+    def draw(
+        self,
+        owner: str | tuple[str, str, str] | None,
+        left: str,
+        right: str,
+        filled: float,
+        text: str,
+        markers: list[ProgressMarker],
+        tip: str = "",
+    ):
         """Redraw the progress bar when anything on it has changed; tip is
         hover text for the distance, which is bold when it has one"""
         key = (owner, round(filled), tuple(markers), tip)
