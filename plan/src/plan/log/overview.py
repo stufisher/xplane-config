@@ -4,12 +4,18 @@ airport's dot for its local flights, shows those flights' tracks."""
 
 import math
 from dataclasses import dataclass
+from typing import Callable, Iterable
 
-from nicegui import run, ui
+from nicegui import events, run, ui
+from nicegui.elements.leaflet.leaflet_layer import Layer
 
+from ..core.types import LatLon
 from ..map.route_map import remove_layers
 from ..ui.style import ECAM_CYAN
 from .store import Flight, FlightStore, TrackPoint
+
+# ICAOs -> ICAO: (lat, lon), as Generator.positions gives them
+Positions = Callable[[Iterable[str]], dict[str, LatLon]]
 
 # Routes glow like lights: a thin core over a wide faint halo, both
 # brighter, and the core whiter, the more a route was flown
@@ -64,7 +70,7 @@ def great_circle(start: tuple[float, float], end: tuple[float, float]) -> list[t
     return points
 
 
-def route_lines(store: FlightStore, positions) -> list[RouteLine]:
+def route_lines(store: FlightStore, positions: Positions) -> list[RouteLine]:
     """The log's routes between airports positions (ICAOs -> ICAO: (lat,
     lon)) knows; the rest are left off. A flight back to where it started
     has its start and end the same."""
@@ -85,7 +91,7 @@ def route_tracks(store: FlightStore, dep: str, dest: str) -> list[tuple[Flight, 
     return [(flight, store.track(flight.id)) for flight in store.route_flights(dep, dest)]
 
 
-def _mix(low, high, t: float):
+def _mix(low: float, high: float, t: float):
     return low + (high - low) * t
 
 
@@ -111,14 +117,20 @@ class OverviewMap:
     flight's id. Reads run in the thread pool so other browsers aren't held
     up."""
 
-    def __init__(self, store: FlightStore, positions, name, open_detail):
+    def __init__(
+        self,
+        store: FlightStore,
+        positions: Positions,
+        name: Callable[[str], str],
+        open_detail: Callable[[int], None],
+    ):
         self._store = store
         self._open_detail = open_detail
         self._positions = positions
         self._name = name
         self._lines: list[RouteLine] = []
         # (route, its flights with their tracks) while one route is shown
-        self._shown: tuple[RouteLine, list] | None = None
+        self._shown: tuple[RouteLine, list[tuple[Flight, list[TrackPoint]]]] | None = None
         # Called with the route shown, (dep, where its flights landed), or
         # None for all of them
         self.on_route = None
@@ -160,7 +172,7 @@ class OverviewMap:
                 return True
         return False
 
-    async def _route_clicked(self, e):
+    async def _route_clicked(self, e: events.GenericEventArguments):
         await self._show(e.args)
 
     async def _show(self, index: int):
@@ -190,10 +202,10 @@ class OverviewMap:
                 "fitBounds", [[min(lats), min(lons)], [max(lats), max(lons)]], {"padding": [20, 20]}
             )
 
-    def _on_click(self, layer, event: str, value: int):
+    def _on_click(self, layer: Layer, event: str, value: int):
         layer.run_method(":on", "'click'", f"() => emitEvent('{event}', {value})")
 
-    def _draw_routes(self) -> list:
+    def _draw_routes(self) -> list[LatLon]:
         """Route lines and airport dots; returns the airports' positions"""
         # Flights back to where they started, by airport, with their route's index
         local = {line.dep: (i, line.flights) for i, line in enumerate(self._lines) if line.dep == line.dest}
@@ -238,7 +250,9 @@ class OverviewMap:
             self._layers.append(dot)
         return list(airports.values())
 
-    def _draw_tracks(self, line: RouteLine, tracks) -> list:
+    def _draw_tracks(
+        self, line: RouteLine, tracks: list[tuple[Flight, list[TrackPoint]]]
+    ) -> list[LatLon]:
         """Each flight's track in its own colour; returns the tracks' points.
         Without any recorded track, the route line stands in."""
         points = []
@@ -269,7 +283,12 @@ class OverviewMap:
         return points
 
 
-async def overview_map(store: FlightStore, positions, name, open_detail) -> OverviewMap:
+async def overview_map(
+    store: FlightStore,
+    positions: Positions,
+    name: Callable[[str], str],
+    open_detail: Callable[[int], None],
+) -> OverviewMap:
     overview = OverviewMap(store, positions, name, open_detail)
     await overview.load()
     return overview

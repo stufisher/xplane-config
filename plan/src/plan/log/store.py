@@ -6,11 +6,15 @@ import threading
 import typing
 from dataclasses import astuple, dataclass, field, fields
 from pathlib import Path
+from typing import Collection, Iterable, TYPE_CHECKING
 
 from ..approach.gate import Gate
 from ..core.paths import DATA_DIR
 from ..touchdown.replay import LandingRecording, LandingSample
 from ..touchdown.touchdown import FAIR_SHARE, GOOD_SHARE, Touchdown
+
+if TYPE_CHECKING:
+    from ..checklist.model import AuditItem
 
 DB_FILE = "flights.sqlite"
 DAY_S = 86400
@@ -127,7 +131,7 @@ class Flight:
         return _span(self.on_z, self.in_z)
 
     @property
-    def checklist(self) -> list[dict] | None:
+    def checklist(self) -> "list[AuditItem] | None":
         return json.loads(self.checklist_json) if self.checklist_json is not None else None
 
     @property
@@ -325,7 +329,7 @@ def _like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _where(find: "ListFilter | None") -> tuple[str, tuple]:
+def _where(find: "ListFilter | None") -> tuple[str, tuple[str, ...]]:
     """The WHERE clause, on flights row f, and its parameters for find"""
     if find is None:
         return "", ()
@@ -391,14 +395,14 @@ FROM flights f LEFT JOIN touchdowns t ON t.flight_id = f.id
 """
 
 
-def _span(start, end) -> float | None:
+def _span(start: float | None, end: float | None) -> float | None:
     """Seconds from start to end, zulu seconds of the day, across midnight"""
     if start is None or end is None:
         return None
     return (end - start) % DAY_S
 
 
-def _columns(cls, skip=()) -> list[tuple[str, str]]:
+def _columns(cls: type, skip: Collection[str] = ()) -> list[tuple[str, str]]:
     """(name, SQL type) for each of the dataclass's fields"""
     hints = typing.get_type_hints(cls)
     sql = {int: "INTEGER", float: "REAL", str: "TEXT", bool: "INTEGER"}
@@ -411,7 +415,7 @@ def _columns(cls, skip=()) -> list[tuple[str, str]]:
     return columns
 
 
-def _sql(columns) -> str:
+def _sql(columns: Iterable[tuple[str, str]]) -> str:
     return ", ".join(f"{name} {kind}" for name, kind in columns)
 
 
@@ -724,15 +728,15 @@ class FlightStore:
         self._db.commit()
 
 
-def _touchdown(row) -> Touchdown:
+def _touchdown(row: sqlite3.Row) -> Touchdown:
     return Touchdown(**{name: row[name] for name, _ in TOUCHDOWN_COLUMNS})
 
 
-def _bool(value) -> bool | None:
+def _bool(value: int | None) -> bool | None:
     return None if value is None else bool(value)
 
 
-def _gate(row) -> Gate:
+def _gate(row: sqlite3.Row) -> Gate:
     values = dict(row)
     for name in GATE_BOOLS:
         values[name] = _bool(values[name])

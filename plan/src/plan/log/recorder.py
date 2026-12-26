@@ -3,20 +3,22 @@
 import json
 import logging
 import time
-from typing import Callable
+from typing import Callable, Iterable
 
 from ..approach.gate import Gate, stable
 from ..approach.monitor import ApproachMonitor
 from ..checklist import phase
 from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, airport_here
-from ..checklist.model import dref_key
+from ..checklist.model import AuditItem, dref_key
 from ..core.apt import opposite_end
 from ..core.cifp import with_transition
 from ..core.feature import BaseFeature
 from ..core.geo import nm
 from ..core.location import ALTITUDE_DREF, LAT_DREF, LON_DREF
 from ..core.plan import Plan
+from ..core.types import ArrivalLookup, LatLon
 from ..fuel import drefs as fuel_drefs
+from ..fuel.model import FuelPlan
 from ..planner.generate import Generator
 from ..takeoff.airframe import a20n
 from ..touchdown.replay import LandingRecording
@@ -52,7 +54,7 @@ MANUAL_APPROACH_FT = 1500
 OUT, OFF, ON, IN = "out", "off", "on", "in"
 
 
-def _runway(name):
+def _runway(name: str | None) -> str | None:
     return name.replace("RW", "") if name else None
 
 
@@ -65,14 +67,14 @@ class FlightRecorder(BaseFeature):
         self,
         plan: Plan,
         generator: Generator,
-        fuel_plan: Callable,
-        route: Callable,
-        arrival: Callable,
+        fuel_plan: Callable[[], FuelPlan | None],
+        route: ArrivalLookup,
+        arrival: ArrivalLookup,
         divert_icao: Callable[[], str | None],
-        inputs: Callable,
+        inputs: Callable[[], tuple[str | None, str | None, int | None]],
         alternate: Callable[[], str | None],
-        planned_route: Callable,
-        checklist_audit: Callable[[], list[dict]],
+        planned_route: Callable[[], tuple[float, float] | None],
+        checklist_audit: Callable[[], list[AuditItem]],
         store: FlightStore | None = None,
         departed_elsewhere: Callable[[str, str], None] | None = None,
         on_gate: Callable[[int, list[Gate]], None] | None = None,
@@ -128,7 +130,7 @@ class FlightRecorder(BaseFeature):
         # The _last_landing whose replay has been saved
         self._replay_saved_for: tuple[int, int, float] | None = None
 
-    def _value(self, dref):
+    def _value(self, dref: str):
         return self._plan.dref_value(dref)
 
     def _zulu_date(self) -> str | None:
@@ -138,7 +140,7 @@ class FlightRecorder(BaseFeature):
     def _fob(self):
         return self._plan.loading.fuel_kg
 
-    def _start(self, joined=False):
+    def _start(self, joined: bool = False):
         """A new flight, with the departure in use; a flight joined in the air
         takes only the MCDU inputs, as the plan may not be the one it flies,
         and arrives wherever it lands"""
@@ -154,7 +156,7 @@ class FlightRecorder(BaseFeature):
         self._fill_plan(flight, inputs_only=joined)
         self._flight = flight
 
-    def _fill_plan(self, flight: Flight, inputs_only=False):
+    def _fill_plan(self, flight: Flight, inputs_only: bool = False):
         """What was planned: MCDU inputs, alternate and route"""
         flight_no, cost, fl = self._inputs()
         flight.flight_no = flight_no or None
@@ -166,11 +168,11 @@ class FlightRecorder(BaseFeature):
         route = self._planned_route()
         flight.planned_nm, flight.planned_tailwind_kt = route if route else (None, None)
 
-    def _metar(self, icao) -> str | None:
+    def _metar(self, icao: str | None) -> str | None:
         metar = self._plan.weather.metar(icao) if icao else None
         return metar.code.removeprefix("METAR ") if metar else None
 
-    def _any_on(self, drefs) -> bool:
+    def _any_on(self, drefs: Iterable[str]) -> bool:
         return any((self._value(d) or 0) >= 1 for d in drefs)
 
     def _fill_departure(self, flight: Flight):
@@ -394,7 +396,7 @@ class FlightRecorder(BaseFeature):
         if self._on_gate:
             self._on_gate(self._approach.approach, list(self._approach.gates))
 
-    def _airborne(self, joined=False):
+    def _airborne(self, joined: bool = False):
         """Takeoff, or for a flight joined in the air where it was joined:
         no takeoff weight or figures then, as there was no takeoff"""
         flight = self._flight
@@ -512,7 +514,7 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
     """Four made-up flights in memory, so --offline neither shows nor
     changes the real log"""
 
-    def __init__(self, *args, store=None, **kwargs):
+    def __init__(self, *args, store: FlightStore | None = None, **kwargs):
         super().__init__(*args, store=store or FlightStore(":memory:"), **kwargs)
         for flight, track, gates in OFFLINE_FLIGHTS:
             saved = self.store.save(Flight(**vars(flight)))
@@ -522,7 +524,7 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
                 self.store.save_gate(saved.id, gate)
             self._seed_replay(saved.id, flight.arr, flight.arr_runway)
 
-    def _seed_replay(self, flight_id, icao, runway):
+    def _seed_replay(self, flight_id: int, icao: str, runway: str):
         """The synthetic landing as the flight's replay, on its arrival runway"""
         ends = self._generator.runway_ends(icao)
         end = ends.get(runway)
@@ -531,7 +533,9 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
             self.store.save_landing(flight_id, 1, recording_on(end, other, end.elevation))
 
 
-def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
+def _offline_track(
+    start: LatLon, end: LatLon, off_z: int, air_min: int, cruise_ft: int, fob_kg: int, trip_kg: int
+):
     """A straight track climbing and descending at a steady rate, burning
     the trip evenly, a sample a minute"""
     track = []
@@ -547,7 +551,7 @@ def _offline_track(start, end, off_z, air_min, cruise_ft, fob_kg, trip_kg):
     return track
 
 
-def _offline_gate(gate_ft, z, airport, runway, **more) -> Gate:
+def _offline_gate(gate_ft: int, z: int, airport: str, runway: str, **more) -> Gate:
     """A gate on a FULL ILS approach, stable unless more says otherwise"""
     gate = Gate(
         approach=1, gate_ft=gate_ft, z=z, airport=airport, runway=runway, landing_conf="FULL",
@@ -561,7 +565,21 @@ def _offline_gate(gate_ft, z, airport, runway, **more) -> Gate:
     return gate
 
 
-def _offline_flight(date, dep, arr, out_z, block_min, air_min, fob_out, trip, used, touchdown, track, gates, **more):
+def _offline_flight(
+    date: str,
+    dep: str,
+    arr: str,
+    out_z: int,
+    block_min: int,
+    air_min: int,
+    fob_out: int,
+    trip: int,
+    used: int,
+    touchdown: Touchdown,
+    track: list[TrackPoint],
+    gates: list[Gate],
+    **more,
+):
     """(flight, track, gates)"""
     off_z = out_z + 12 * 60
     flight = Flight(

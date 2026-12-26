@@ -4,37 +4,51 @@ import json
 from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace as NS
+from typing import Any, Awaitable, Callable, Collection, Iterable, Protocol
 
 from metar import Metar
-from nicegui import run, ui
+from nicegui import events, run, ui
 
 from ..approach.gate import Gate
 from ..approach.view import approach_part, gates_html
 from ..briefing.weather import metar_summary
+from ..checklist.model import AuditItem
+from ..core.types import Board
 from ..map.route_map import RouteMap
+from ..touchdown.review import LandingsReview
 from ..touchdown.score import landing_detail_html
-from ..touchdown.touchdown import share_grade
+from ..touchdown.touchdown import Touchdown, share_grade
 from ..ui.style import BETTER_COLOUR, ECAM_CYAN, NOTE_COLOUR, PART_COLOURS, WORSE_COLOUR
-from .overview import overview_map
+from .overview import Positions, overview_map
 from .recorder import MANUAL_APPROACH_FT
 from .store import DAY_S, Flight, FlightRow, FlightStore, Landing, ListFilter, TrackPoint
 
+# (icao, runway 27L) -> its heading, as Generator.runway_heading gives it
+RunwayHeading = Callable[[str, str], int]
 
-def _hm(seconds) -> str:
+
+class OpenReplay(Protocol):
+    """Opens a flight's landing replay, at a time in it when given"""
+
+    def __call__(self, flight_id: int, at: float | None = None, /) -> None: ...
+
+
+
+def _hm(seconds: float | None) -> str:
     if seconds is None:
         return "-"
     minutes = round(seconds / 60)
     return f"{minutes // 60}:{minutes % 60:02d}"
 
 
-def _z(seconds) -> str:
+def _z(seconds: float | None) -> str:
     if seconds is None:
         return "-"
     minutes = int(seconds % DAY_S // 60)
     return f"{minutes // 60:02d}{minutes % 60:02d}Z"
 
 
-def _t(kg) -> str:
+def _t(kg: float | None) -> str:
     return "-" if kg is None else f"{kg / 1000:.1f}t"
 
 
@@ -45,7 +59,7 @@ def _times(flight: Flight) -> str:
     return f"{_z(start)}-{_z(end)}"
 
 
-def _place(icao: str | None, board) -> str:
+def _place(icao: str | None, board: Board) -> str:
     """e.g. "Lyon LYS (LFLL)": city and IATA code as a departure board shows
     them, with the ICAO code; the ICAO code alone when neither is known"""
     if not icao:
@@ -55,7 +69,7 @@ def _place(icao: str | None, board) -> str:
     return f"{name} ({icao})" if name else icao
 
 
-def _route(flight: Flight, board) -> str:
+def _route(flight: Flight, board: Board) -> str:
     text = f"{_place(flight.dep, board)} → {_place(flight.arr, board)}"
     if flight.diverted_to and flight.diverted_to != flight.arr:
         text += f", diverted to {_place(flight.diverted_to, board)}"
@@ -70,7 +84,14 @@ def _chip(text: str, colour: str | None = None):
     return chip
 
 
-def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=None, replay=None):
+def _list_row(
+    row: FlightRow,
+    board: Board,
+    open_detail: Callable[[], None],
+    selected: Collection[int],
+    on_select: Callable[[int, bool], None] | None = None,
+    replay: Callable[[], None] | None = None,
+):
     """A select box when on_select is given, then two lines: flight and route
     with tags for missed checklist items, whether its last approach was
     stable and the landing score, and a replay button when it has one; then
@@ -112,7 +133,7 @@ def _list_row(row: FlightRow, board, open_detail, selected: set[int], on_select=
                 )
 
 
-def _breakdown(touchdown, gates: list[Gate], replay=None):
+def _breakdown(touchdown: Touchdown, gates: list[Gate], replay: Callable[[], None] | None = None):
     """The landing's score with its last approach's gates; replay opens the
     landing's replay"""
     last = [g for g in gates if g.approach == gates[-1].approach]
@@ -142,8 +163,16 @@ def _month(date: str | None) -> str:
         return "Undated"
 
 
-def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(), on_select=None,
-                 height: str | None = "70vh", review=False):
+def _flight_list(
+    store: FlightStore,
+    board: Board,
+    open_detail: Callable[[int], None],
+    replay: OpenReplay | None = None,
+    selected: Collection[int] = (),
+    on_select: Callable[[int, bool], None] | None = None,
+    height: str | None = "70vh",
+    review: bool = False,
+):
     """The flights a page at a time, newest first, in a scroll area height
     high, or in the page itself without one; open_detail and replay take a
     flight id. review: longer pages under a heading per month.
@@ -180,7 +209,7 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
                     1, pages, value=shown["page"], direction_links=True, on_change=lambda e: turn(e.value)
                 ).props("max-pages=7 boundary-numbers")
 
-    def turn(page):
+    def turn(page: int):
         shown["page"] = page
         rows.refresh()
         if scroll:
@@ -196,7 +225,7 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
         rows()
     pager()
 
-    def refresh(*find):
+    def refresh(*find: ListFilter | None):
         if find:
             shown["find"], shown["page"] = find[0], 1
         pager.refresh()
@@ -205,8 +234,16 @@ def _flight_list(store: FlightStore, board, open_detail, replay=None, selected=(
     return refresh
 
 
-async def flight_log_page(store: FlightStore, board, positions, open_detail, replay=None, open_landings=None,
-                          find: ListFilter | None = None, on_find=None):
+async def flight_log_page(
+    store: FlightStore,
+    board: Board,
+    positions: Positions,
+    open_detail: Callable[[int], None],
+    replay: OpenReplay | None = None,
+    open_landings: Callable[[], None] | None = None,
+    find: ListFilter | None = None,
+    on_find: Callable[[ListFilter | None], None] | None = None,
+):
     """The flight log as a read-only page: totals, the map of routes flown,
     then the flight list with a search and filters; positions gives
     airports' (lat, lon) as Generator.positions does, open_detail and replay
@@ -281,7 +318,7 @@ async def flight_log_page(store: FlightStore, board, positions, open_detail, rep
             change(route=None)
 
 
-def named_airports(store: FlightStore, board, text: str) -> tuple[str, ...]:
+def named_airports(store: FlightStore, board: Board, text: str) -> tuple[str, ...]:
     """The log's airports whose city contains text or whose IATA code
     starts with it, for ListFilter.icaos"""
     text = text.strip().casefold()
@@ -306,8 +343,19 @@ FILTERS = (
 )
 
 
-def flight_page(store: FlightStore, board, runway_heading, flight: Flight, replay=None, charts=None, back: str = "/",
-                neighbours=(None, None), open_flight=None, tab: str | None = None, on_tab=None):
+def flight_page(
+    store: FlightStore,
+    board: Board,
+    runway_heading: RunwayHeading,
+    flight: Flight,
+    replay: OpenReplay | None = None,
+    charts: Callable[[str, str | None], None] | None = None,
+    back: str = "/",
+    neighbours: tuple[int | None, int | None] = (None, None),
+    open_flight: Callable[[int], None] | None = None,
+    tab: str | None = None,
+    on_tab: Callable[[str], None] | None = None,
+):
     """A flight as a read-only page: a link back to the log at URL back, the
     flight's header, tiles and tabs, then its replay and charts. replay
     takes a flight id; charts takes an ICAO code and the approach flown
@@ -330,7 +378,7 @@ def flight_page(store: FlightStore, board, runway_heading, flight: Flight, repla
                     button.tooltip(tip)
                     button.set_enabled(other is not None)
 
-                def key(e):
+                def key(e: events.KeyEventArguments):
                     if not e.action.keydown:
                         return
                     other = older if e.key.arrow_left else newer if e.key.arrow_right else None
@@ -353,7 +401,7 @@ def flight_page(store: FlightStore, board, runway_heading, flight: Flight, repla
         _flight_body(flight, store, board, runway_heading, (lambda: replay(flight.id)) if has_replay else None, tab=tab, on_tab=on_tab)
 
 
-async def _review_dialog(review, replay):
+async def _review_dialog(review: Callable[[int], LandingsReview], replay: OpenReplay):
     """Common Faults in a popup"""
     with ui.dialog() as dialog, ui.card().classes("text-sm gap-2").style("width: 760px; max-width: 95vw"):
         load = _faults(review, replay, dialog.close)
@@ -362,7 +410,11 @@ async def _review_dialog(review, replay):
     await load()
 
 
-def _faults(review, replay, close=None):
+def _faults(
+    review: Callable[[int], LandingsReview],
+    replay: OpenReplay,
+    close: Callable[[], ui.dialog] | None = None,
+):
     """The faults that came up in more than one of the last landings, with
     a choice of how many; review(count) finds them, in the thread pool,
     replay(flight id, time) opens a landing's replay and close, when given,
@@ -378,7 +430,7 @@ def _faults(review, replay, close=None):
     # Only the newest request fills the body
     latest = [0]
 
-    async def load(_=None):
+    async def load(_: events.ValueChangeEventArguments[int] | None = None):
         latest[0] += 1
         mine = latest[0]
         body.clear()
@@ -396,7 +448,12 @@ def _faults(review, replay, close=None):
     return load
 
 
-def landings_page(store: FlightStore, open_detail, replay, review):
+def landings_page(
+    store: FlightStore,
+    open_detail: Callable[[int], None],
+    replay: OpenReplay,
+    review: Callable[[int], LandingsReview],
+):
     """Every scored landing on a chart, then the common faults of the last
     ones; open_detail takes a flight id, replay a flight id and a time in its
     replay, and review(count) finds the common faults"""
@@ -414,7 +471,14 @@ def landings_page(store: FlightStore, open_detail, replay, review):
 
 
 class FlightLogDialog:
-    def __init__(self, store: FlightStore, board, runway_heading, replay=None, review=None):
+    def __init__(
+        self,
+        store: FlightStore,
+        board: Board,
+        runway_heading: RunwayHeading,
+        replay: OpenReplay | None = None,
+        review: Callable[[int], LandingsReview] | None = None,
+    ):
         self._store = store
         # Opens a flight's landing replay by its id, and a time in it
         self._replay = replay
@@ -450,7 +514,7 @@ class FlightLogDialog:
             # Ticked flights, kept across pages
             selected: set[int] = set()
 
-            def select(flight_id, on):
+            def select(flight_id: int, on: bool):
                 (selected.add if on else selected.discard)(flight_id)
                 delete_selected.set_text(f"Delete selected ({len(selected)})" if selected else "Delete selected")
                 delete_selected.set_enabled(bool(selected))
@@ -466,7 +530,7 @@ class FlightLogDialog:
                 sure.on("hide", sure.delete)
                 sure.open()
 
-            def delete(sure):
+            def delete(sure: ui.dialog):
                 for flight_id in selected:
                     self._store.delete(flight_id)
                 sure.close()
@@ -495,7 +559,7 @@ class FlightLogDialog:
     async def show_review(self):
         await _review_dialog(self._review, self._replay)
 
-    def _detail(self, flight: Flight, log_dialog, chart_dialog=None):
+    def _detail(self, flight: Flight, log_dialog: ui.dialog, chart_dialog: ui.dialog | None = None):
         """chart_dialog, the landings chart it was opened from, closes with
         the log when the flight is deleted"""
         with ui.dialog() as dialog, ui.card().classes("text-sm gap-3").style(
@@ -531,8 +595,17 @@ class FlightLogDialog:
 TABS = ("overview", "fuel", "landing", "checklist")
 
 
-def _flight_body(flight: Flight, store: FlightStore, board, runway_heading, replay=None, dialog=None, tab=None,
-                 on_tab=None, editable=False):
+def _flight_body(
+    flight: Flight,
+    store: FlightStore,
+    board: Board,
+    runway_heading: RunwayHeading,
+    replay: Callable[[], None] | None = None,
+    dialog: ui.dialog | None = None,
+    tab: str | None = None,
+    on_tab: Callable[[str], None] | None = None,
+    editable: bool = False,
+):
     """A flight's header, tiles and tabs; replay opens its landing replay,
     None without one, and dialog, when given, gets a close button. tab, one
     of TABS, is shown first, and on_tab gets the name of each tab picked.
@@ -559,14 +632,14 @@ def _flight_body(flight: Flight, store: FlightStore, board, runway_heading, repl
     with tiles:
         tile_tabs = _tiles(flight, lambda tab: tabs.set_value(tab), overview, fuel, takeoff_landing, checklist)
 
-    def highlight(name):
+    def highlight(name: str):
         for card, tab in tile_tabs:
             if tab.props["name"] == name:
                 card.style(add=SELECTED_TILE_STYLE)
             else:
                 card.style(remove=SELECTED_TILE_STYLE)
 
-    def picked(name):
+    def picked(name: str):
         highlight(name)
         if on_tab:
             on_tab(name)
@@ -574,7 +647,7 @@ def _flight_body(flight: Flight, store: FlightStore, board, runway_heading, repl
     tabs.on_value_change(lambda e: picked(e.value))
     highlight(first)
 
-def _v(value, fmt="{}", none="-") -> str:
+def _v(value: float | str | None, fmt: str = "{}", none: str = "-") -> str:
     return none if value is None else fmt.format(value)
 
 
@@ -591,15 +664,15 @@ def _autopilot(flight: Flight) -> str:
     return f"off at {flight.ap_off_ft:,.0f} ft AGL, {kind}"
 
 
-def _flag(value, yes, no) -> str:
+def _flag(value: bool | None, yes: str, no: str) -> str:
     return "-" if value is None else yes if value else no
 
 
-def _join(*parts) -> str:
+def _join(*parts: str | None) -> str:
     return " ".join(p for p in parts if p) or "-"
 
 
-def _header(flight: Flight, board, dialog=None):
+def _header(flight: Flight, board: Board, dialog: ui.dialog | None = None):
     """Flight number and route, then the date, times and procedures flown;
     a close button when in a dialog"""
     with ui.row().classes("w-full items-start no-wrap"):
@@ -615,7 +688,13 @@ def _header(flight: Flight, board, dialog=None):
             ui.button(icon="close", on_click=dialog.close).props("flat round dense")
 
 
-def _totals(store: FlightStore, open_detail, open_review=None, responsive=False, open_landings=None):
+def _totals(
+    store: FlightStore,
+    open_detail: Callable[[int, ui.dialog], None],
+    open_review: Callable[[], Awaitable[None]] | None = None,
+    responsive: bool = False,
+    open_landings: Callable[[], None] | None = None,
+):
     """The whole log at a glance: flights, time, distance, fuel, landings
     and checklists; open_detail(flight id, chart dialog) opens a flight from
     the landings chart, open_review the common faults. open_landings, when
@@ -693,8 +772,14 @@ def _missed_spark(missed: list[int]):
     return lambda: _sparkline(missed, max(max(missed), 1), dot, f"Missed items, last {len(missed)} flights")
 
 
-def _stat(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None,
-          spark=None):
+def _stat(
+    caption: str,
+    value: str,
+    detail: str = "",
+    colour: str | None = None,
+    on_click: Callable[[], None] | None = None,
+    spark: Callable[[], None] | None = None,
+):
     """A compact figure: caption and value on one line, a detail under it;
     spark, a function drawing a sparkline, puts it before the value"""
     card = ui.card().props("flat bordered").classes("gap-0 px-3 py-2 min-w-0")
@@ -721,7 +806,11 @@ ROLLING = 5
 SURFACE_COLOUR = "#1d1d1d"
 
 
-def _landings_dialog(landed: list[Landing], open_detail, open_review=None):
+def _landings_dialog(
+    landed: list[Landing],
+    open_detail: Callable[[int, ui.dialog], None],
+    open_review: Callable[[], Awaitable[None]] | None = None,
+):
     """The landings chart in a popup; open_detail(flight id, this dialog)
     opens a landing's flight, open_review the common faults"""
     with ui.dialog() as dialog, ui.card().classes("text-sm").style("width: 720px; max-width: 95vw"):
@@ -737,7 +826,7 @@ def _landings_dialog(landed: list[Landing], open_detail, open_review=None):
     dialog.open()
 
 
-def _landings_chart(landed: list[Landing], open_detail):
+def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
     """Every scored landing, oldest first: the mean score and stable
     approaches of the last RECENT, then a dot per landing for its score in
     its grade's colour, hollow for an unstable approach, with a rolling mean; the last LANDINGS_SHOWN at first, with a
@@ -827,7 +916,7 @@ REVIEW_COUNTS = (5, 10, 20, 50)
 GRADE_COLOURS = {"warn": PART_COLOURS["fair"], "bad": PART_COLOURS["bad"]}
 
 
-def _common_faults(found: dict, replay):
+def _common_faults(found: LandingsReview, replay: OpenReplay):
     """Each fault seen in more than one landing: how often, its typical value
     and target, a tip and a chip per landing that opens its replay at the
     fault"""
@@ -867,7 +956,7 @@ def _common_faults(found: dict, replay):
     )
 
 
-def _landing_point(landing: Landing) -> dict:
+def _landing_point(landing: Landing) -> dict[str, Any]:
     """The score's dot in its grade's colour: hollow for an unstable last
     approach; its tooltip carries the touchdown"""
     colour = PART_COLOURS.get(share_grade(landing.score, 100), AXIS_COLOUR)
@@ -884,7 +973,13 @@ def _landing_point(landing: Landing) -> dict:
     return point
 
 
-def _card_tile(caption: str, value: str, detail: str = "", colour: str | None = None, on_click=None):
+def _card_tile(
+    caption: str,
+    value: str,
+    detail: str = "",
+    colour: str | None = None,
+    on_click: Callable[[], Any] | None = None,
+):
     """A headline figure with a caption above and a detail line under it; a
     click turns to its tab"""
     card = ui.card().props("flat bordered").classes("flex-1 gap-0 p-3")
@@ -899,7 +994,9 @@ def _card_tile(caption: str, value: str, detail: str = "", colour: str | None = 
     return card
 
 
-def _difference(actual, planned, kg=True) -> tuple[str, str | None]:
+def _difference(
+    actual: float | None, planned: float | None, kg: bool = True
+) -> tuple[str, str | None]:
     """(signed difference, colour): worse when above plan"""
     if actual is None or planned is None:
         return "-", None
@@ -914,12 +1011,19 @@ def _difference(actual, planned, kg=True) -> tuple[str, str | None]:
 SELECTED_TILE_STYLE = "border-color: var(--q-primary); box-shadow: inset 0 0 0 1px var(--q-primary)"
 
 
-def _tiles(flight: Flight, go, overview, fuel, takeoff_landing, checklist):
+def _tiles(
+    flight: Flight,
+    go: Callable[[ui.tab], ui.tabs],
+    overview: ui.tab,
+    fuel: ui.tab,
+    takeoff_landing: ui.tab,
+    checklist: ui.tab,
+):
     """Block, air, trip fuel, landing and checklist at a glance, each
     turning to its tab; returns (tile, tab) pairs"""
     tiles = []
 
-    def _tile(*args, tab, **kwargs):
+    def _tile(*args: str | None, tab: ui.tab, **kwargs):
         tiles.append((_card_tile(*args, on_click=lambda: go(tab), **kwargs), tab))
 
     _tile(
@@ -961,7 +1065,7 @@ def _tiles(flight: Flight, go, overview, fuel, takeoff_landing, checklist):
     return tiles
 
 
-def _rows(rows):
+def _rows(rows: Iterable[tuple[str, str | None]]):
     """Caption and value rows; rows whose value is None are left out"""
     with ui.grid(columns="auto 1fr").classes("gap-x-4 gap-y-1 w-full"):
         for name, value in rows:
@@ -978,7 +1082,7 @@ def _card(title: str):
     return card
 
 
-def _overview(flight: Flight, store: FlightStore, editable=False):
+def _overview(flight: Flight, store: FlightStore, editable: bool = False):
     """The track on a map beside its altitude, fuel and speed profile;
     review pages stack them, by the flight-overview class. editable: an
     Edit button lets a range picked on the chart be kept, cropping the
@@ -1011,7 +1115,13 @@ def _overview(flight: Flight, store: FlightStore, editable=False):
     ])
 
 
-def _crop_bar(flight: Flight, store: FlightStore, track: list[TrackPoint], chart: ui.echart, cropped):
+def _crop_bar(
+    flight: Flight,
+    store: FlightStore,
+    track: list[TrackPoint],
+    chart: ui.echart,
+    cropped: Callable[[], Any],
+):
     """Edit, then a range dragged across the profile chart and Save, which
     after a confirm drops the track points outside it; cropped is called
     once they are gone"""
@@ -1039,7 +1149,7 @@ def _crop_bar(flight: Flight, store: FlightStore, track: list[TrackPoint], chart
             status.set_text("Drag across the chart to pick the part to keep")
         save.set_enabled(span is not None)
 
-    def brushed(e):
+    def brushed(e: events.GenericEventArguments):
         areas = (e.args or {}).get("areas") or []
         coords = areas[0].get("coordRange") if areas else None
         picked["range"] = sorted(coords) if coords and len(coords) == 2 else None
@@ -1076,7 +1186,7 @@ def _crop_bar(flight: Flight, store: FlightStore, track: list[TrackPoint], chart
         sure.on("hide", sure.delete)
         sure.open()
 
-    def crop(sure, first, last):
+    def crop(sure: ui.dialog, first: int, last: int):
         store.crop_track(flight.id, first, last)
         sure.close()
         cropped()
@@ -1162,7 +1272,13 @@ def _metar(raw: str | None, heading_true: float | None, date: str | None):
     box.tooltip(raw)
 
 
-def _takeoff_and_landing(flight: Flight, board, runway_heading, gates: list[Gate], replay=None):
+def _takeoff_and_landing(
+    flight: Flight,
+    board: Board,
+    runway_heading: RunwayHeading,
+    gates: list[Gate],
+    replay: Callable[[], None] | None = None,
+):
     """Side by side, each with its airport's METAR; the approach gates
     under them. replay opens the landing's replay, None without one"""
     speeds = f"{flight.v1} / {flight.vr} / {flight.v2}" if flight.v1 is not None else "-"
@@ -1215,7 +1331,7 @@ def _takeoff_and_landing(flight: Flight, board, runway_heading, gates: list[Gate
             ui.html(gates_html(gates), sanitize=False)
 
 
-def _checklist(found: list[dict] | None):
+def _checklist(found: list[AuditItem] | None):
     """Items left unticked by checklist: missed, then greyed those only a
     click could have ticked"""
     if found is None:
@@ -1355,7 +1471,7 @@ AXIS_COLOUR = "#9e9e9e"
 GRID_COLOUR = "rgba(255, 255, 255, 0.08)"
 
 
-def _profile_chart(track: list[TrackPoint], brush=False):
+def _profile_chart(track: list[TrackPoint], brush: bool = False):
     """Altitude, speeds and fuel on board against minutes since the first
     sample, on one chart: altitude on the left axis, speeds and fuel on the
     right, each axis in its series' colour; fuel and IAS only when the track
@@ -1363,14 +1479,14 @@ def _profile_chart(track: list[TrackPoint], brush=False):
     the cursor."""
     minutes = _minutes(track)
 
-    def column(name, scale=1.0):
+    def column(name: str, scale: float = 1.0):
         values = (getattr(p, name) for p in track)
         return [[m, None if v is None else round(v * scale, 2)] for m, v in zip(minutes, values)]
 
-    def has(name):
+    def has(name: str):
         return any(getattr(p, name) is not None for p in track)
 
-    def axis(name, colour, position, offset=0, show_grid=False):
+    def axis(name: str, colour: str, position: str, offset: int = 0, show_grid: bool = False):
         return {
             "type": "value",
             "name": name,
@@ -1384,7 +1500,7 @@ def _profile_chart(track: list[TrackPoint], brush=False):
             "splitLine": {"show": show_grid, "lineStyle": {"color": GRID_COLOUR}},
         }
 
-    def line(name, data, colour, y_axis, **more):
+    def line(name: str, data: list[list[float | None]], colour: str, y_axis: int, **more):
         return {
             "name": name,
             "type": "line",
