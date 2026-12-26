@@ -5,6 +5,7 @@ A32NX_FMCMainDisplay.ts, GPL-3.0):
 https://github.com/flybywiresim/aircraft/tree/master/fbw-a32nx"""
 
 from dataclasses import dataclass
+from typing import Sequence
 
 # Polynomial coefficients from FlyByWire's A32NX_FuelPred.ts; row i is the
 # power of the second argument, column j the power of the first
@@ -92,7 +93,7 @@ ALTN_NM = (20, 200)
 ALTN_FL = (100, 290)
 
 
-def _poly(coeffs, first, second) -> float:
+def _poly(coeffs: Sequence[Sequence[float]], first: float, second: float) -> float:
     """sum coeffs[i][j] * second**i * first**j"""
     return sum(
         c * second**i * first**j
@@ -102,18 +103,18 @@ def _poly(coeffs, first, second) -> float:
     )
 
 
-def air_distance(ground_nm, tailwind_kt) -> float:
+def air_distance(ground_nm: float, tailwind_kt: float) -> float:
     """Air distance, nm, for a ground distance with a tailwind (negative for
     a headwind)"""
     return round(_poly(AIR_DISTANCE, ground_nm, tailwind_kt))
 
 
-def holding_ff(zfw_t, fl) -> float:
+def holding_ff(zfw_t: float, fl: float) -> float:
     """Holding fuel flow of both engines, kg/h"""
     return 2 * round(_poly(HOLDING_FF, zfw_t, fl))
 
 
-def alternate_fl(distance_nm) -> int:
+def alternate_fl(distance_nm: float) -> int:
     """FlyByWire's alternate cruise level for the distance to the alternate"""
     if distance_nm > 200:
         return 310
@@ -158,14 +159,14 @@ class FuelPlan:
 
 
 def fuel_plan(
-    zfw_kg,
-    ground_nm,
-    fl,
-    tailwind_kt=0.0,
-    alternate_nm=None,
-    alternate_tailwind_kt=0.0,
-    taxi=TAXI_T,
-    extra=0.0,
+    zfw_kg: float,
+    ground_nm: float,
+    fl: int,
+    tailwind_kt: float = 0.0,
+    alternate_nm: float | None = None,
+    alternate_tailwind_kt: float = 0.0,
+    taxi: float = TAXI_T,
+    extra: float = 0.0,
 ) -> FuelPlan:
     """Fuel for ground_nm at flight level fl, as FlyByWire's FMGC predicts it"""
     zfw = zfw_kg / 1000
@@ -233,11 +234,17 @@ class Tank:
 CENTRE_X_M = 1.0
 
 
-def tanks_from_sim(capacity_total_kg, ratios, xs, count, zs=()) -> list[Tank]:
+def tanks_from_sim(
+    capacity_total_kg: float,
+    ratios: Sequence[float],
+    xs: Sequence[float],
+    count: int,
+    zs: Sequence[float] = (),
+) -> list[Tank]:
     """The sim's tanks that hold fuel, from its total capacity, each tank's
     share of it and lateral and fore and aft position"""
 
-    def at(values, i):
+    def at(values: Sequence[float | None], i: int):
         return values[i] if values and i < len(values) and values[i] is not None else 0.0
 
     tanks = []
@@ -249,7 +256,11 @@ def tanks_from_sim(capacity_total_kg, ratios, xs, count, zs=()) -> list[Tank]:
 
 
 def moved_cg(
-    weight_kg, cg_z, tanks: list[Tank], contents: list[float], wanted: dict[int, float]
+    weight_kg: float,
+    cg_z: float,
+    tanks: list[Tank],
+    contents: list[float],
+    wanted: dict[int, float],
 ) -> tuple[float, float] | None:
     """(CG position, m, and weight, kg) once the tanks hold wanted (index ->
     kg) instead of contents; None if nothing would be left"""
@@ -276,7 +287,7 @@ def fill_order(tanks: list[Tank]) -> list[list[Tank]]:
     return ordered + ([centre] if centre else [])
 
 
-def layout(tanks: list[Tank], total_kg) -> dict[int, float]:
+def layout(tanks: list[Tank], total_kg: float) -> dict[int, float]:
     """Tank index -> kg holding total_kg, filling in fill_order; emptying to a
     smaller total takes the centre first, then the wings from the inside out.
     More than the tanks hold fills them all"""

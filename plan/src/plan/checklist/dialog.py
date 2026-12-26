@@ -1,11 +1,15 @@
+from typing import Callable
+
 from nicegui import app, ui
 
 from ..core.plan import Plan
+from ..core.types import ArrivalLookup
+from ..fuel.model import FuelPlan
 from ..planner.generate import Generator
 from ..ui.style import ECAM_CYAN, NOTE_COLOUR
 from . import checks, phase
 from .checks import Check, lined_up_runway, plan_check, plan_needs
-from .model import ChecklistState, dref_key, load, subscriptions
+from .model import AuditItem, ChecklistState, Item, dref_key, load, subscriptions
 
 TICKED = "#4caf50"
 # Where the docked choice is kept between page loads
@@ -34,7 +38,13 @@ class ChecklistDialog:
     tick themselves from the sim; a click ticks or unticks any item and wins
     over the sim. It turns to the phase's checklist as the flight moves on"""
 
-    def __init__(self, plan: Plan, generator: Generator, fuel_plan=None, arrival=None):
+    def __init__(
+        self,
+        plan: Plan,
+        generator: Generator,
+        fuel_plan: Callable[[], FuelPlan | None] | None = None,
+        arrival: ArrivalLookup | None = None,
+    ):
         self._plan = plan
         self._generator = generator
         # The route's fuel plan, for the fuel check
@@ -66,17 +76,17 @@ class ChecklistDialog:
         """Unticks everything, for a new flight"""
         self._state.reset()
 
-    def audit(self) -> list[dict]:
+    def audit(self) -> list[AuditItem]:
         """Missed and unconfirmed items of the phases followed"""
         return self._state.audit()
 
     def _value(self, dref: str):
         return self._plan.dref_value(dref_key(dref))
 
-    def _check(self, name):
+    def _check(self, name: str | None):
         return plan_check(name, self._plan, self._generator, self._fuel_plan, self._arrival)
 
-    def _plan_ok(self, item) -> bool | None:
+    def _plan_ok(self, item: Item) -> bool | None:
         """Whether the item's plan value matches the sim, None when unknown"""
         check = self._check(item.plan)
         return None if check is None else check.ok
@@ -163,7 +173,7 @@ class ChecklistDialog:
     def docked(self) -> bool:
         return bool(app.storage.general.get(DOCKED_KEY, False))
 
-    def build_dock(self, resize_map):
+    def build_dock(self, resize_map: Callable[[], None]):
         """The docked half under the map, hidden until shown; resize_map
         refits the map to the space left"""
         self._resize_map = resize_map
@@ -193,7 +203,7 @@ class ChecklistDialog:
             self._redraw = None
             self._resize_map()
 
-    def _popup_closed(self, dialog):
+    def _popup_closed(self, dialog: ui.dialog):
         if self._dialog is not dialog:
             return
         self._dialog = None
@@ -256,7 +266,7 @@ class ChecklistDialog:
                     icon.set_name(name)
                 pill.style(f"color: {colour}")
 
-        def page_label(index):
+        def page_label(index: int):
             checklist = checklists[index]
             mark = " ✓" if state.complete(index) else ""
             return f"{checklist.name} · {state.done(index)}/{len(checklist.items)} done{mark}"
@@ -273,17 +283,17 @@ class ChecklistDialog:
             items.refresh()
             update_checks()
 
-        def go(index):
+        def go(index: int | None):
             if index is None or index == state.selected:
                 return
             state.selected = index
             redraw()
 
-        def toggle(index, item):
+        def toggle(index: int, item: int):
             state.toggle(index, item)
             redraw()
 
-        def reset(index=None):
+        def reset(index: int | None = None):
             state.reset(index)
             self.update()
             redraw()
@@ -333,7 +343,7 @@ class ChecklistDialog:
                     "flat dense color=grey-5"
                 )
 
-        def item_row(index, i, is_next):
+        def item_row(index: int, i: int, is_next: bool):
             """One item: its tick box, name, result and plan pill"""
             item = checklists[index].items[i]
             ticked = state.is_ticked(index, i)

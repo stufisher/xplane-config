@@ -1,12 +1,21 @@
 from dataclasses import dataclass
+from typing import Callable, Sequence
 
-from ..core.cifp import with_transition
+from metar.Metar import Metar
+
+from ..core.cifp import Leg, with_transition
+from ..core.fms import FMSPlan, Procedure
 from ..core.location import ALTITUDE_DREF, HEADING_DREF, LAT_DREF, LON_DREF
+from ..core.plan import Plan
+from ..core.types import ArrivalLookup
 from ..core.weather import icing_reason, metar_qnh, metar_temp
 from ..fuel.drefs import AFT_CARGO_SUB, FWD_CARGO_SUB, PAX_SUB
 from ..fuel.dialog import FUEL_TOLERANCE_KG
-from ..planner.generate_view import planned_landing
+from ..fuel.model import FuelPlan
+from ..planner.generate import Generator
+from ..planner.generate_view import PlannedLanding, planned_landing
 from ..takeoff.airframe import a20n
+from ..takeoff.to import FlexVSpeeds
 from ..touchdown.drefs import ONGROUND_DREF
 from ..touchdown.touchdown import runway_at
 
@@ -148,7 +157,7 @@ def check_flaps(takeoff_flaps: int | None, lever: float | None) -> Check:
     return Check(text, int(lever) == takeoff_flaps)
 
 
-def sid_initial_alt(legs) -> tuple[str, str, int] | None:
+def sid_initial_alt(legs: Sequence[Leg]) -> tuple[str, str, int] | None:
     """(kind, where, ft) of the SID's initial altitude: its first "at"
     altitude, else its highest "at or above" up to the transition altitude;
     one above it, like FL160 far out on the route, is no initial climb. None
@@ -179,7 +188,7 @@ def check_landing_flaps(conf: str, lever: float | None) -> Check:
     return Check(text, int(lever) == landing_lever)
 
 
-def check_initial_alt(sid, fcu_ft: float | None) -> Check:
+def check_initial_alt(sid: Procedure | None, fcu_ft: float | None) -> Check:
     """The FCU altitude against the SID's initial altitude; a SID without one
     leaves it to ATC"""
     fcu_part = "FCU -" if fcu_ft is None else f"FCU {fcu_ft:.0f}ft"
@@ -196,7 +205,7 @@ def check_initial_alt(sid, fcu_ft: float | None) -> Check:
     return Check(text, None if fcu_ft is None else fcu_ft >= ft)
 
 
-def check_anti_ice(metar, eng_anti_ice: bool | None) -> Check:
+def check_anti_ice(metar: Metar | None, eng_anti_ice: bool | None) -> Check:
     """Engine anti ice against icing conditions in the METAR: OAT at or below
     the icing limit with visible moisture"""
     if metar is None:
@@ -246,7 +255,9 @@ def approach_flaps(
     return Check(f"Flaps {flaps} · {label} {kt:.0f}kt · {ias_part}", ok)
 
 
-def check_qnh(metar, baro_inhg: float | None, std: bool | None, std_ok: bool) -> Check:
+def check_qnh(
+    metar: Metar | None, baro_inhg: float | None, std: bool | None, std_ok: bool
+) -> Check:
     """The METAR QNH against the captain's baro. STD is grey when std_ok, as
     the arrival QNH is noted in cruise"""
     qnh = metar_qnh(metar)
@@ -267,7 +278,7 @@ def check_qnh(metar, baro_inhg: float | None, std: bool | None, std_ok: bool) ->
     return Check(text, abs(round(baro_inhg * INHG_TO_HPA) - round(qnh)) <= QNH_TOLERANCE_HPA)
 
 
-def takeoff_speeds(takeoff, sent, name: str) -> Check:
+def takeoff_speeds(takeoff: FlexVSpeeds | None, sent: FlexVSpeeds | None, name: str) -> Check:
     """The takeoff calc's speeds. "speeds" shows them all against the calc last
     sent to the MCDU, as what the MCDU holds isn't read back; "vr" shows only
     VR, for reference"""
@@ -282,7 +293,7 @@ def takeoff_speeds(takeoff, sent, name: str) -> Check:
     if sent is None:
         return Check(f"{text} · not sent", None)
 
-    def entered(t):
+    def entered(t: FlexVSpeeds):
         return t.v1, t.vr, t.v2, t.flex
 
     if entered(sent) != entered(takeoff):
@@ -302,7 +313,7 @@ def check_departure(runway: str | None, sid: str | None, on_runway: str | None) 
     return Check(f"{text} · {lined_up}", f"RW{on_runway}" == runway)
 
 
-def arrival_text(route) -> Check:
+def arrival_text(route: FMSPlan | None) -> Check:
     """The planned STAR, approach and landing runway in the order flown, a
     transition as NAME.TRANS as in the plan header; for reference, as no
     dataref reads back what the MCDU holds"""
@@ -314,7 +325,7 @@ def arrival_text(route) -> Check:
     return Check(f"{star} · {app} · {route.DESRWY}", None)
 
 
-def lined_up_runway(plan, generator) -> str | None:
+def lined_up_runway(plan: Plan, generator: Generator | None) -> str | None:
     """The departure airport runway (27L) the aircraft is on and heading
     along, None in the air, elsewhere or until the sim sends its position"""
     route = plan.current
@@ -328,7 +339,7 @@ def lined_up_runway(plan, generator) -> str | None:
     return found[0].name if found else None
 
 
-def airport_here(plan, generator) -> tuple[str, str | None] | None:
+def airport_here(plan: Plan, generator: Generator | None) -> tuple[str, str | None] | None:
     """(ICAO, runway 27L or None) of the airport nearest the aircraft on the
     ground and the runway there it is on and heading along; None in the air
     or until the sim sends its position"""
@@ -364,7 +375,7 @@ def altitude_hint(altitude_ft: float | None, above: bool) -> Check:
     return Check(text, True if crossed else None)
 
 
-def thrust_detent(lever: float | None, detents: dict) -> str | None:
+def thrust_detent(lever: float | None, detents: dict[str, float | None]) -> str | None:
     """The detent the thrust lever is in, its ratio between detents, None
     until the sim sends it"""
     if lever is None:
@@ -382,7 +393,7 @@ def check_thrust(wanted: str | None, planned: str, detent: str | None) -> Check:
     return Check(text, detent == wanted)
 
 
-def takeoff_thrust(takeoff, detent: str | None) -> Check:
+def takeoff_thrust(takeoff: FlexVSpeeds | None, detent: str | None) -> Check:
     """The thrust the T.O calc wants, flex or TOGA, against the lever. The calc
     picks TOGA when flex leaves no abort speed of 100kt or the flex temperature
     is below its minimum, and marks the takeoff invalid when even TOGA needs
@@ -396,7 +407,7 @@ def takeoff_thrust(takeoff, detent: str | None) -> Check:
     return check_thrust("TOGA", "TOGA needed: set TOGA", detent)
 
 
-def sim_autobrake(plan) -> str | None:
+def sim_autobrake(plan: Plan) -> str | None:
     """The armed autobrake, "" with none, None until the sim sends it"""
     values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
     if any(v is None for v in values.values()):
@@ -404,7 +415,7 @@ def sim_autobrake(plan) -> str | None:
     return next((mode for mode in reversed(AUTOBRAKE_ORDER[1:]) if values[mode] >= 1), "")
 
 
-def check_autobrake(planned, sim: str | None) -> Check:
+def check_autobrake(planned: PlannedLanding | None, sim: str | None) -> Check:
     """The landing calc's autobrake for the arrival runway against the armed
     one. More braking than planned is a warning; less, or none, may not stop
     on the runway"""
@@ -428,7 +439,13 @@ def check_autobrake(planned, sim: str | None) -> Check:
 FUEL_EXCESS_KG = 500
 
 
-def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
+def check_fuel_payload(
+    block_t: float | None,
+    taxi_t: float,
+    fob_kg: float | None,
+    pax: float | None,
+    cargo_kg: float | None,
+) -> Check:
     """The fuel plan's block against the fuel on board, and a payload
     boarded. The block follows the sim's ZFW, so the payload has no planned
     value, only loaded or not. Short of the block less taxi, the FUEL line's
@@ -454,7 +471,9 @@ def check_fuel_payload(block_t, taxi_t, fob_kg, pax, cargo_kg) -> Check:
     return Check(text, True, warning=fob_t > block_t + tolerance)
 
 
-def arrival_landing(plan, generator, route):
+def arrival_landing(
+    plan: Plan, generator: Generator | None, route: FMSPlan | None
+) -> PlannedLanding | None:
     """The landing calc on the route's arrival runway in its airport's METAR,
     None without a runway, METAR or apt.dat entry"""
     if generator is None or not route or not route.DESRWY:
@@ -473,7 +492,7 @@ def arrival_landing(plan, generator, route):
     )
 
 
-def eng_anti_ice(plan) -> bool | None:
+def eng_anti_ice(plan: Plan) -> bool | None:
     """Whether both engines' anti ice is on, None until the sim sends it"""
     values = [plan.dref_value(d) for d in ENG_ANTI_ICE_DREFS]
     if any(v is None for v in values):
@@ -481,7 +500,7 @@ def eng_anti_ice(plan) -> bool | None:
     return all(values)
 
 
-def plan_needs(name: str, plan, arrival=None) -> bool | None:
+def plan_needs(name: str, plan: Plan, arrival: ArrivalLookup | None = None) -> bool | None:
     """Whether the plan needs an item with a "plan" when condition, None
     when unknown; arrival gives the arrival in use"""
     if name == "ls_approach":
@@ -494,7 +513,11 @@ def plan_needs(name: str, plan, arrival=None) -> bool | None:
 
 
 def plan_check(
-    name: str | None, plan, generator=None, fuel_plan=None, arrival=None
+    name: str | None,
+    plan: Plan,
+    generator: Generator | None = None,
+    fuel_plan: Callable[[], FuelPlan | None] | None = None,
+    arrival: ArrivalLookup | None = None,
 ) -> Check | None:
     """The item's plan value against the sim, for the plan values checked so
     far; fuel_plan gives the fuel plan for the route, arrival the route in

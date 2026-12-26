@@ -45,6 +45,8 @@ from ..checklist.dialog import ChecklistDialog
 from ..log.dialog import FlightLogDialog
 from ..log.recorder import FlightRecorder
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
+from ..touchdown.replay import LandingRecording
+from ..touchdown.touchdown import Touchdown
 from .layout import Controls, build_page
 from .review import run as run_review
 from .widgets import disable
@@ -262,12 +264,12 @@ class UI:
         # Widgets UI reads, set once the page is built
         self._controls: Controls | None = None
 
-    def _on_touchdown(self, touchdown, track):
+    def _on_touchdown(self, touchdown: Touchdown, track: float | None):
         # The landing score places the touchdown on a runway before it's logged
         self._landing_score.on_touchdown(touchdown, track)
         self._flight_log.on_touchdown(touchdown)
 
-    def _on_landing_recorded(self, recording):
+    def _on_landing_recorded(self, recording: LandingRecording):
         self._flight_log.on_landing_recorded(recording)
 
     def _flight_inputs(self):
@@ -462,7 +464,7 @@ class UI:
             self._progress.update_enroute()
         self._lines.update()
 
-    async def init_mcdu(self, element):
+    async def init_mcdu(self, element: ui.button):
         if self._plan.current and self._plan.current.local:
             ui.notify(
                 "A local flight has no destination for INIT; enter FROM/TO in the MCDU, "
@@ -481,7 +483,7 @@ class UI:
             await self._takeoff.update_mcdu_perf()
             await self._plan.mcdu_fpln()
 
-    async def _use_departure(self, runway, sid):
+    async def _use_departure(self, runway: str | None, sid: str | None):
         """Show the departure with runway and sid (NAME or NAME.TRANS, "" for
         none), on the map too; runway None resets to the plan's own"""
         planned = self._plan.current
@@ -496,7 +498,7 @@ class UI:
         self._map.draw_route()
         await self._takeoff.show()
 
-    async def _use_arrival(self, runway, approach, star):
+    async def _use_arrival(self, runway: str | None, approach: str | None, star: str | None):
         """Show the arrival with runway, approach and star (NAME or
         NAME.TRANS, "" for none), on the map too; runway None resets to the
         plan's own arrival"""
@@ -535,7 +537,7 @@ class UI:
         minutes, seconds = divmod(remain, 60)
         self._controls.clock.set_text(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
 
-    async def select_plan(self, value):
+    async def select_plan(self, value: str | None):
         # A local flight is already current and has no plan file
         if value is None or value.startswith(LOCAL_PREFIX):
             return
@@ -587,11 +589,11 @@ class UI:
         await self._use_local_plan(icao, runway, new_flight=True)
         ui.notify(f"Local flight from {icao} {runway or ''}".strip())
 
-    def _departed_elsewhere(self, icao, runway):
+    def _departed_elsewhere(self, icao: str, runway: str):
         """The flight log saw a takeoff roll away from the plan's departure"""
         background_tasks.create(self._use_local_plan(icao, f"RW{runway}", new_flight=False))
 
-    async def _use_local_plan(self, icao, runway, new_flight):
+    async def _use_local_plan(self, icao: str, runway: str | None, new_flight: bool):
         """Make a local flight current; new_flight starts the checklist and
         log afresh as a newly chosen plan does, else the flight goes on"""
         await self._plan.use_local_plan(icao, runway)
@@ -621,7 +623,7 @@ class UI:
         opts[plan.file_path] = f"{name} ({plan.ADEP}) - Local Flight"
         select.set_options(opts, value=plan.file_path)
 
-    def _drop_local_option(self, value):
+    def _drop_local_option(self, value: str):
         """The plan list without a local flight once a plan file is chosen"""
         select = self._controls.plan_select
         if isinstance(select.options, dict) and any(
@@ -681,7 +683,7 @@ def exit_when_unused():
     task.add_done_callback(_exit_checks.discard)
 
 
-def main(reload=False, show=True):
+def main(reload: bool = False, show: bool = True):
     parser = argparse.ArgumentParser(description="X-Plane flight plan UI")
     parser.add_argument(
         "--xplane-dir",

@@ -1,9 +1,37 @@
 from dataclasses import dataclass, field
 import operator
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal, TypedDict
 
 import yaml
+
+
+class Condition(TypedDict, total=False):
+    """A sense or when condition: dref with one of COMPARISONS, plan alone, or
+    all or any of several conditions"""
+
+    dref: str
+    # Name of the plan value the item depends on
+    plan: str
+    all: "list[Condition]"
+    any: "list[Condition]"
+    eq: float
+    ne: float
+    lt: float
+    le: float
+    gt: float
+    ge: float
+
+
+class AuditItem(TypedDict):
+    """An item left undone at the end of a flight"""
+
+    # Checklist name
+    list: str
+    item: str
+    # missed when the sim could have ticked it
+    status: Literal["missed", "unconfirmed"]
+
 
 CHECKLISTS_PATH = Path(__file__).with_name("checklists.yaml")
 
@@ -26,7 +54,7 @@ def dref_key(dref: str) -> str:
     return f"{dref},{CONDITION_PRECISION}"
 
 
-def condition_drefs(condition: dict) -> set[str]:
+def condition_drefs(condition: Condition) -> set[str]:
     """The datarefs a sense or when condition reads"""
     if "all" in condition or "any" in condition:
         parts = condition.get("all") or condition.get("any")
@@ -36,7 +64,7 @@ def condition_drefs(condition: dict) -> set[str]:
     return {condition["dref"]}
 
 
-def condition_met(condition: dict, value: Callable[[str], float | None]) -> bool | None:
+def condition_met(condition: Condition, value: Callable[[str], float | None]) -> bool | None:
     """Whether the condition holds with value(dataref), None while a
     dataref it needs has no value yet"""
     if "all" in condition or "any" in condition:
@@ -56,12 +84,12 @@ class Item:
     item: str
     result: str
     # Dataref condition that ticks the item
-    sense: dict | None = None
+    sense: Condition | None = None
     # Name of the plan value the result is checked against
     plan: str | None = None
     note: str | None = None
     # Condition for the item to be needed; skipped when it doesn't hold
-    when: dict | None = None
+    when: Condition | None = None
 
 
 @dataclass(frozen=True)
@@ -70,7 +98,7 @@ class Checklist:
     phase: str
     items: tuple[Item, ...]
     # Condition for the checklist to be needed; skipped when it doesn't hold
-    when: dict | None = None
+    when: Condition | None = None
 
 
 def load(path: Path = CHECKLISTS_PATH) -> list[Checklist]:
@@ -177,7 +205,7 @@ class ChecklistState:
     def complete(self, checklist: int) -> bool:
         return self.done(checklist) == len(self.checklists[checklist].items)
 
-    def audit(self) -> list[dict]:
+    def audit(self) -> list[AuditItem]:
         """Items neither ticked nor skipped on the lists of phases followed,
         for a flight that's over: "missed" when the sim could have ticked
         them, "unconfirmed" when only a click can"""

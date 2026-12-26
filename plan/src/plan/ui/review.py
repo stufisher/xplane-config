@@ -58,7 +58,7 @@ def _page_setup(title: str, section: str):
                 ).classes("review-section-current" if key == section else "")
 
 
-def _query(find: ListFilter | None, **more) -> str:
+def _query(find: ListFilter | None, **more: str | None) -> str:
     """The query string for the log's filter, its route as DEP-DEST, with
     more parameters that have a value; empty for none"""
     find = find or ListFilter()
@@ -120,7 +120,7 @@ def register(review: Review):
         _page_setup("Flight log", "log")
         shown = {"find": _parse_find(review, route, q, replay, unstable, missed, landing)}
 
-        def picked(new):
+        def picked(new: ListFilter | None):
             shown["find"] = new
             ui.navigate.history.replace(f"/{_query(new)}")
 
@@ -147,7 +147,7 @@ def register(review: Review):
         find = _parse_find(review, route, q, replay, unstable, missed, landing)
         shown = {"tab": tab}
 
-        def tab_picked(name):
+        def tab_picked(name: str):
             shown["tab"] = name
             ui.navigate.history.replace(f"/flight/{flight_id}{_query(find, tab=name)}")
 

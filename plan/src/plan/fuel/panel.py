@@ -4,7 +4,7 @@ from nicegui import ui
 
 from ..alternate.model import Alternate
 from ..core.plan import Plan
-from ..planner.enroute import position_along
+from ..planner.enroute import RoutePoint, position_along
 from ..ui.style import FUEL_SHORT_COLOUR
 from .dialog import FUEL_TOLERANCE_KG, FuelDialog
 from .model import TAXI_T, FuelPlan, fuel_plan
@@ -50,7 +50,7 @@ class FuelPanel:
     async def show(self):
         await FuelDialog(self._plan, self).show()
 
-    def set_route(self, route: tuple[float, float] | None, points):
+    def set_route(self, route: tuple[float, float] | None, points: list[RoutePoint]):
         self.route = route
         self.points = points
 
@@ -60,7 +60,7 @@ class FuelPanel:
         except (TypeError, ValueError):
             return self._plan.cruise
 
-    def fuel_plan(self, remaining_nm=None) -> FuelPlan | None:
+    def fuel_plan(self, remaining_nm: float | None = None) -> FuelPlan | None:
         """Fuel for the current plan, or for remaining_nm of it, at the sim's
         ZFW; None without a ZFW, cruise level or route"""
         zfw = self._plan.loading.zfw_kg

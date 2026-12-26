@@ -43,7 +43,7 @@ class FuelDialog:
         state = {
             "tanks": None, "contents": None, "drawn": None, "target": None, "following": False
         }
-        def tonnes(value, minutes=None) -> str:
+        def tonnes(value: float | None, minutes: float | None = None) -> str:
             text = "-" if value is None else f"{value:.2f} t"
             if value is not None and minutes is not None:
                 text += f" ({int(minutes // 60)}:{int(minutes % 60):02d})"
@@ -120,7 +120,7 @@ class FuelDialog:
             tanks_total.set_text(f"{total:,.0f}/{capacity:,.0f} kg")
             state["drawn"] = contents
 
-        def tanks_differ(wanted, contents) -> bool:
+        def tanks_differ(wanted: dict[int, float], contents: list[float]) -> bool:
             """The total FUEL_TOLERANCE_KG or more from what the tanks hold,
             or any tank TANK_TOLERANCE_KG or more from its own"""
             held = {i: contents[i] if i < len(contents) else 0 for i in wanted}
@@ -128,7 +128,7 @@ class FuelDialog:
                 return True
             return any(abs(kg - held[i]) >= TANK_TOLERANCE_KG for i, kg in wanted.items())
 
-        def update_cg(wanted):
+        def update_cg(wanted: dict[int, float] | None):
             """ZFWCG and the CG, with the estimated CG after loading wanted,
             amber off the takeoff trim chart"""
             percent = lambda v: "-" if v is None else f"{v:.1f}%"
@@ -329,12 +329,12 @@ class FuelDialog:
                         "gap-x-6 gap-y-0 items-center"
                     ):
 
-                        def figure(name, bold=False):
+                        def figure(name: str, bold: bool = False):
                             weight = " font-bold" if bold else ""
                             ui.label(name).classes(weight)
                             return ui.label("-").classes("text-right" + weight)
 
-                        def entry(name, value):
+                        def entry(name: str, value: float):
                             ui.label(name)
                             return (
                                 ui.number(

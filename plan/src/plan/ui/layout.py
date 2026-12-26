@@ -95,7 +95,7 @@ def page_setup():
     ui.query(".nicegui-content").classes("flex-row")
 
 
-def plan_card(app: "UI", open_help: Callable):
+def plan_card(app: "UI", open_help: Callable[[], ui.dialog]):
     """Plan choice and toolbar, then the MCDU INIT inputs"""
     with Card():
         plan_select, spinner = plan_bar(app, open_help)
@@ -103,7 +103,7 @@ def plan_card(app: "UI", open_help: Callable):
     return plan_select, spinner, flight_no, cost_index, cruise_alt
 
 
-def plan_bar(app: "UI", open_help: Callable):
+def plan_bar(app: "UI", open_help: Callable[[], ui.dialog]):
     with bar():
         plan_select = (
             ui.select(
@@ -283,7 +283,7 @@ def map_card(app: "UI"):
         app._checklist.build_dock(lambda: refit_map(app, card))
 
 
-def refit_map(app: "UI", card):
+def refit_map(app: "UI", card: ui.card):
     """Has the map fill its new size once the docked checklist opens or
     closes and the page has laid out"""
     with card:
