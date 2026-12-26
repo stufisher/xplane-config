@@ -6,6 +6,7 @@ import math
 import os
 import threading
 
+from ..core.earth_nav import read_navaids
 from ..core.xplane import XPlanePaths
 
 # Airspace classes drawn, most restrictive last so it sits on top
@@ -59,8 +60,6 @@ class NearbyAirport:
 _lock = threading.Lock()
 _airspaces: dict[str, list[Airspace]] = {}
 _points: dict[str, list[ReportingPoint]] = {}
-# earth_nav.dat path -> [(lat, lon, variation)] of every VOR
-_vors: dict[str, list[tuple[float, float, float]]] = {}
 # The nearest VOR further than this gives no variation, nm
 VARIATION_RANGE_NM = 150
 
@@ -147,29 +146,20 @@ def reporting_points(paths: XPlanePaths, bounds) -> list[ReportingPoint]:
 def magnetic_variation(paths: XPlanePaths, lat, lon) -> float | None:
     """Magnetic variation, degrees east positive, of the nearest VOR in
     earth_nav.dat, whose rows carry it; None with none in range"""
-    path = paths.earth_nav
-    with _lock:
-        if path not in _vors:
-            vors = []
-            try:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        p = line.split()
-                        if len(p) > 6 and p[0] == "3":
-                            vors.append((float(p[1]), float(p[2]), float(p[6])))
-            except (OSError, ValueError):
-                pass
-            _vors[path] = vors
+    try:
+        vors = [nav for nav in read_navaids(paths.earth_nav) if nav.type == "VOR"]
+    except OSError:
+        return None
     k = math.cos(math.radians(lat))
     best = min(
-        _vors[path],
-        key=lambda v: (v[0] - lat) ** 2 + ((v[1] - lon) * k) ** 2,
+        vors,
+        key=lambda v: (v.lat - lat) ** 2 + ((v.lon - lon) * k) ** 2,
         default=None,
     )
     if best is None:
         return None
-    distance = math.hypot(best[0] - lat, (best[1] - lon) * k) * 60
-    return best[2] if distance <= VARIATION_RANGE_NM else None
+    distance = math.hypot(best.lat - lat, (best.lon - lon) * k) * 60
+    return best.variation if distance <= VARIATION_RANGE_NM else None
 
 
 def nearby_airports(airports: dict, bounds) -> list[NearbyAirport]:

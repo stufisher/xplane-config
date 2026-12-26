@@ -1,9 +1,9 @@
 """SVG plot of the departure runway, takeoff distance and wind"""
 
-import math
 import re
 from html import escape
 
+from ..core.weather import wind_components
 from .to import FlexVSpeeds
 
 INK = "#e6e6e6"
@@ -47,14 +47,6 @@ def opposite_runway(name: str) -> str:
     return f"{number:02d}{side}"
 
 
-def wind_components(
-    wind_heading: float, wind_kts: float, runway_heading: float
-) -> tuple[float, float]:
-    """Headwind (negative is tailwind) and crosswind (negative is from the left)"""
-    relative = math.radians(wind_heading - runway_heading)
-    return wind_kts * math.cos(relative), wind_kts * math.sin(relative)
-
-
 def _text(x, y, content, size=13, fill=INK, anchor="start", weight="normal", extra=""):
     return (
         f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FONT}" font-size="{size}" '
@@ -72,20 +64,21 @@ def _threshold(y: float) -> str:
     return "".join(keys)
 
 
-def _runway(takeoff: FlexVSpeeds) -> str:
-    length_px = RWY_BOTTOM - RWY_TOP
+def runway_drawing(name, length_ft, bottom) -> str:
+    """The runway from RWY_TOP down to bottom, px, with name at the bottom
+    end, the opposite runway's at the top and its length alongside"""
     parts = [
-        f'<rect x="{RWY_LEFT}" y="{RWY_TOP}" width="{RWY_WIDTH}" height="{length_px}" '
+        f'<rect x="{RWY_LEFT}" y="{RWY_TOP}" width="{RWY_WIDTH}" height="{bottom - RWY_TOP}" '
         f'fill="{SURFACE}" stroke="{INK}" stroke-width="1.5"/>',
-        _threshold(RWY_BOTTOM - 36),
+        _threshold(bottom - 36),
         _threshold(RWY_TOP + 8),
         f'<line x1="{RWY_CENTER}" y1="{RWY_TOP + 90}" x2="{RWY_CENTER}" '
-        f'y2="{RWY_BOTTOM - 90}" stroke="{INK}" stroke-width="2" stroke-dasharray="14 10"/>',
-        _text(RWY_CENTER, RWY_BOTTOM - 50, takeoff.runwayName, 22, anchor="middle", weight="bold"),
+        f'y2="{bottom - 90}" stroke="{INK}" stroke-width="2" stroke-dasharray="14 10"/>',
+        _text(RWY_CENTER, bottom - 50, name, 22, anchor="middle", weight="bold"),
         _text(
             RWY_CENTER,
             RWY_TOP + 50,
-            opposite_runway(takeoff.runwayName),
+            opposite_runway(name),
             22,
             anchor="middle",
             weight="bold",
@@ -93,14 +86,20 @@ def _runway(takeoff: FlexVSpeeds) -> str:
         ),
         _text(
             RWY_LEFT - 12,
-            (RWY_TOP + RWY_BOTTOM) / 2,
-            f"{takeoff.availRunway} ft",
+            (RWY_TOP + bottom) / 2,
+            f"{length_ft:,} ft",
             12,
             MUTED,
             anchor="middle",
-            extra=f'transform="rotate(-90 {RWY_LEFT - 12} {(RWY_TOP + RWY_BOTTOM) / 2})"',
+            extra=f'transform="rotate(-90 {RWY_LEFT - 12} {(RWY_TOP + bottom) / 2})"',
         ),
     ]
+    return "".join(parts)
+
+
+def _runway(takeoff: FlexVSpeeds) -> str:
+    length_px = RWY_BOTTOM - RWY_TOP
+    parts = [runway_drawing(takeoff.runwayName, takeoff.availRunway, RWY_BOTTOM)]
 
     # Without speeds there's no stop point, just the runway
     if takeoff.requiredRunway is None:
@@ -111,13 +110,13 @@ def _runway(takeoff: FlexVSpeeds) -> str:
     stop_y = RWY_BOTTOM - length_px * min(fraction, 1)
     colour = CRITICAL if takeoff.invalid else GOOD
     margin = available - required
-    margin_text = f"Margin {margin} ft" if margin >= 0 else f"Short {-margin} ft"
+    margin_text = f"Margin {margin:,} ft" if margin >= 0 else f"Short {-margin:,} ft"
     parts += [
         f'<line x1="{RWY_LEFT - 6}" y1="{stop_y:.1f}" x2="{RWY_LEFT + RWY_WIDTH + 6}" '
         f'y2="{stop_y:.1f}" stroke="{colour}" stroke-width="3" stroke-linecap="round"/>',
         f'<line x1="{LABEL_X - 6}" y1="{RWY_TOP}" x2="{LABEL_X - 6}" y2="{stop_y:.1f}" '
         f'stroke="{colour}" stroke-width="2" stroke-dasharray="5 4"/>',
-        _text(LABEL_X, stop_y + 16, f"ASD {required} ft", 12),
+        _text(LABEL_X, stop_y + 16, f"ASD {required:,} ft", 12),
     ]
     # Keep the margin label clear of the ASD label when the margin is small
     margin_y = (RWY_TOP + stop_y) / 2 + 4 if stop_y - RWY_TOP >= 40 else stop_y + 32
@@ -133,7 +132,7 @@ def _speed_marks(takeoff: FlexVSpeeds, length_px) -> list[str]:
     35ft; an estimate, as the calculation gives only the speeds and total"""
     if not takeoff.v2 or not takeoff.requiredRunway or not takeoff.availRunway:
         return []
-    headwind, _ = wind_components(takeoff.windHeading, takeoff.windKts, takeoff.runwayHeading)
+    headwind, _ = wind_components((takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading)
     v2_ground = max(takeoff.v2 - headwind, 1)
     roll_ft = takeoff.requiredRunway * LIFTOFF_SHARE
     out = []
@@ -182,7 +181,7 @@ def _wind(takeoff: FlexVSpeeds) -> str:
 
 def _summary(takeoff: FlexVSpeeds) -> str:
     headwind, crosswind = wind_components(
-        takeoff.windHeading, takeoff.windKts, takeoff.runwayHeading
+        (takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading
     )
     lines = [
         (f"{'Headwind' if headwind >= 0 else 'Tailwind'} {abs(headwind):.0f} kt", INK),

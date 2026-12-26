@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Callable
 from nicegui import ui
 
 from ..core.plan import Plan
+from ..core.units import MS_TO_KT
 from ..planner.enroute import (
     enroute_hazards,
     enroute_text,
@@ -106,7 +107,7 @@ class RouteProgress:
         joining, the planner's block time for the distance left. With failed
         procedures the distance misses their legs, so it is marked with a *."""
         speed = self._plan.location.groundspeed
-        speed_kt = speed * 1.943844 if speed else 0
+        speed_kt = speed * MS_TO_KT if speed else 0
         if on_route and speed_kt >= MIN_ETA_SPEED_KT:
             text = self.eta_text(remaining_nm / speed_kt * 60)
         else:

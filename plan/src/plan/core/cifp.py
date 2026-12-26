@@ -19,6 +19,21 @@ FIX_ROLES = {
     "M": "MAPt",
 }
 
+# Approach types by the first letter of the approach's name
+APPROACH_TYPES = {
+    "I": "ILS", "J": "GLS", "R": "RNAV", "H": "RNP AR", "P": "GPS",
+    "L": "LOC", "B": "LOC BC", "G": "IGS", "X": "LDA", "U": "SDF",
+    "D": "VOR/DME", "S": "VOR", "V": "VOR", "N": "NDB", "Q": "NDB/DME",
+    "T": "TACAN",
+}
+# Those a chart title names in full
+CHART_APPROACH_TYPES = APPROACH_TYPES | {"R": "RNAV (GNSS)", "H": "RNAV (RNP)"}
+
+
+def with_transition(name: str | None, transition: str | None) -> str:
+    """A procedure and its transition as NAME.TRANS, "" without a name"""
+    return f"{name}.{transition}" if name and transition else name or ""
+
 
 @dataclass
 class Leg:

@@ -9,10 +9,13 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from ..core import paths
-from ..core.apt import airport_positions, heading_and_length
+from ..core.apt import airport_positions, heading_and_length, opposite_end
 from ..core.cifp import procedure_legs
+from ..core.earth_nav import Ils, read_ils
 from ..core.geo import nm, true_bearing
 from ..core.terrain import CORRIDOR_STEP_NM
+from ..core.units import M_TO_FT, NM_TO_FT
+from ..core.weather import wind_components
 from ..planner.generate import Generator
 
 # Final approach length, nm: the intercept point is this far from the threshold
@@ -79,7 +82,6 @@ NEARBY_RADIUS = 400
 # airports-py and the sim's apt.dat further apart than this, nm, are taken
 # as different places, and the sim's name is shown
 SAME_PLACE_NM = 5
-M_TO_FT = 3.28084
 # Terrain clearance off the final: 1000ft, 2000ft over ground above 5000ft,
 # as grid MORA and mountainous-area minimum vectoring altitudes
 TERRAIN_MARGIN_FT = 1000
@@ -101,16 +103,6 @@ MAX_FINAL_NM = 20
 DESCENT_LEG_NM = (5, 10, 15, 20)
 # Terrain loaded round the aircraft and runway, nm
 TERRAIN_AREA_NM = 50
-
-
-@dataclass
-class Ils:
-    ident: str
-    frequency: float
-    course_mag: float
-    course_true: float
-    glideslope: float | None
-    category: str
 
 
 @dataclass
@@ -191,14 +183,6 @@ def green_dot(weight_kg) -> float:
     return 2 * weight_kg / 1000 + 85
 
 
-def headwind(wind, heading_true) -> float:
-    """Headwind component, kt, of a METAR (direction or None, speed) wind"""
-    if not wind or wind[0] is None:
-        return 0.0
-    direction, speed = wind
-    return speed * math.cos(math.radians(direction - heading_true))
-
-
 def speeds(
     airframe,
     weight_kg,
@@ -211,7 +195,7 @@ def speeds(
     """VLS, Vapp (VLS plus a third of the headwind) and green dot; the
     aircraft's own VLS and green dot replace the estimates when given"""
     vls = aircraft_vls or airframe.vls(conf, weight_kg)
-    head = headwind(wind, runway.heading_true)
+    head, _ = wind_components(wind, runway.heading_true)
     correction = min(max(head / 3, APPR_COR_MIN), APPR_COR_MAX)
     return Speeds(
         weight_kg=weight_kg,
@@ -322,40 +306,6 @@ class Vectors:
     via_heading_mag: float | None = None
 
 
-def read_ils(earth_nav_path) -> dict:
-    """ICAO -> runway -> Ils, from the localizer and glideslope rows.
-
-    A localizer's bearing field holds magnetic course x 360 plus the true
-    course, a glideslope's holds the angle x 100000 plus the true course.
-    """
-    localizers, glideslopes = {}, {}
-    with open(earth_nav_path) as f:
-        for line in f:
-            p = line.split()
-            if len(p) < 11 or p[0] not in ("4", "6"):
-                continue
-            key = (p[8], p[10])
-            value = float(p[6])
-            if p[0] == "4":
-                magnetic = int(value // 360)
-                category = p[11].removeprefix("ILS-cat-") if len(p) > 11 else ""
-                localizers[key] = Ils(
-                    ident=p[7],
-                    frequency=int(p[4]) / 100,
-                    course_mag=float(magnetic),
-                    course_true=value - magnetic * 360,
-                    glideslope=None,
-                    category=category,
-                )
-            else:
-                glideslopes[key] = int(value // 1000) / 100
-    ils = {}
-    for (icao, runway), loc in localizers.items():
-        loc.glideslope = glideslopes.get((icao, runway))
-        ils.setdefault(icao, {})[runway] = loc
-    return ils
-
-
 def to_local(origin, point):
     """(east, north) of point from origin in nm, flat near the origin"""
     scale = math.cos(math.radians(origin[0]))
@@ -413,7 +363,7 @@ class Route:
 
 def glide_ft_per_nm(runway: RunwayEnd) -> float:
     angle = runway.ils.glideslope if runway.ils and runway.ils.glideslope else 3.0
-    return math.tan(math.radians(angle)) * 6076
+    return math.tan(math.radians(angle)) * NM_TO_FT
 
 
 def intercept_alt(runway: RunwayEnd, final_nm) -> int:
@@ -713,7 +663,7 @@ def vectors(
         leg.done = True
 
     angle = runway.ils.glideslope if runway.ils and runway.ils.glideslope else 3.0
-    glide_ft_per_nm = math.tan(math.radians(angle)) * 6076
+    glide_ft_per_nm = math.tan(math.radians(angle)) * NM_TO_FT
     # On the glide path where final is joined: the planned intercept point,
     # or the centreline point being steered for once past the join point
     join_out = to_threshold if step < 2 else route.final_nm
@@ -862,7 +812,7 @@ def glide_check(lat, lon, altitude_ft, ground_speed_kt, runway: RunwayEnd) -> Gl
     """Height against the glide path to the threshold, and the VS to stay on
     it; distance is direct to the threshold, so only meaningful on final"""
     angle = runway.ils.glideslope if runway.ils and runway.ils.glideslope else 3.0
-    glide_ft_per_nm = math.tan(math.radians(angle)) * 6076
+    glide_ft_per_nm = math.tan(math.radians(angle)) * NM_TO_FT
     distance = nm((lat, lon), (runway.lat, runway.lon))
     height = altitude_ft - runway.elevation_ft
     vs_needed = vs_on_path = None
@@ -898,7 +848,6 @@ class Divert:
 
     def __init__(self, generator: Generator):
         self._generator = generator
-        self._ils = None
         # ICAO -> (lat, lon, elevation ft) from the sim's apt.dat, read once
         self._positions = None
         self._positions_lock = threading.Lock()
@@ -964,12 +913,7 @@ class Divert:
         return iata, city, info.get("airport", "")
 
     def ils(self, icao):
-        if self._ils is None:
-            try:
-                self._ils = read_ils(self._generator.paths.earth_nav)
-            except OSError:
-                self._ils = {}
-        return self._ils.get(icao, {})
+        return read_ils(self._generator.paths.earth_nav).get(icao, {})
 
     def airport(
         self, icao, lat, lon, altitude_ft, ground_speed_kt=None
@@ -1034,19 +978,19 @@ def runway_ends(generator: Generator, icao, ils=None) -> list[RunwayEnd]:
     ils = ils or {}
     result = []
     for end in ends.values():
-        for other in ends.values():
-            if other.rwy_idx == end.rwy_idx and other.rwy_dir != end.rwy_dir:
-                hl = heading_and_length(end, other)
-                result.append(
-                    RunwayEnd(
-                        name=f"RW{end.name}",
-                        lat=end.lat,
-                        lon=end.lon,
-                        length_ft=round(hl.length * M_TO_FT),
-                        heading_true=hl.heading,
-                        elevation_ft=end.elevation,
-                        ils=ils.get(end.name),
-                    )
-                )
-                break
+        other = opposite_end(ends, end)
+        if other is None:
+            continue
+        hl = heading_and_length(end, other)
+        result.append(
+            RunwayEnd(
+                name=f"RW{end.name}",
+                lat=end.lat,
+                lon=end.lon,
+                length_ft=round(hl.length * M_TO_FT),
+                heading_true=hl.heading,
+                elevation_ft=end.elevation,
+                ils=ils.get(end.name),
+            )
+        )
     return sorted(result, key=lambda r: r.name)

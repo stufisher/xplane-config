@@ -4,7 +4,7 @@ from nicegui import ui
 
 from ..core.plan import Plan
 from ..core.weather import HAZARD_ICONS, challenge, is_wet
-from ..planner.generate import runway_heading
+from ..planner.generate import Generator
 from ..planner.generate_view import severity_colour
 from ..ui.text import weather_text
 from ..ui.widgets import Col, Row
@@ -13,10 +13,10 @@ if TYPE_CHECKING:
     from .in_use import RouteInUse
 
 
-def metar_summary(metar, runway) -> tuple[str, str, str]:
+def metar_summary(metar, heading_true) -> tuple[str, str, str]:
     """(hazard icons, text led by the hazard notes, colour by how hard it
-    is) for a METAR at runway (RW27L), None for no runway"""
-    wx = challenge(metar, [runway_heading(runway)] if runway else [])
+    is) for a METAR on a runway's true heading, None for no runway"""
+    wx = challenge(metar, [] if heading_true is None else [heading_true])
     icon = wx.icon
     # Wet runway, unless the rain icon already shows it
     if is_wet(metar) and wx.icon != HAZARD_ICONS["rain"]:
@@ -32,11 +32,13 @@ class WeatherBoxes:
     def __init__(
         self,
         plan: Plan,
+        generator: Generator,
         in_use: "RouteInUse",
         metar: Callable,
         divert_target: Callable,
     ):
         self._plan = plan
+        self._generator = generator
         self._in_use = in_use
         self._metar = metar
         self._divert_target = divert_target
@@ -75,6 +77,7 @@ class WeatherBoxes:
                 self._dep_weather,
                 self._dep_icons,
                 self._plan.weather_dep,
+                self._plan.current.ADEP,
                 self._plan.current.DEPRWY,
             )
         else:
@@ -95,17 +98,18 @@ class WeatherBoxes:
     def _show_arrival_weather(self, icao, metar, runway):
         if metar:
             self._des_time.set_text(f"{icao} {metar.time:%H:%M}")
-            self._show_weather(self._des_weather, self._des_icons, metar, runway)
+            self._show_weather(self._des_weather, self._des_icons, metar, icao, runway)
         else:
             self._des_time.set_text(f"{icao} --:--")
             self._des_weather.content = "N/A"
             self._des_icons.set_text("")
             self._des_weather.style("color: inherit")
 
-    def _show_weather(self, element, icons, metar, runway):
+    def _show_weather(self, element, icons, metar, icao, runway):
         """METAR text led by the hazard notes, coloured by how hard it is; the
         hazard icons sit on the airport/time line"""
-        icon, text, colour = metar_summary(metar, runway)
+        heading = self._generator.runway_heading(icao, runway) if runway else None
+        icon, text, colour = metar_summary(metar, heading)
         icons.set_text(icon)
         icons.style(f"color: {colour}")
         element.content = text

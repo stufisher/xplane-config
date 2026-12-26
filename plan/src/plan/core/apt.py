@@ -8,6 +8,8 @@ import re
 
 from nicegui import run
 
+from .geo import point_at, true_bearing
+from .units import NM_TO_M
 from .xplane import XPlanePaths
 
 logger = logging.getLogger(__name__)
@@ -106,8 +108,10 @@ def parse_airport_data(apt_path: str, icao_code: str):
             rw_count = int(len(rws) / 9)
             for rw_dir in range(rw_count):
                 rw_fields = rws[rw_dir * 9 : rw_dir * 9 + 9]
-                runways[rw_fields[0]] = Runway(
-                    name=rw_fields[0],
+                # Some US runways have one digit; the navdata always has two
+                name = re.sub(r"^(\d)(?!\d)", r"0\1", rw_fields[0])
+                runways[name] = Runway(
+                    name=name,
                     rwy_idx=rw_idx,
                     rwy_dir=rw_dir,
                     lat=float(rw_fields[1]),
@@ -178,17 +182,29 @@ class APT:
     async def get_runway_heading_and_length(self, icao_code: str, name: str):
         runway = await self.get_runway_idx_dir(icao_code, name)
         runways = self._airport_runways[icao_code]
-        opposite_runway = None
-        for rw in runways.values():
-            if rw.rwy_idx == runway.rwy_idx and rw.rwy_dir != runway.rwy_dir:
-                opposite_runway = rw
-                break
-
+        opposite_runway = opposite_end(runways, runway)
         if not opposite_runway:
             logger.info(f"Couldnt find opposite runway for {icao_code} {name}")
             return
 
         return heading_and_length(runway, opposite_runway)
+
+
+def opposite_end(ends: dict[str, Runway], end: Runway) -> Runway | None:
+    """The other end of end's runway among an airport's ends (name -> Runway)"""
+    return next(
+        (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
+    )
+
+
+def threshold(ends: dict[str, Runway], end: Runway) -> tuple[float, float]:
+    """(lat, lon) of end's landing threshold, displaced along its runway"""
+    position = end.lat, end.lon
+    other = opposite_end(ends, end)
+    if not end.displaced_m or not other:
+        return position
+    bearing = true_bearing(position, (other.lat, other.lon))
+    return point_at(position, bearing, end.displaced_m / NM_TO_M)
 
 
 def heading_and_length(runway: Runway, opposite_runway: Runway) -> HeadingLength:

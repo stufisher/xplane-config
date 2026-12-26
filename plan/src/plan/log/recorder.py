@@ -11,6 +11,8 @@ from ..approach.monitor import ApproachMonitor
 from ..checklist import phase
 from ..checklist.checks import AUTOBRAKE_DREFS, ENG_ANTI_ICE_DREFS, IAS_DREF, airport_here
 from ..checklist.model import dref_key
+from ..core.apt import opposite_end
+from ..core.cifp import with_transition
 from ..core.feature import BaseFeature
 from ..core.geo import nm
 from ..core.location import ALTITUDE_DREF, LAT_DREF, LON_DREF
@@ -53,12 +55,6 @@ MANUAL_APPROACH_FT = 1500
 
 # Where the flight is: off-block, airborne, landed and on-block
 OUT, OFF, ON, IN = "out", "off", "on", "in"
-
-
-def _named(name, trans):
-    if not name:
-        return None
-    return f"{name}.{trans}" if trans else name
 
 
 def _runway(name):
@@ -199,7 +195,7 @@ class FlightRecorder(BaseFeature):
         if route:
             flight.dep = route.ADEP
             flight.dep_runway = _runway(route.DEPRWY)
-            flight.sid = _named(route.SID, route.SIDTRANS)
+            flight.sid = with_transition(route.SID, route.SIDTRANS) or None
             flight.arr = route.ADES
 
     def _save(self):
@@ -490,8 +486,8 @@ class FlightRecorder(BaseFeature):
             arrival = None
         if arrival:
             flight.arr_runway = _runway(arrival.DESRWY)
-            flight.star = _named(arrival.STAR, arrival.STARTRANS)
-            flight.approach = _named(arrival.APP, arrival.APPTRANS)
+            flight.star = with_transition(arrival.STAR, arrival.STARTRANS) or None
+            flight.approach = with_transition(arrival.APP, arrival.APPTRANS) or None
         else:
             flight.arr_runway = flight.star = flight.approach = None
         if touchdown and touchdown.runway:
@@ -547,9 +543,7 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
         """The synthetic landing as the flight's replay, on its arrival runway"""
         ends = self._generator.runway_ends(icao)
         end = ends.get(runway)
-        other = end and next(
-            (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
-        )
+        other = end and opposite_end(ends, end)
         if other:
             self.store.save_landing(flight_id, 1, recording_on(end, other, end.elevation))
 

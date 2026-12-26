@@ -2,6 +2,7 @@ from typing import Callable
 
 from nicegui import ui
 
+from ..core.cifp import with_transition
 from ..core.plan import Plan
 from ..core.weather import icing_reason, is_wet, metar_wind, wet_reason
 from ..planner.generate import Generator
@@ -82,12 +83,9 @@ class TakeoffDialog:
         change = self._departure_change(plan)
         runways = sorted(self._generator.runway_approaches(plan.ADEP)) or [plan.DEPRWY]
 
-        def sid_key(name, trans):
-            return f"{name}.{trans}" if name and trans else name or ""
-
         def sid_options(rwy):
-            keys = [sid_key(n, t) for n, t in self._generator.sid_choices(plan.ADEP, rwy)]
-            current = sid_key(plan.SID, plan.SIDTRANS)
+            keys = [with_transition(n, t) for n, t in self._generator.sid_choices(plan.ADEP, rwy)]
+            current = with_transition(plan.SID, plan.SIDTRANS)
             if rwy == plan.DEPRWY and current and current not in keys:
                 keys.insert(0, current)
             return {"": "No SID", **{k: k for k in keys}}
@@ -97,8 +95,10 @@ class TakeoffDialog:
             title = ui.label("").classes("text-base")
             if change:
                 wind = metar_wind(self._metar(plan.ADEP))
-                sid = sid_key(change.sid, change.sid_trans) or "no SID"
-                on_runway = runway_wind(change.runway, wind)
+                sid = with_transition(change.sid, change.sid_trans) or "no SID"
+                on_runway = runway_wind(
+                    self._generator.runway_heading(plan.ADEP, change.runway), wind
+                )
                 ui.label(
                     f"Tailwind {change.tailwind:.0f}kt on {plan.DEPRWY}\n"
                     f"Proposed: {change.runway} · {sid}"
@@ -113,7 +113,7 @@ class TakeoffDialog:
                     {r: r for r in runways}, value=plan.DEPRWY, label="Runway"
                 ).props("dense")
                 options = sid_options(plan.DEPRWY)
-                current_sid = sid_key(plan.SID, plan.SIDTRANS)
+                current_sid = with_transition(plan.SID, plan.SIDTRANS)
                 sid_select = (
                     ui.select(
                         options,
@@ -191,7 +191,7 @@ class TakeoffDialog:
                 rwy = runway_select.value
                 options = sid_options(rwy)
                 sid, trans = self._generator.sid_for(plan.ADEP, rwy, plan.SID, plan.SIDTRANS)
-                wanted = sid_key(sid, trans)
+                wanted = with_transition(sid, trans)
                 sid_select.set_options(options, value=wanted if wanted in options else "")
                 await calculate()
 

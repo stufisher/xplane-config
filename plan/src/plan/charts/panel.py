@@ -13,7 +13,12 @@ from .airport_diagram import read_diagram
 from .airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
 from .chart import approach_label, approach_names, chart_airports, read_approach, traffic_patterns
 from .procedure import procedures_for, read_procedure
-from .procedure_view import procedure_svg
+from .procedure_view import (
+    procedure_briefing_html,
+    procedure_plan_svg,
+    procedure_svg,
+    procedure_text_html,
+)
 from .chart_view import (
     briefing_html,
     chart_svg,
@@ -27,6 +32,8 @@ from .vfr_view import vfr_svg
 
 # Chart kinds drawn from a SID or STAR
 PROCEDURE_KINDS = ("SID", "STAR")
+# Chart kinds with a split layout
+SPLIT_KINDS = ("Approach", *PROCEDURE_KINDS)
 # Most airports offered while typing in the chart's airport search
 AIRPORT_MATCHES = 50
 
@@ -184,6 +191,19 @@ class ChartPanel:
         self._dialog.open()
         await start()
 
+    async def show_procedure(self, which: str):
+        """Chart of the SID or STAR (which) in use, any other chart or airport
+        pickable; nothing without one"""
+        plan = self._shown_arrival() if self._shown_arrival else None
+        if not plan or not getattr(plan, which):
+            return
+        await self._load_airports()
+        self._card.clear()
+        icao, approach = (plan.ADEP, None) if which == "SID" else (plan.ADES, plan.APP)
+        start = self._fill(self._card, plan, icao, approach, True, self._dialog.close, kind=which)
+        self._dialog.open()
+        await start()
+
     async def fill(
         self,
         container,
@@ -277,8 +297,8 @@ class ChartPanel:
                     # SIDs or STARs are offered
                     runway_select = ui.select({}, label="Runway").props("dense").classes("w-full")
                 with ui.element("div").classes("shrink-0").style("width: 80px"):
-                    # Split gives the approach chart's text as HTML around its
-                    # plan and profile images, readable on small screens
+                    # Split gives the chart's text as HTML around its images,
+                    # readable on small screens
                     layout = ui.switch("Split", value=self._split).props("dense")
                 runway_select.set_visibility(False)
             # The arrival's own charts keep its airport and approach, with its
@@ -314,9 +334,9 @@ class ChartPanel:
             which = kind.value if kind.value in PROCEDURE_KINDS else None
             procedure = procedure_select.value
             approach_select.set_visibility(choose and kind.value == "Approach")
-            layout.set_visibility(kind.value == "Approach")
+            layout.set_visibility(kind.value in SPLIT_KINDS)
             self._split = layout.value
-            split = kind.value == "Approach" and layout.value
+            split = kind.value in SPLIT_KINDS and layout.value
             runway_select.set_visibility(choose and (vfr or which is not None))
             procedure_select.set_visibility(choose and which is not None)
             if shown:
@@ -371,13 +391,13 @@ class ChartPanel:
                 paths = [_cache_path("airport", icao)]
                 svg, cached = await run.io_bound(_cached_svg, paths[0], lambda: airport_svg(chart))
             elif which:
+                name = f"{which.lower()}-plan" if split else which.lower()
+                build = procedure_plan_svg if split else procedure_svg
                 paths = [
-                    _cache_path(
-                        which.lower(), icao, procedure, runway_select.value, chart.transition, True
-                    )
+                    _cache_path(name, icao, procedure, runway_select.value, chart.transition, True)
                 ]
                 svg, cached = await run.io_bound(
-                    _cached_svg, paths[0], lambda: procedure_svg(chart, True)
+                    _cached_svg, paths[0], lambda: build(chart, True)
                 )
             elif vfr:
                 runway = runway_select.value
@@ -427,6 +447,14 @@ class ChartPanel:
                     # they aren't pan-zoomed
                     self._aircraft = None
                     with ui.element("div").classes("chart-split"):
+                        if which:
+                            ui.html(procedure_briefing_html(chart), sanitize=False)
+                            ui.html(svg, sanitize=False).classes("chart-split-image")
+                            ui.html(procedure_text_html(chart), sanitize=False).classes(
+                                "flex flex-col gap-2"
+                            )
+                            ui.html(key_html(procedure=True), sanitize=False)
+                            return
                         ui.html(briefing_html(chart, not choose), sanitize=False)
                         ui.html(plan_image, sanitize=False).classes("chart-split-image")
                         ui.html(profile_image, sanitize=False).classes("chart-split-image")

@@ -6,11 +6,11 @@ from functools import cache
 import math
 import random
 
+from ..core.units import FT_TO_M, KT_TO_MS
+from .geometry import GEAR_X_M, MAINS, REF_HEIGHT_M, lowest_main, wheel_z
 from .replay import LandingRecording, LandingSample
 from .touchdown import _offsets
 
-FT = 0.3048
-KT = 0.514444
 G = 9.80665
 
 RUNWAY = {
@@ -20,14 +20,6 @@ RUNWAY = {
 VAPP_KT = 137
 HEADWIND_KT = 10
 XWIND_KT = 15  # from the left
-
-# Mock A320 geometry, metres from the reference point (fuselage axis, near
-# the CG): x forward, y right. Gear order matches GEAR.
-GEAR = ["N", "L", "R"]
-REF_HEIGHT_M = 4.0  # reference point above ground, struts extended, level
-GEAR_X_M = [11.43, -1.2, -1.2]
-GEAR_Y_M = [0.0, -3.8, 3.8]
-MAINS = (1, 2)
 
 DT = 0.01
 OUT_EVERY = 10  # 10 Hz samples
@@ -56,21 +48,6 @@ def smooth(u):
     return u * u * (3 - 2 * u)
 
 
-def wheel_z(h, pitch, bank, i):
-    """Height of gear i's uncompressed wheel bottom above the runway, m.
-
-    Bank is applied first, then pitch: the same order the viewer uses.
-    """
-    th, ph = math.radians(pitch), math.radians(bank)
-    x, y, z = GEAR_X_M[i], GEAR_Y_M[i], -REF_HEIGHT_M
-    z1 = z * math.cos(ph) - y * math.sin(ph)
-    return h + x * math.sin(th) + z1 * math.cos(th)
-
-
-def mains_height(h, pitch, bank):
-    return min(wheel_z(h, pitch, bank, i) for i in MAINS)
-
-
 class Wobble:
     """Smooth pseudo-random signal: a few sines with random phases."""
 
@@ -90,14 +67,14 @@ def simulate(
     right; noise 0 flies it exactly"""
     rng = random.Random(27)
     tan_gs = math.tan(math.radians(gs_deg))
-    tch = tch_ft * FT
-    approach_gs = (vapp_kt - headwind_kt) * KT
+    tch = tch_ft * FT_TO_M
+    approach_gs = (vapp_kt - headwind_kt) * KT_TO_MS
     crab = math.degrees(math.asin(max(-0.5, min(0.5, cross_kt / vapp_kt))))
     # Into wind, the synthetic landing's 1.3° for its 15 kt
     decrab_bank = max(-3.0, min(3.0, DECRAB_BANK * -cross_kt / XWIND_KT))
     gauss = lambda sd: rng.gauss(0, sd) * noise
 
-    w_gs = Wobble(rng, 1.5 * KT * noise, [17, 31])
+    w_gs = Wobble(rng, 1.5 * KT_TO_MS * noise, [17, 31])
     w_ias = Wobble(rng, 1.5 * noise, [3.1, 7.3, 13])
     w_dev = Wobble(rng, 4.0 * noise, [29, 47])
     w_pitch = Wobble(rng, 0.5 * noise, [6.1, 11])
@@ -107,8 +84,8 @@ def simulate(
     w_rudder = Wobble(rng, 0.4 * noise, [4.3, 7.7])
 
     t = 0.0
-    x = -(START_FT * FT - tch) / tan_gs
-    h = START_FT * FT
+    x = -(START_FT * FT_TO_M - tch) / tan_gs
+    h = START_FT * FT_TO_M
     gs = approach_gs
     vz = -gs * tan_gs
     y = w_y(0)
@@ -127,7 +104,7 @@ def simulate(
         events.setdefault(label, round(t, 2))
 
     while True:
-        ra_ft = mains_height(h, pitch, bank) / FT
+        ra_ft = lowest_main(h, pitch, bank) / FT_TO_M
         if phase == "approach":
             gs = approach_gs + w_gs(t)
             dev = w_dev(t) * min(1.0, ra_ft / 300)
@@ -152,7 +129,7 @@ def simulate(
                 flare = dict(t=t, vz=vz, pitch=pitch, bank=bank, hdg=hdg, y=y)
         elif phase == "flare":
             tf = t - flare["t"]
-            vtd = TD_VS_FPM * FT / 60
+            vtd = TD_VS_FPM * FT_TO_M / 60
             new_vz = vtd + (flare["vz"] - vtd) * math.exp(-tf / FLARE_TAU_S)
             accel_z = (new_vz - vz) / DT
             vz = new_vz
@@ -190,7 +167,7 @@ def simulate(
                 event("Reverse")
             if abrake_t is None and tg >= 2.4:
                 abrake_t = t
-            ias_kt = gs / KT + headwind_kt
+            ias_kt = gs / KT_TO_MS + headwind_kt
             if ias_kt <= 70 and slow_t is None:
                 slow_t = t
                 event("70 kt")
@@ -224,13 +201,13 @@ def simulate(
             noisy_g = 1 + accel_z / G + (gauss(0.008) if phase != "ground" else gauss(0.015))
             samples.append({
                 "t": round(t, 2),
-                "x_m": round(x, 2), "y_m": round(y, 2), "h_ft": round(h / FT, 2),
+                "x_m": round(x, 2), "y_m": round(y, 2), "h_ft": round(h / FT_TO_M, 2),
                 "pitch": round(pitch + gauss(0.04), 2),
                 "bank": round(bank + gauss(0.04), 2),
                 "hdg_rel": round(hdg, 2),
-                "ias_kt": round(gs / KT + headwind_kt + w_ias(t) + gauss(0.3), 1),
-                "gs_kt": round(gs / KT, 1),
-                "vs_fpm": round(vz / FT * 60 + gauss(20) + (30 * noise * math.sin(t * 1.7) if phase != "ground" else 0)),
+                "ias_kt": round(gs / KT_TO_MS + headwind_kt + w_ias(t) + gauss(0.3), 1),
+                "gs_kt": round(gs / KT_TO_MS, 1),
+                "vs_fpm": round(vz / FT_TO_M * 60 + gauss(20) + (30 * noise * math.sin(t * 1.7) if phase != "ground" else 0)),
                 "g": round(noisy_g, 3),
                 "flap": 4, "gear_down": 1, "gear_lever": 1,
                 "gear_ind": [2, 2, 2], "gear_door": [0, 0, 0],
@@ -240,7 +217,7 @@ def simulate(
                 "on_ground": on_ground,
                 "strut_m": [round(s, 3) for s in struts],
             })
-            if phase == "ground" and gs <= END_GS_KT * KT:
+            if phase == "ground" and gs <= END_GS_KT * KT_TO_MS:
                 break
 
         x += gs * math.cos(math.radians(hdg)) * DT if phase == "ground" else gs * DT
@@ -280,7 +257,7 @@ def recording_on(end, other, elevation_ft: float) -> LandingRecording:
             lat=end.lat + north / m_per_deg,
             lon=end.lon + east / (m_per_deg * math.cos(math.radians(end.lat))),
             alt_ft=round(elevation_ft + s["h_ft"], 1),
-            agl_ft=round(s["h_ft"] - REF_HEIGHT_M / FT, 1),
+            agl_ft=round(s["h_ft"] - REF_HEIGHT_M / FT_TO_M, 1),
             pitch=s["pitch"],
             bank=s["bank"],
             heading=(rwy_hdg + s["hdg_rel"]) % 360,

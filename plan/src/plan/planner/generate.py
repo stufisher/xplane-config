@@ -15,17 +15,22 @@ import threading
 
 from airports.airport_data import airports as AIRPORTS
 
-from ..core.apt import heading_and_length, parse_airport_data
-from ..core.cifp import leg_from_row, read_rows, runway_from_row
+from ..core.apt import heading_and_length, opposite_end, parse_airport_data
+from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row, with_transition
+from ..core.earth_nav import read_ils, read_navaids
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
 from ..core.places import Places, download_missing
+from ..core.units import M_TO_FT
+from ..core.weather import wind_components
 from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 
 # Runway choice without wind or history faces the prevailing wind over Europe
 PREVAILING_WIND = 250
 # Below this many knots the wind does not decide the runway
 MIN_WIND_KT = 5
+# Below this many knots of tailwind a planned runway is kept
+MIN_TAILWIND_KT = 5
 # Climb and descent gradient for the altitude profile, ft per nm (~3 degrees)
 GRADIENT = 318
 # Direct legs between waypoints bridge free route airspace where the data has
@@ -47,13 +52,6 @@ KIND_FIX, KIND_VOR, KIND_NDB = 11, 3, 2
 # Leg.fix_kind -> kind of the fix in the route graph
 NODE_KINDS = {"FIX": KIND_FIX, "VOR": KIND_VOR, "NDB": KIND_NDB, "RWY": "RWY"}
 
-# Approach types by the first letter of the CIFP approach name
-APPROACH_TYPES = {
-    "I": "ILS", "J": "GLS", "R": "RNAV", "H": "RNP AR", "P": "GPS",
-    "L": "LOC", "B": "LOC BC", "G": "IGS", "X": "LDA", "U": "SDF",
-    "D": "VOR/DME", "S": "VOR/DME", "V": "VOR", "N": "NDB", "Q": "NDB/DME",
-    "T": "TACAN",
-}
 # Difficulty added by each approach tier, from coupled ILS to flown by hand
 APPROACH_SCORES = {1: 0, 2: 1, 3: 2, 4: 3, 5: 5}
 
@@ -110,10 +108,6 @@ def surface_name(code):
 
 def angle_diff(a, b):
     return abs((a - b + 180) % 360 - 180)
-
-
-def runway_heading(runway):
-    return int(runway[2:4]) * 10
 
 
 def runway_score(length_ft):
@@ -174,15 +168,12 @@ class NavDB:
 
         # DME rows only fill in where no VOR or NDB row exists
         self.navaids = {}
-        with open(paths.earth_nav) as f:
-            for line in f:
-                p = line.split()
-                if len(p) < 10 or p[0] not in ("2", "3", "12", "13"):
-                    continue
-                kind = KIND_NDB if p[0] == "2" else KIND_VOR
-                key = (p[7], p[9], kind)
-                if p[0] in ("2", "3") or key not in self.navaids:
-                    self.navaids[key] = (float(p[1]), float(p[2]))
+        for nav in read_navaids(paths.earth_nav):
+            if nav.type in ("ILS", "LOC"):
+                continue
+            key = (nav.ident, nav.region, KIND_NDB if nav.type == "NDB" else KIND_VOR)
+            if nav.type != "DME" or key not in self.navaids:
+                self.navaids[key] = (nav.lat, nav.lon)
 
         # node -> {neighbour: [(airway, base ft, top ft)]}; a segment can be
         # listed once as a low and once as a high airway with different bands
@@ -426,14 +417,6 @@ class DepartureChange:
     tailwind: float
 
 
-def headwind_on(runway, wind):
-    """Headwind on runway (RW27), kt, negative for a tailwind; 0 when the wind
-    is calm or variable"""
-    if not wind or wind[0] is None:
-        return 0.0
-    return wind[1] * math.cos(math.radians(wind[0] - runway_heading(runway)))
-
-
 class Generator:
     """Plans routes on the sim's navdata, which is loaded on first use."""
 
@@ -442,7 +425,8 @@ class Generator:
         self._places = places or Places()
         self._nav = None
         self._apt_runways = {}
-        self._ils = None
+        # ICAO -> Airport from _procedures
+        self._cifp_airports = {}
         # The UI plans from worker threads, the navdata must only load once
         self._nav_lock = threading.Lock()
         self._airports = {}
@@ -583,27 +567,23 @@ class Generator:
         return sorted(self.airport(icao).runways)
 
     def ils_categories(self, icao):
-        """Runway (26, 09L) -> ILS category from earth_nav.dat, read once"""
-        if self._ils is None:
-            ils = defaultdict(dict)
-            try:
-                with open(self._paths.earth_nav) as f:
-                    for line in f:
-                        p = line.split()
-                        if len(p) > 11 and p[0] == "4" and p[11].startswith("ILS-cat-"):
-                            ils[p[8]][p[10]] = p[11].removeprefix("ILS-cat-")
-            except OSError:
-                pass
-            self._ils = ils
-        return self._ils.get(icao, {})
+        """Runway (26, 09L) -> ILS category, leaving out an IGS or LDA"""
+        found = read_ils(self._paths.earth_nav).get(icao, {})
+        return {
+            runway: ils.category for runway, ils in found.items()
+            if ils.category in ("I", "II", "III")
+        }
 
     def approach_class(self, icao, approach):
         return classify_approach(approach, self.ils_categories(icao))
 
     def _procedures(self, icao):
-        """Runways and procedures from the CIFP file alone, without the navdata"""
-        info = self._airports.get(icao)
-        return Airport(icao, info, None, self._paths.cifp) if info else None
+        """Runways and procedures from the CIFP file alone, without the
+        navdata, read once per airport"""
+        if icao not in self._cifp_airports:
+            info = self._airports.get(icao)
+            self._cifp_airports[icao] = Airport(icao, info, None, self._paths.cifp) if info else None
+        return self._cifp_airports[icao]
 
     def field_elevation(self, icao):
         """Highest runway threshold in the navdata, ft; airports-py's often
@@ -656,16 +636,29 @@ class Generator:
                 self._apt_runways[icao] = {}
         return self._apt_runways[icao]
 
-    def runway_length_ft(self, icao, runway):
-        """Length of runway (RW27 or 27) in the sim's apt.dat, None when unknown"""
+    def _heading_and_length(self, icao, runway):
+        """HeadingLength of runway (RW27 or 27) in the sim's apt.dat, None when
+        unknown"""
         ends = self._runway_ends(icao)
         end = ends.get(runway.removeprefix("RW")) if runway else None
         if end is None:
             return None
-        for other in ends.values():
-            if other.rwy_idx == end.rwy_idx and other.rwy_dir != end.rwy_dir:
-                return round(heading_and_length(end, other).length * 3.28084)
-        return None
+        other = opposite_end(ends, end)
+        return heading_and_length(end, other) if other else None
+
+    def runway_length_ft(self, icao, runway):
+        """Length of runway (RW27 or 27) in the sim's apt.dat, None when unknown"""
+        found = self._heading_and_length(icao, runway)
+        return round(found.length * M_TO_FT) if found else None
+
+    def runway_heading(self, icao, runway):
+        """True heading of runway (RW27 or 27); its number, which is only near
+        the magnetic heading, when apt.dat lacks it"""
+        found = self._heading_and_length(icao, runway)
+        return found.heading if found else int(re.search(r"\d+", runway)[0]) * 10
+
+    def _headwind(self, icao, runway, wind):
+        return wind_components(wind, self.runway_heading(icao, runway))[0]
 
     def runway_surface(self, icao, runway):
         """Surface of runway (RW27 or 27), e.g. "asphalt", None when unknown"""
@@ -694,22 +687,32 @@ class Generator:
         pa, pb = self._airports[a], self._airports[b]
         return nm((pa["latitude"], pa["longitude"]), (pb["latitude"], pb["longitude"]))
 
+    def _better_runway(self, icao, runway, wind, arrival):
+        """(airport, the runway to use instead, tailwind on runway in kt) when
+        wind gives runway a tailwind of MIN_TAILWIND_KT or more and another
+        suits it better, else None"""
+        if not runway or not wind or wind[0] is None:
+            return None
+        tail = -self._headwind(icao, runway, wind)
+        if tail < MIN_TAILWIND_KT:
+            return None
+        apt = self._procedures(icao)
+        best = self._pick_runway(apt, arrival, wind) if apt else None
+        if not best or best == runway or self._headwind(icao, best, wind) <= -tail:
+            return None
+        return apt, best, tail
+
     def runway_change(self, icao, runway, star, star_trans, wind, route=()):
-        """RunwayChange when wind of MIN_WIND_KT or more gives the planned
-        arrival runway a tailwind and another runway suits it better, else None.
+        """RunwayChange when wind gives the planned arrival runway a tailwind
+        of MIN_TAILWIND_KT or more and another runway suits it better, else None.
 
         The proposed STAR is the planned one to the new runway, else one from
         the same entry fix, else one entered at a fix on route (names of the
         plan's waypoints), the last such fix preferred."""
-        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+        better = self._better_runway(icao, runway, wind, arrival=True)
+        if better is None:
             return None
-        tail = -headwind_on(runway, wind)
-        if tail <= 0:
-            return None
-        apt = self._procedures(icao)
-        best = self._pick_runway(apt, arrival=True, wind=wind) if apt else None
-        if not best or best == runway or headwind_on(best, wind) <= -tail:
-            return None
+        apt, best, tail = better
         apps = apt.approaches(best)
         approach = apps[0][1] if apps else None
         new_star, new_trans = self.star_for(icao, runway, best, star, star_trans, route)
@@ -748,18 +751,13 @@ class Generator:
         return next(((n, t) for n, t in choices if n[:-2] == fix), (None, None))
 
     def departure_change(self, icao, runway, sid, sid_trans, wind):
-        """DepartureChange when wind of MIN_WIND_KT or more gives the planned
-        departure runway a tailwind and another runway suits it better, else
-        None"""
-        if not runway or not wind or wind[0] is None or wind[1] < MIN_WIND_KT:
+        """DepartureChange when wind gives the planned departure runway a
+        tailwind of MIN_TAILWIND_KT or more and another runway suits it better,
+        else None"""
+        better = self._better_runway(icao, runway, wind, arrival=False)
+        if better is None:
             return None
-        tail = -headwind_on(runway, wind)
-        if tail <= 0:
-            return None
-        apt = self._procedures(icao)
-        best = self._pick_runway(apt, arrival=False, wind=wind) if apt else None
-        if not best or best == runway or headwind_on(best, wind) <= -tail:
-            return None
+        _, best, tail = better
         new_sid, new_trans = self.sid_for(icao, best, sid, sid_trans)
         return DepartureChange(best, new_sid, new_trans, tail)
 
@@ -829,7 +827,7 @@ class Generator:
         if wind and wind[0] is not None and wind[1] >= MIN_WIND_KT:
             return min(
                 apt.runways,
-                key=lambda rw: angle_diff(runway_heading(rw), wind[0])
+                key=lambda rw: angle_diff(self.runway_heading(apt.icao, rw), wind[0])
                 + procedures_penalty(rw),
             )
         used = [
@@ -841,7 +839,7 @@ class Generator:
             return max(used)[1]
         return min(
             apt.runways,
-            key=lambda rw: angle_diff(runway_heading(rw), PREVAILING_WIND)
+            key=lambda rw: angle_diff(self.runway_heading(apt.icao, rw), PREVAILING_WIND)
             + procedures_penalty(rw),
         )
 
@@ -1119,15 +1117,12 @@ class Generator:
             lines.append(f"{kind} {ident} {via} {alt:.6f} {p[0]:.6f} {p[1]:.6f}")
         lines.append(f"1 {des.icao} ADES {des.elev:.6f} {des.lat:.6f} {des.lon:.6f}")
 
-        def named(name, trans):
-            return f"{name}.{trans}" if trans else name
-
         summary = (
             f"{dep.icao} {dep_rwy or '-'} "
-            f"{named(sid_opt[0], sid_opt[3]) if sid_opt else '-'} "
+            f"{with_transition(sid_opt[0], sid_opt[3]) if sid_opt else '-'} "
             f"{route_string(filed)}{' ' + final[0] if final else ''} "
-            f"{named(star_opt[0], star_opt[3]) if star_opt else '-'} "
-            f"{named(app[1], app_trans) if app else '-'} {des_rwy or '-'} {des.icao}, "
+            f"{with_transition(star_opt[0], star_opt[3]) if star_opt else '-'} "
+            f"{with_transition(app[1], app_trans) if app else '-'} {des_rwy or '-'} {des.icao}, "
             f"{round(total)}nm FL{cruise // 100}"
         )
         return GeneratedPlan(

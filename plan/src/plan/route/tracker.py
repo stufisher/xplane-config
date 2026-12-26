@@ -6,6 +6,7 @@ from nicegui import background_tasks, run, ui
 from ..core.geo import nm
 from ..core.plan import Plan
 from ..core.terrain import Ground
+from ..core.units import M_TO_FT, MS_TO_KT, NM_TO_FT
 from ..core.weather import metar_wind
 from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
 from ..planner.generate import Generator
@@ -216,7 +217,7 @@ class DivertTracker:
         if loc.latitude is None:
             self._legs.set_text("Waiting for the aircraft position")
             return
-        ground_speed = loc.groundspeed * 1.943844 if loc.groundspeed else None
+        ground_speed = loc.groundspeed * MS_TO_KT if loc.groundspeed else None
         # Landing weight taken as the current weight; the MLW until the sim
         # sends it
         weight = self._plan.weight_kg or a20n.mlw
@@ -236,7 +237,7 @@ class DivertTracker:
         if (
             self._phase == "final"
             and loc.on_ground
-            and nm((loc.latitude, loc.longitude), (runway.lat, runway.lon)) * 6076
+            and nm((loc.latitude, loc.longitude), (runway.lat, runway.lon)) * NM_TO_FT
             <= runway.length_ft
         ):
             ui.notify(f"Landed at {label}, divert cleared")
@@ -433,7 +434,7 @@ class DivertTracker:
             loc.latitude,
             loc.longitude,
             loc.altitude_ft,
-            loc.groundspeed * 1.943844 if loc.groundspeed else None,
+            loc.groundspeed * MS_TO_KT if loc.groundspeed else None,
             runway,
         )
         self._path.set_text(f"{runway.name} {check.text}")
@@ -445,7 +446,7 @@ class DivertTracker:
             colour = "#f44336"
         self._path.style(f"color: {colour}")
         if log:
-            true_ft = (loc.elevation or 0) * 3.28084
+            true_ft = (loc.elevation or 0) * M_TO_FT
             logger.info(
                 f"Divert path {runway.name}: altimeter "
                 f"{loc.indicated_ft if loc.indicated_ft is not None else '-'}ft, "

@@ -9,6 +9,7 @@ from .chart_view import (
     INK,
     MUTED,
     PAPER,
+    _airport_header,
     _arrow,
     _box,
     _line,
@@ -78,26 +79,8 @@ def _limit(text: str) -> str:
 
 
 def _header(chart: VfrChart) -> str:
-    left, right = MARGIN, WIDTH - MARGIN
-    parts = [
-        _text(left, MARGIN + 16, chart.icao, 16, weight="bold"),
-        _text(left + 60, MARGIN + 16, chart.name, 12),
-        _text(right, MARGIN + 16, "VFR", 16, "end", "bold"),
-    ]
-    services = {}
-    for service, mhz, _ in chart.frequencies:
-        services.setdefault(service, f"{mhz:.3f}")
-    cells = [f"{s} {services[s]}" for s in ("ATIS", "APP", "TWR", "GND", "DEL") if s in services]
-    cells.append(f"Elev {chart.elevation}" if chart.elevation is not None else "Elev -")
-    cells.append(f"Trans alt {chart.transition_alt}" if chart.transition_alt else "Trans alt -")
-    y = MARGIN + 26
-    parts.append(_box(left, y, right - left, 24))
-    cell = (right - left) / len(cells)
-    for i, text in enumerate(cells):
-        if i:
-            parts.append(_line(left + i * cell, y, left + i * cell, y + 24))
-        parts.append(_text(left + i * cell + cell / 2, y + 16, text, 10, "middle"))
-    return "".join(parts)
+    transition = f"Trans alt {chart.transition_alt}" if chart.transition_alt else "Trans alt -"
+    return _airport_header(chart, "VFR", ("ATIS", "APP", "TWR", "GND", "DEL"), [transition])
 
 
 def _polygon_label_point(points_xy, box):

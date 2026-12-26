@@ -9,6 +9,8 @@ from .chart import TCH_FT, ApproachChart, along_final, dme_text, missed_text
 from ..core.fms import Waypoint
 from ..core.geo import flat_nm, point_at, true_bearing
 from ..core.terrain import relief
+from ..core.units import KT_TO_FPM, NM_TO_FT, NM_TO_M
+from .procedure import speed_words
 from .procedure_path import OPEN_LEG_NM, leg_end
 
 INK = "#000000"
@@ -17,7 +19,7 @@ MUTED = "#555555"
 FONT = "Arial, Helvetica, sans-serif"
 
 WIDTH = 760
-# Key strip under the profile, two rows of symbols and their meaning
+# Key strip at the chart's foot, two rows of symbols and their meaning
 KEY_HEIGHT = 40
 # Groundspeed table under the profile: descent rate and FAF to MAPt time
 SPEED_HEIGHT = 48
@@ -255,6 +257,43 @@ def briefing(
     return cells, comms, missed_text(chart)
 
 
+def _briefing_boxes(cells, y) -> str:
+    """A row of equal boxes across the chart, one per (label, value)"""
+    width = (WIDTH - 2 * MARGIN) / len(cells)
+    parts = []
+    for i, (label, value) in enumerate(cells):
+        x = MARGIN + i * width
+        parts.append(_box(x, y, width, 34))
+        parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
+        parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
+    return "".join(parts)
+
+
+def _airport_header(airport, title, services, extra=()) -> str:
+    """The airport's ICAO and name with the chart's title, over a row with the
+    first frequency of each of services, the elevation and the extra texts"""
+    left, right = MARGIN, WIDTH - MARGIN
+    parts = [
+        _text(left, MARGIN + 16, airport.icao, 16, weight="bold"),
+        _text(left + 60, MARGIN + 16, airport.name, 12),
+        _text(right, MARGIN + 16, title, 16, "end", "bold"),
+    ]
+    first = {}
+    for service, mhz, _ in airport.frequencies:
+        first.setdefault(service, f"{mhz:.3f}")
+    cells = [f"{s} {first[s]}" for s in services if s in first]
+    cells.append(f"Elev {airport.elevation}" if airport.elevation is not None else "Elev -")
+    cells += extra
+    y = MARGIN + 26
+    parts.append(_box(left, y, right - left, 24))
+    cell = (right - left) / len(cells)
+    for i, text in enumerate(cells):
+        if i:
+            parts.append(_line(left + i * cell, y, left + i * cell, y + 24))
+        parts.append(_text(left + i * cell + cell / 2, y + 16, text, 10, "middle"))
+    return "".join(parts)
+
+
 def _strip(chart: ApproachChart) -> str:
     """Title, navaid, course, glide path, elevations, frequencies, missed
     approach and minima"""
@@ -267,12 +306,7 @@ def _strip(chart: ApproachChart) -> str:
     ]
     y += 36
     cells, comms, missed = briefing(chart)
-    width = (right - left) / len(cells)
-    for i, (label, value) in enumerate(cells):
-        x = left + i * width
-        parts.append(_box(x, y, width, 34))
-        parts.append(_text(x + 4, y + 11, label, 8, fill=MUTED))
-        parts.append(_text(x + 4, y + 27, value, 12, weight="bold"))
+    parts.append(_briefing_boxes(cells, y))
     y += 34
     # One equal cell per service, ruled apart, "+2" counting its other
     # frequencies
@@ -303,7 +337,7 @@ def _relief(project, left, top, right, bottom) -> str:
         lambda x, y: project.position(left + x, top + y),
         width,
         height,
-        1852 / project.px_per_nm,
+        NM_TO_M / project.px_per_nm,
     )
     if found is None:
         return ""
@@ -486,20 +520,8 @@ def _plan(chart: ApproachChart, terrain: bool = False, frame: bool = True) -> st
 
     for (x, y), leg in fixes:
         parts.append(_symbol(x, y, leg))
-        nav = chart.navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
-        # A navaid by its name, boxed ident and frequency, and Morse code
-        lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
-        role = " ".join(
-            ([f"({leg.role})"] if leg.role else []) + iaf_names.get(leg.fix, [])
-        )
-        if role:
-            lines.append((role, 8, "normal", MUTED))
-        if dme_text(leg):
-            lines.append((dme_text(leg), 8, "normal", MUTED))
-        if leg.alt1 is not None:
-            lines.append((None, 9, "normal", INK))
-        if leg.speed:
-            lines.append((f"MAX {leg.speed} KT", 8, "normal", INK))
+        positions = [dme_text(leg)] if dme_text(leg) else []
+        lines = _fix_lines(leg, chart.navaids, iaf_names.get(leg.fix, []), positions)
         parts.append(_fix_label(x, y, leg, lines, taken))
 
     # The localizer's box beside the outer end of its feather
@@ -702,6 +724,23 @@ def _navaid_lines(nav) -> list[tuple[str, int, str, str]]:
     ]
 
 
+def _fix_lines(leg: Leg, navaids, transitions, positions) -> list[tuple]:
+    """A fix's label lines for _fix_label: its name, or a navaid's name, boxed
+    ident and frequency, and Morse code; its role and the transitions named
+    at it; positions; its altitude, as a None text; and speed limit"""
+    nav = navaids.get(leg.fix) if leg.fix_kind in ("VOR", "NDB") else None
+    lines = _navaid_lines(nav) if nav else [(leg.fix, 10, "bold", INK)]
+    role = " ".join(([f"({leg.role})"] if leg.role else []) + transitions)
+    if role:
+        lines.append((role, 8, "normal", MUTED))
+    lines += [(text, 8, "normal", MUTED) for text in positions]
+    if leg.alt1 is not None:
+        lines.append((None, 9, "normal", INK))
+    if leg.speed:
+        lines.append((speed_words(leg).upper(), 8, "normal", INK))
+    return lines
+
+
 def _line_text(x, y, text, size, anchor, weight, colour) -> str:
     """A label line, boxed when it starts with BOXED"""
     if not text.startswith(BOXED):
@@ -763,7 +802,7 @@ def speed_rows(chart: ApproachChart) -> list[tuple[str, list[str]]]:
         ("Gnd speed kt", [str(kt) for kt in SPEEDS_KT]),
         (
             f"GP {angle:.1f}° fpm",
-            [f"{round(kt * 101.27 * math.tan(math.radians(angle)), -1):.0f}" for kt in SPEEDS_KT],
+            [f"{round(kt * KT_TO_FPM * math.tan(math.radians(angle)), -1):.0f}" for kt in SPEEDS_KT],
         ),
         (
             f"FAF-MAPt {distance:.1f} NM" if distance else "FAF-MAPt",
@@ -801,31 +840,41 @@ def _speed_table(chart: ApproachChart) -> str:
     return "".join(out)
 
 
-def _key_entries() -> list[tuple]:
+def _key_entries(procedure: bool = False) -> list[tuple]:
     """The key's symbols, each drawn by a function of its centre, and their
-    meanings"""
+    meanings, for an approach chart or, with procedure, a SID or STAR"""
 
     def kind(fix_kind, role=""):
         leg = Leg.__new__(Leg)
         leg.role, leg.fix_kind = role, fix_kind
         return lambda x, y: _symbol(x, y, leg)
 
-    def stroke(width, dash=""):
-        return lambda x, y: _line(x - 11, y, x + 11, y, width, dash)
+    def stroke(width, dash="", colour=INK):
+        return lambda x, y: _line(x - 11, y, x + 11, y, width, dash, colour)
 
     def altitude(kind_):
         leg = Leg.__new__(Leg)
         leg.alt1, leg.alt2, leg.alt_kind = 3000, 2000, kind_
         return lambda x, y: _altitude(x, y + 4, leg, 8)
 
+    if procedure:
+        lines = [
+            (stroke(2.0), "Selected route"),
+            (stroke(1.0, colour=MUTED), "Other route"),
+            (stroke(2.0, "5 3"), "No fixed track"),
+        ]
+    else:
+        lines = [
+            (kind("FIX", "FAF"), "FAF"),
+            (stroke(2.5), "Final approach"),
+            (stroke(1.2), "Transition"),
+            (stroke(1.2, "6 4"), "Missed approach"),
+        ]
     entries = [
         (kind("FIX"), "Fix"),
         (kind("VOR"), "VOR/DME"),
         (kind("NDB"), "NDB"),
-        (kind("FIX", "FAF"), "FAF"),
-        (stroke(2.5), "Final approach"),
-        (stroke(1.2), "Transition"),
-        (stroke(1.2, "6 4"), "Missed approach"),
+        *lines,
         (altitude("+"), "At or above"),
         (altitude("-"), "At or below"),
         (altitude("@"), "At"),
@@ -836,24 +885,25 @@ def _key_entries() -> list[tuple]:
             + _text(x - 6, y + 3, "1430", 7, weight="bold"),
             "Terrain high, ft",
         ),
-        (
+    ]
+    if not procedure:
+        entries.append((
             lambda x, y: f'<polygon points="{x - 11:.1f},{y:.1f} {x + 11:.1f},{y - 4:.1f} '
             f'{x + 11:.1f},{y + 4:.1f}" fill="{INK}" fill-opacity="0.25" stroke="{INK}" '
             f'stroke-width="0.6"/>',
             "Localizer",
-        ),
-    ]
+        ))
     return entries
 
 
-def _key() -> str:
-    """The key, a strip under the profile: two rows of symbol and meaning"""
+def _key(top: float, procedure: bool = False) -> str:
+    """The key, a strip from top down: two rows of symbol and meaning, for an
+    approach chart or, with procedure, a SID or STAR"""
     left, right = MARGIN, WIDTH - MARGIN
-    top = HEIGHT - MARGIN - KEY_HEIGHT
     columns, row = 7, KEY_HEIGHT / 2
     col = (right - left) / columns
     out = [_box(left, top, right - left, KEY_HEIGHT)]
-    for i, (symbol, meaning) in enumerate(_key_entries()):
+    for i, (symbol, meaning) in enumerate(_key_entries(procedure)):
         sx = left + (i % columns) * col + 4
         sy = top + (i // columns) * row + row / 2
         out.append(symbol(sx + 12, sy))
@@ -985,7 +1035,7 @@ def _glide_path(chart: ApproachChart, fixes):
     flown to meet it and the distance where they meet"""
     elevation = chart.threshold_elevation or 0
     furthest = max(d for _, d in fixes) or 1
-    slope = math.tan(math.radians(chart.angle)) * 6076.12
+    slope = math.tan(math.radians(chart.angle)) * NM_TO_FT
 
     def glide(d):
         return elevation + TCH_FT + d * slope
@@ -1155,20 +1205,21 @@ def chart_svg(chart: ApproachChart, header: bool = True, terrain: bool = False) 
         f'width="{WIDTH}" height="{height}" role="img">'
         f"<title>{escape(chart.icao + ' ' + chart.title)}</title>"
         f'<rect y="{top}" width="{WIDTH}" height="{height}" fill="{PAPER}"/>'
-        f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}{_speed_table(chart)}{_key()}"
+        f"{_strip(chart)}{_plan(chart, terrain)}{_profile(chart)}{_speed_table(chart)}"
+        f"{_key(HEIGHT - MARGIN - KEY_HEIGHT)}"
         "</svg>"
     )
 
 
 
-def _svg(chart: ApproachChart, top, height, body) -> str:
+def _svg(title: str, top, height, body) -> str:
     """body in an SVG cropped to the box from top to top + height, with no
     paper margin round it"""
     width = WIDTH - 2 * MARGIN
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{MARGIN} {top} {width} {height}" '
         f'width="{width}" height="{height}" role="img">'
-        f"<title>{escape(chart.icao + ' ' + chart.title)}</title>"
+        f"<title>{escape(title)}</title>"
         f'<rect x="{MARGIN}" y="{top}" width="{width}" height="{height}" fill="{PAPER}"/>'
         f"{body}</svg>"
     )
@@ -1176,22 +1227,31 @@ def _svg(chart: ApproachChart, top, height, body) -> str:
 
 def plan_svg(chart: ApproachChart, terrain: bool = False) -> str:
     """The plan view alone and unframed, for the split chart"""
-    return _svg(chart, PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, _plan(chart, terrain, frame=False))
+    body = _plan(chart, terrain, frame=False)
+    return _svg(f"{chart.icao} {chart.title}", PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, body)
 
 
 def profile_svg(chart: ApproachChart) -> str:
     """The profile alone and unframed, for the split chart"""
-    return _svg(chart, PROFILE_TOP, PROFILE_BOTTOM - PROFILE_TOP, _profile(chart, split=True))
+    body = _profile(chart, split=True)
+    return _svg(f"{chart.icao} {chart.title}", PROFILE_TOP, PROFILE_BOTTOM - PROFILE_TOP, body)
+
+
+class _Html(str):
+    """A table value that is already HTML, so isn't escaped"""
 
 
 def _table(rows: list[tuple[str, list]], head: bool = False) -> str:
     """A full-width table with a label leading each row; with head the first
     row is its heading"""
 
+    def content(value):
+        return value if isinstance(value, _Html) else escape(str(value))
+
     def row(label, values, cell):
         return (
             f'<tr><th scope="row">{escape(str(label))}</th>'
-            + "".join(f"<{cell}>{escape(str(v))}</{cell}>" for v in values)
+            + "".join(f"<{cell}>{content(v)}</{cell}>" for v in values)
             + "</tr>"
         )
 
@@ -1241,14 +1301,15 @@ def profile_tables_html(chart: ApproachChart) -> str:
     return "".join(out)
 
 
-def key_html() -> str:
-    """The key as HTML, each symbol a small SVG beside its meaning"""
+def key_html(procedure: bool = False) -> str:
+    """The key as HTML, each symbol a small SVG beside its meaning, for an
+    approach chart or, with procedure, a SID or STAR"""
     return (
         '<div class="cs-key">'
         + "".join(
             f'<span><svg viewBox="-14 -8 28 16" width="28" height="16">{symbol(0, 0)}</svg>'
             f"{escape(meaning)}</span>"
-            for symbol, meaning in _key_entries()
+            for symbol, meaning in _key_entries(procedure)
         )
         + "</div>"
     )

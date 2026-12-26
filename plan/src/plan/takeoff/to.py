@@ -10,6 +10,7 @@ from nicegui import run as ng_run
 from ..core.rest import REST
 from ..core.udp import UDP
 from ..core.apt import APT
+from ..core.units import M_TO_FT
 from ..core.weather import Weather
 from .flex import FlexMath, calculate_trim, TakeoffInstance, VSpeeds
 from .airframe import a20n
@@ -67,7 +68,7 @@ class TOCalculator:
             v2=None,
             flex=None,
             requiredRunway=None,
-            availRunway=int(runway.length * 3.28084),
+            availRunway=int(runway.length * M_TO_FT),
             invalid=False,
             icao=icao_code,
             runwayName=runway_name,
@@ -109,7 +110,7 @@ class TOCalculator:
 
         settings = TakeoffInstance(
             **{
-                "availRunway": runway.length * 3.28084,
+                "availRunway": runway.length * M_TO_FT,
                 # FlexMath multiplies by 10, expecting a runway number
                 "runwayHeading": runway.heading / 10,
                 "runwayAltitude": runway.elevation,
@@ -166,9 +167,9 @@ class TOCalculator:
         return FlexVSpeeds(
             flex=None if use_toga else flex.flex,
             availRunway=int(settings.availRunway),
-            requiredRunway=int(required * 3.28084),
+            requiredRunway=int(required * M_TO_FT),
             invalid=v1 == -1
-            or flex.togaRequiredRunway * 3.28084 > settings.availRunway,
+            or flex.togaRequiredRunway * M_TO_FT > settings.availRunway,
             v1=v1,
             vr=v_speeds.vr,
             v2=v_speeds.v2,

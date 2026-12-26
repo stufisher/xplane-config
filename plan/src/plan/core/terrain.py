@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from . import paths
+from .units import M_TO_FT
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,6 @@ MIN_ZOOM, MAX_ZOOM = 6, 12
 MAX_TILES = 36
 # Tiles fetched at once
 DOWNLOADS = 8
-M_TO_FT = 3.28084
 # Relief is kept light so the chart's ink stays readable: 1.0 is paper
 LIGHTEST, DARKEST = 1.0, 0.72
 # Spot heights are looked for this far inside the view, px

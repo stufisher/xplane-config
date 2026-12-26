@@ -12,28 +12,26 @@ from statistics import median
 import numpy as np
 
 from ..core import terrain
-from ..core.apt import parse_airport_data
+from ..core.apt import opposite_end, parse_airport_data
 from ..core.cifp import leg_from_row, procedure_rows
+from ..core.earth_nav import read_ils
+from ..core.units import FT_TO_M, M_TO_FT
 from ..core.xplane import XPlanePaths
 from .debrief import LIMITS, debrief
+from .geometry import GEAR, GEAR_X_M, GEAR_Y_M, MAINS, REF_HEIGHT_M, lowest_main, wheel_z
 from .replay import LandingRecording, LandingSample
 from .synthetic import simulate
 from .touchdown import _offsets, runway_at
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
-FT = 0.3048
-M_TO_FT = 1 / FT
 
-# The viewer's A320: metres from its reference point on the fuselage axis,
-# x forward, y right, gear in GEAR order
-GEAR = ["N", "L", "R"]
+# The viewer's A320, its gear in GEAR order
 AIRCRAFT = {
     "type": "A320",
-    "ref_height_m": 4.0,
-    "gear_x_m": [11.43, -1.2, -1.2],
-    "gear_y_m": [0.0, -3.8, 3.8],
+    "ref_height_m": REF_HEIGHT_M,
+    "gear_x_m": GEAR_X_M,
+    "gear_y_m": GEAR_Y_M,
 }
-MAINS = (1, 2)
 # Strut index of the nose, left and right main; the nose's reads 0
 GEAR_INDEX = (0, 1, 2)
 # A strut compressed more than this carries weight, m; to check on a real landing
@@ -73,28 +71,11 @@ TERRAIN_UNIT_M = 0.5
 # Ideal landing values the viewer uses
 IDEAL_KEYS = ("t", "x_m", "y_m", "h_ft", "pitch", "bank", "hdg_rel", "ias_kt", "vs_fpm", "g", "thr1")
 
-_ils_index: dict[str, dict[tuple[str, str], tuple[float, float, float]]] = {}
-
 
 def _ils(paths: XPlanePaths, icao: str, runway: str):
-    """(lat, lon, angle) of runway's glideslope antenna in earth_nav.dat, or
-    None; the file's glideslopes are indexed once"""
-    if paths.earth_nav not in _ils_index:
-        index = {}
-        try:
-            with open(paths.earth_nav, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if not line.lstrip().startswith("6 "):
-                        continue
-                    p = line.split()
-                    if len(p) > 10:
-                        # Bearing field: angle × 100000 + true bearing
-                        angle = (float(p[6]) // 1000) / 100
-                        index[(p[8], p[10])] = (float(p[1]), float(p[2]), angle)
-        except OSError:
-            pass
-        _ils_index[paths.earth_nav] = index
-    return _ils_index[paths.earth_nav].get((icao, runway))
+    """(lat, lon, angle) of runway's glideslope antenna, or None"""
+    ils = read_ils(paths.earth_nav).get(icao, {}).get(runway)
+    return (*ils.antenna, ils.glideslope) if ils and ils.antenna else None
 
 
 def _cifp_angle(paths: XPlanePaths, icao: str, runway: str) -> float | None:
@@ -114,12 +95,10 @@ def _markings(length_m: float) -> tuple[int, int]:
     return aim, pairs * 150
 
 
-def _wheel_z(h, pitch, bank, i):
-    """Height of gear i's uncompressed wheel bottom above the runway with the
-    reference point at h, m; bank applied first, then pitch, as the viewer does"""
-    th, ph = math.radians(pitch), math.radians(bank)
-    x, y, z = AIRCRAFT["gear_x_m"][i], AIRCRAFT["gear_y_m"][i], -AIRCRAFT["ref_height_m"]
-    return h + x * math.sin(th) + (z * math.cos(ph) - y * math.sin(ph)) * math.cos(th)
+def _lowest_main(sample: dict) -> float:
+    """The lower main wheel's height above the runway at a sample, m"""
+    height = lowest_main(sample["h_ft"] * FT_TO_M, sample["pitch"], sample["bank"], sample["strut_m"])
+    return round(height, 3)
 
 
 def _filled(samples: list[LandingSample], name: str, default=0.0) -> list:
@@ -193,12 +172,14 @@ def _events(samples: list[dict]) -> list[dict]:
 
 
 def replay_data(
-    paths: XPlanePaths, recording: LandingRecording, icaos: list[str], vapp_kt=None, wind=None, terrain=True
+    paths: XPlanePaths, recording: LandingRecording, icaos: list[str], vapp_kt=None, wind=None, terrain=True,
+    landing_conf=None, ils=False,
 ) -> dict | None:
     """The viewer's data for a recording on a runway of the first of icaos it
     landed on; None when it touched down on none of them. wind is the
     touchdown's (headwind, crosswind from the right) in kt; terrain=False
-    leaves the terrain out"""
+    leaves the terrain out. landing_conf is the planned one, 3 or FULL, and
+    ils whether an ILS was flown, so its deviations count at the gates"""
     samples = recording.samples
     contact = next(
         (s for s in samples if any((v or 0) > STRUT_CONTACT_M for v in (s.strut0, s.strut1, s.strut2))),
@@ -213,7 +194,7 @@ def replay_data(
         best = runway_at(ends, contact.lat, contact.lon, track)
         if best:
             end = best[0]
-            other = next(o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir)
+            other = opposite_end(ends, end)
             found = icao, end, other
             break
     if found is None:
@@ -224,8 +205,8 @@ def replay_data(
 
     pitch, bank = _filled(samples, "pitch"), _filled(samples, "bank")
     heading = _filled(samples, "heading", rwy_hdg)
-    alt_m = [v * FT for v in _filled(samples, "alt_ft")]
-    agl_m = [v * FT for v in _filled(samples, "agl_ft")]
+    alt_m = [v * FT_TO_M for v in _filled(samples, "alt_ft")]
+    agl_m = [v * FT_TO_M for v in _filled(samples, "agl_ft")]
     frame = [_offsets(end, other, s.lat, s.lon)[:2] for s in samples]
     xs = [along - end.displaced_m for along, _ in frame]
     on_runway = [0 <= xs[i] <= length_m and abs(frame[i][1]) <= end.width_m / 2 for i in range(len(samples))]
@@ -262,7 +243,7 @@ def replay_data(
     # the mains' wheels, struts compressed, on it while they're down on the
     # runway; without struts, while X-Plane has the aircraft on the ground
     def wheels_at(i):
-        return above[i] + max(_wheel_z(0, pitch[i], bank[i], k) + struts[k][i] for k in MAINS)
+        return above[i] + max(wheel_z(0, pitch[i], bank[i], k) + struts[k][i] for k in MAINS)
 
     if all(reported[k] for k in MAINS):
         down = [i for i in range(len(samples)) if mains_down[i] and on_runway[i]]
@@ -298,7 +279,7 @@ def replay_data(
     for i, s in enumerate(samples):
         h_m = above[i] - offset_m
         strut = [
-            struts[k][i] if reported[k] else min(MAX_STRUT_M, max(0.0, -_wheel_z(h_m, pitch[i], bank[i], k)))
+            struts[k][i] if reported[k] else min(MAX_STRUT_M, max(0.0, -wheel_z(h_m, pitch[i], bank[i], k)))
             for k in range(3)
         ]
         strut = [max(0.0, v) for v in strut]
@@ -331,6 +312,7 @@ def replay_data(
             "gs_dev_dots": s.gs_dev_dots,
             "loc_dev_dots": s.loc_dev_dots,
         })
+        out[-1]["wheel_m"] = _lowest_main(out[-1])
 
     ground_msl = [alt_m[i] - agl_m[i] for i in range(len(samples))]
     # Matched to X-Plane's ground where the aircraft was on the runway, else
@@ -372,6 +354,8 @@ def replay_data(
             "tdz_m": tdz,
         },
         "vapp_kt": vapp_kt,
+        "landing_conf": landing_conf,
+        "ils": ils,
         "wind": {"head_kt": wind[0], "cross_kt": wind[1]} if wind else None,
         "gear": GEAR,
         "aircraft": AIRCRAFT,
@@ -463,7 +447,7 @@ def _ideal(samples: list[dict], gs_deg, tch_ft, vapp_kt, wind) -> dict:
         "estimated": est,
         "contact_t": contact,
         "events": events,
-        "samples": [{k: s[k] for k in IDEAL_KEYS} for s in ideal],
+        "samples": [{**{k: s[k] for k in IDEAL_KEYS}, "wheel_m": _lowest_main(s)} for s in ideal],
     }
 
 

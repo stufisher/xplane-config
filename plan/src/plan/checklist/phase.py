@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ..core.location import GROUNDSPEED_DREF
+from ..core.units import M_TO_FT, MS_TO_KT
 from ..ground.drefs import PUSHBACK_SUB
 from ..touchdown.drefs import AGL_DREF, ONGROUND_DREF
 
@@ -33,8 +34,6 @@ ENG_MODE_DREF = "AirbusFBW/ENGModeSwitch,2"
 PARK_BRAKE_DREF = "sim/flightmodel/controls/parkbrake,2"
 SUBSCRIPTIONS = [AP_PHASE_DREF, *N2_DREFS, ENG_MODE_DREF, PARK_BRAKE_DREF]
 
-M_TO_FT = 3.28084
-MS_TO_KT = 1.94384
 # AirbusFBW/APPhase, the FMS flight phase, as seen through a flight; 0 is
 # preflight, 6 go-around and 7 done
 AP_PHASE_TAKEOFF = 1

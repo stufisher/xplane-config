@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from ..core.cifp import with_transition
 from ..core.location import ALTITUDE_DREF, HEADING_DREF, LAT_DREF, LON_DREF
 from ..core.weather import icing_reason, metar_qnh, metar_temp
 from ..fuel.drefs import AFT_CARGO_SUB, FWD_CARGO_SUB, PAX_SUB
@@ -308,13 +309,8 @@ def arrival_text(route) -> Check:
     if not route or not route.DESRWY:
         return Check("No arrival runway", None)
 
-    def named(name, trans, missing):
-        if not name:
-            return missing
-        return f"{name}.{trans}" if trans else name
-
-    star = named(route.STAR, route.STARTRANS, "no STAR")
-    app = named(route.APP, route.APPTRANS, "visual")
+    star = with_transition(route.STAR, route.STARTRANS) or "no STAR"
+    app = with_transition(route.APP, route.APPTRANS) or "visual"
     return Check(f"{star} · {app} · {route.DESRWY}", None)
 
 

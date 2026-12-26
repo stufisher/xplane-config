@@ -9,7 +9,9 @@ from dataclasses import dataclass
 import math
 import time
 
-M_TO_FT = 3.28084
+from ..core.apt import opposite_end
+from ..core.units import M_TO_FT, MS_TO_KT
+
 # Peak g is gathered for this long after first contact, s
 PEAK_G_S = 2
 # Without all wheels down this long after contact, the landing is closed
@@ -20,7 +22,6 @@ FLOAT_AGL_M = 15
 # Height samples the ground based touchdown rate averages over
 AGL_SAMPLES = 30
 M_PER_S_TO_FPM = 196.85
-MS_TO_KT = 1.94384449
 # Narrowbody profile: touchdown rate scoring full between these, fpm, and
 # float full between these, s
 RATE_MIN, RATE_MAX = 70, 220
@@ -516,10 +517,7 @@ def runway_at(ends, lat: float, lon: float, track_true: float):
     on none of them"""
     best = None
     for end in ends.values():
-        other = next(
-            (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir),
-            None,
-        )
+        other = opposite_end(ends, end)
         if other is None:
             continue
         along, across, heading = _offsets(end, other, lat, lon)

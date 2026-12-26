@@ -18,6 +18,7 @@ import time
 import httpx
 
 from .paths import CACHE_DIR
+from .units import MS_TO_KT
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,6 @@ logger = logging.getLogger(__name__)
 U_WIND, V_WIND = 2, 3
 # Level type of isobaric surfaces, in Pa
 ISOBARIC = 100
-MS_TO_KT = 1.943844
 
 # GFS 1° wind as X-Plane's real weather downloads it, from NOMADS
 NOMADS_URL = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_1p00.pl"

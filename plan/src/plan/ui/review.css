@@ -71,7 +71,7 @@
 .charts-page .chart-image > .nicegui-row {
     align-self: center;
 }
-/* The split approach chart reads as text, so it keeps to the column */
+/* A split chart reads as text, so it keeps to the column */
 .charts-page .chart-split {
     max-height: none;
     min-width: 0;

@@ -99,7 +99,11 @@ class UI:
         )
         # Departure and arrival METARs
         self._weather = WeatherBoxes(
-            self._plan, self._in_use, self._plan.weather.metar, lambda: self._tracker.target
+            self._plan,
+            self._generator,
+            self._in_use,
+            self._plan.weather.metar,
+            lambda: self._tracker.target,
         )
         # DEP and ARR lines
         self._lines = RouteLines(
@@ -113,6 +117,7 @@ class UI:
             lambda: self._landing.show(),
             self.depart_from_here,
             lambda icao: self._charts.show_airport(icao),
+            lambda which: self._charts.show_procedure(which),
         )
         # Charts popup
         self._charts = ChartPanel(
@@ -211,7 +216,11 @@ class UI:
         # Landing replays as pages, read from the flight log
         self.replays = Replays(self._flight_log.store, self._generator, paths)
         self._flight_log_dialog = FlightLogDialog(
-            self._flight_log.store, self._generator.board, self.open_replay, self.replays.review
+            self._flight_log.store,
+            self._generator.board,
+            self._generator.runway_heading,
+            self.open_replay,
+            self.replays.review,
         )
         # Widgets UI reads, set once the page is built
         self._controls: Controls | None = None

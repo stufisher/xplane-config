@@ -1,5 +1,7 @@
 import math
 
+from ..core.cifp import with_transition
+
 
 def weather_text(metar) -> str:
     """Format a METAR for display; temp and press are absent from some reports."""
@@ -34,19 +36,14 @@ def wind_text(metar, units="KT") -> str:
 
 
 def plan_detail(plan) -> tuple[tuple[str, str, str], tuple[str, str, str, str]]:
-    """Departure line split around the runway name and the arrival line split
-    around the approach and runway, so each can carry a tooltip; each in the
+    """Departure line as label, runway and SID, and arrival line as STAR,
+    approach, runway and end, so each can carry a link or tooltip; each in the
     order it is flown, a transition as NAME.TRANS"""
 
-    def named(name, trans):
-        if not name:
-            return "-"
-        return f"{name}.{trans}" if trans else name
-
-    dep = ("DEP", plan.DEPRWY or "-", f"· {named(plan.SID, plan.SIDTRANS)}")
+    dep = ("DEP", plan.DEPRWY or "-", with_transition(plan.SID, plan.SIDTRANS) or "-")
     arr = (
-        f"ARR {named(plan.STAR, plan.STARTRANS)} ·",
-        named(plan.APP, plan.APPTRANS),
+        with_transition(plan.STAR, plan.STARTRANS) or "-",
+        with_transition(plan.APP, plan.APPTRANS) or "-",
         plan.DESRWY or "-",
         "",
     )

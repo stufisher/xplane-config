@@ -12,6 +12,7 @@ from .divert import (
     published_final_nm,
 )
 from ..core.terrain import Ground
+from ..core.units import MS_TO_KT
 from ..planner.generate_view import (
     BRAKE_COLOURS,
     approach_colour,
@@ -25,8 +26,6 @@ from ..planner.generate_view import (
 from ..map.route_map import RouteMap
 from ..core.weather import challenge, is_wet, metar_temp, metar_wind
 
-M_TO_FT = 3.28084
-MS_TO_KT = 1.943844
 # Minutes added to the direct flight time for joining final and flying it
 APPROACH_MINUTES = 3
 # Terrain cell colours: the route is shaped by terrain, or has no safe vectors
@@ -315,7 +314,7 @@ class DivertDialog:
                     "rwy": runway.name,
                     "length": runway.length_ft,
                     "hdg": f"{runway.heading_mag(variation):03.0f}",
-                    "wind": runway_wind(runway.name, wind),
+                    "wind": runway_wind(runway.heading_true, wind),
                     "brake": f"{brake.mode or 'SHORT'} {brake.needed_ft:.0f}ft"
                     + (" wet" if wet else ""),
                     "brake_colour": BRAKE_COLOURS[brake.mode],

@@ -2,11 +2,13 @@
 approach with its constraints, the localizer and the airport's frequencies."""
 
 from dataclasses import dataclass, field
+from functools import cache
 import mmap
 import os
 
-from ..core.apt import find_airport_rows
+from ..core.apt import find_airport_rows, parse_airport_data, threshold
 from ..core.cifp import (
+    CHART_APPROACH_TYPES,
     Leg,
     parse_int,
     procedure_legs,
@@ -14,26 +16,11 @@ from ..core.cifp import (
     read_rows,
     runway_from_row,
 )
+from ..core.earth_nav import NavaidRow, read_navaids
 from ..core.fms import get_waypoint
 from ..core.geo import nm
 from ..core.xplane import XPlanePaths
 
-# Approach ident letter -> the type a chart title names
-APPROACH_TYPES = {
-    "I": "ILS",
-    "L": "LOC",
-    "B": "LOC BC",
-    "X": "LDA",
-    "J": "GLS",
-    "R": "RNAV (GNSS)",
-    "H": "RNAV (RNP)",
-    "P": "GPS",
-    "D": "VOR/DME",
-    "V": "VOR",
-    "S": "VOR",
-    "N": "NDB",
-    "Q": "NDB/DME",
-}
 # apt.dat frequency rows, in kHz
 FREQUENCY_ROWS = {
     "1050": "ATIS",
@@ -98,7 +85,7 @@ class ApproachChart:
 
 def title_for(approach: str, runway: str) -> str:
     """Chart title, e.g. I26 -> "ILS RWY 26", R27-Y -> "RNAV (GNSS) Y RWY 27" """
-    kind = APPROACH_TYPES.get(approach[:1], approach[:1])
+    kind = CHART_APPROACH_TYPES.get(approach[:1], approach[:1])
     variant = approach.split("-", 1)[1] if "-" in approach else ""
     name = runway.removeprefix("RW")
     # Circling approaches, e.g. VDM-A, name no runway
@@ -160,15 +147,27 @@ def runway_rows(
     paths: XPlanePaths, icao: str
 ) -> dict[str, tuple[tuple[float, float], int | None]] | None:
     """Runway (RW27) -> (threshold (lat, lon), elevation ft) from icao's CIFP
-    RWY rows, without those that carry no position; None when the CIFP has no
-    file for icao"""
+    RWY rows, a position they lack taken from apt.dat; without those in
+    neither, None when the CIFP has no file for icao"""
     try:
         runways = [
             runway_from_row(row) for kind, row in read_rows(paths.cifp, icao) if kind == "RWY"
         ]
     except OSError:
         return None
-    return {r.name: (r.position, r.elevation) for r in runways if r.position}
+    ends = {}
+    if any(r.position is None for r in runways):
+        try:
+            ends, _ = parse_airport_data(paths.apt, icao)
+        except OSError:
+            pass
+    found = {}
+    for r in runways:
+        end = ends.get(r.name.removeprefix("RW"))
+        position = r.position or (threshold(ends, end) if end else None)
+        if position:
+            found[r.name] = position, r.elevation
+    return found
 
 
 def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
@@ -300,30 +299,20 @@ MORSE = {
     "1": ".----", "2": "..---", "3": "...--", "4": "....-", "5": ".....", "6": "-....",
     "7": "--...", "8": "---..", "9": "----.",
 }
-# earth_nav.dat row types: NDB, VOR, localizer with and without glide slope,
-# and DMEs, paired or alone
-NAV_TYPES = {"2": "NDB", "3": "VOR", "4": "ILS", "5": "LOC", "12": "DME", "13": "DME"}
 # A navaid further than this from the airport is another one with the same ident, nm
 NAVAID_RANGE_NM = 80
-# The last word of a navaid's name in earth_nav.dat, its type rather than its name
-NAME_SUFFIXES = ("VOR/DME", "VORTAC", "VOR", "NDB", "DME", "DME-ILS", "TACAN", "NDB/DME")
-_nav_index: dict[str, dict[str, list[list[str]]]] = {}
 
 
-def _nav_rows(paths: XPlanePaths) -> dict[str, list[list[str]]]:
-    """earth_nav.dat's navaid rows by ident, read once"""
-    if paths.earth_nav not in _nav_index:
-        index: dict[str, list[list[str]]] = {}
-        try:
-            with open(paths.earth_nav, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    p = line.split()
-                    if len(p) > 9 and p[0] in NAV_TYPES:
-                        index.setdefault(p[7], []).append(p)
-        except OSError:
-            pass
-        _nav_index[paths.earth_nav] = index
-    return _nav_index[paths.earth_nav]
+@cache
+def _navaids_by_ident(path: str) -> dict[str, list[NavaidRow]]:
+    """earth_nav.dat's navaids by ident; empty when it can't be read"""
+    index: dict[str, list[NavaidRow]] = {}
+    try:
+        for nav in read_navaids(path):
+            index.setdefault(nav.ident, []).append(nav)
+    except OSError:
+        pass
+    return index
 
 
 def vor_dmes_near(
@@ -332,47 +321,35 @@ def vor_dmes_near(
     """(VOR/DME, its station variation in degrees, east positive) for each
     within radius_nm of near, nearest first"""
     found = []
-    for ident, rows in _nav_rows(paths).items():
+    for ident, rows in _navaids_by_ident(paths.earth_nav).items():
         for row in rows:
-            if row[0] != "3":
+            if row.type != "VOR":
                 continue
-            position = (float(row[1]), float(row[2]))
+            position = (row.lat, row.lon)
             if nm(near, position) > radius_nm:
                 continue
             nav = navaid(paths, ident, position)
             if nav and nav.kind == "VOR/DME":
-                try:
-                    found.append((nav, float(row[6])))
-                except ValueError:
-                    found.append((nav, 0.0))
+                found.append((nav, row.variation))
     found.sort(key=lambda f: nm(near, (f[0].lat, f[0].lon)))
     return found
 
 
 def navaid(paths: XPlanePaths, ident: str, near: tuple[float, float]) -> Navaid | None:
-    """The navaid with ident nearest near, with a DME at it noted in its kind;
-    earth_nav.dat is indexed by ident once"""
+    """The navaid with ident nearest near, with a DME at it noted in its kind"""
     rows = [
-        r for r in _nav_rows(paths).get(ident, [])
-        if nm(near, (float(r[1]), float(r[2]))) <= NAVAID_RANGE_NM
+        r for r in _navaids_by_ident(paths.earth_nav).get(ident, [])
+        if nm(near, (r.lat, r.lon)) <= NAVAID_RANGE_NM
     ]
-    main = [r for r in rows if r[0] in ("2", "3", "4", "5")]
-    if not main and not rows:
+    if not rows:
         return None
-    row = min(main or rows, key=lambda r: nm(near, (float(r[1]), float(r[2]))))
-    kind = NAV_TYPES[row[0]]
-    if kind != "DME" and any(r[0] in ("12", "13") for r in rows):
+    main = [r for r in rows if r.type != "DME"]
+    row = min(main or rows, key=lambda r: nm(near, (r.lat, r.lon)))
+    kind = row.type
+    if kind != "DME" and any(r.type == "DME" for r in rows):
         kind = f"{kind}/DME"
-    value = int(row[4])
-    frequency = value if kind.startswith("NDB") else value / 100
-    if kind.startswith(("ILS", "LOC")):
-        name = f"{row[8]} {row[10]}"
-    else:
-        words = row[10:]
-        while words and words[-1] in NAME_SUFFIXES:
-            words = words[:-1]
-        name = " ".join(words).title()
-    return Navaid(ident, kind, frequency, name, float(row[1]), float(row[2]))
+    name = row.name if row.type in ("ILS", "LOC") else row.name.title()
+    return Navaid(ident, kind, row.frequency, name, row.lat, row.lon)
 
 
 def approach_names(paths: XPlanePaths, icao: str) -> list[str]:

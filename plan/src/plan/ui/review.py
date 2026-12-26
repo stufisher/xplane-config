@@ -153,7 +153,7 @@ def register(review: Review):
 
         _page_setup(" ".join(filter(None, [flight.flight_no, flight.dep, "→", flight.diverted_to or flight.arr])), "log")
         flight_page(
-            review.store, review.generator.board, flight, _open_replay, _open_charts, f"/{_query(find)}",
+            review.store, review.generator.board, review.generator.runway_heading, flight, _open_replay, _open_charts, f"/{_query(find)}",
             review.store.neighbours(flight_id, find), lambda other: _open_flight(other, find, shown["tab"]),
             tab, tab_picked,
         )

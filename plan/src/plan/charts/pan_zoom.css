@@ -15,7 +15,7 @@
 .pan-zoom svg.dragging {
     cursor: grabbing;
 }
-/* Split approach chart: each image fills the width at its own aspect,
+/* Split approach, SID or STAR chart: each image fills the width at its own aspect,
    with the briefing and tables as HTML that wraps on narrow screens, in the
    app's dark theme */
 .chart-split {
@@ -114,6 +114,18 @@
 }
 .chart-split thead th[scope="row"] {
     color: var(--cs-muted);
+}
+/* Altitude marks: a line under for at or above, over for at or below */
+.cs-alt {
+    display: inline-block;
+    line-height: 1.2;
+    margin: 1px 0;
+}
+.cs-above {
+    border-bottom: 1px solid;
+}
+.cs-below {
+    border-top: 1px solid;
 }
 .cs-key {
     display: grid;
