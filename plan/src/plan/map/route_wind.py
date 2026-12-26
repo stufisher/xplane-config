@@ -4,6 +4,7 @@ from typing import Callable
 from nicegui import ui
 
 from ..core.grib import Winds
+from ..core.types import ArrivalLookup
 from ..planner.enroute import RouteWindPiece, route_wind
 
 # Colour of each tailwind, kt, from the strongest headwind: the last one whose
@@ -57,7 +58,7 @@ def piece_text(piece: RouteWindPiece) -> str:
 class RouteWind:
     """Colours the route on the map by its wind"""
 
-    def __init__(self, plan: Callable):
+    def __init__(self, plan: ArrivalLookup):
         # The plan drawn on the map
         self._plan = plan
         self._leaflet = None

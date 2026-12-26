@@ -104,7 +104,7 @@ def _bank(gate: Gate) -> Check:
     return Check("Bank", f"{bank}°", bank <= MAX_BANK_DEG, f"bank {bank}°")
 
 
-def _deviation(name, short, dots, limit) -> Check:
+def _deviation(name: str, short: str, dots: float | None, limit: float) -> Check:
     if dots is None:
         return Check(name, "-", None)
     return Check(name, f"{dots:+.2f} dot", abs(dots) <= limit, f"{short} {abs(dots):.2f} dot")

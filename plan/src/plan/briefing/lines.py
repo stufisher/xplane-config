@@ -1,9 +1,11 @@
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Awaitable
 
 from nicegui import ui
 
 from ..checklist.checks import arrival_landing
+from ..core.fms import FMSPlan
 from ..core.plan import Plan
+from ..core.types import MetarLookup
 from ..core.weather import metar_wind
 from ..planner.generate import Generator
 from ..planner.generate_view import (
@@ -14,6 +16,7 @@ from ..planner.generate_view import (
     landing_text,
     wind_tip,
 )
+from ..route.divert import DivertTarget
 from ..ui.style import DIVERT_COLOUR, OVERRIDE_COLOUR
 from ..ui.text import arrival_fields, plan_detail
 
@@ -30,14 +33,14 @@ class RouteLines:
         plan: Plan,
         generator: Generator,
         in_use: "RouteInUse",
-        metar: Callable,
-        divert_target: Callable,
-        on_departure: Callable,
-        on_approach: Callable,
-        on_arrival: Callable,
-        on_depart_here: Callable,
-        on_airport: Callable,
-        on_procedure: Callable,
+        metar: MetarLookup,
+        divert_target: Callable[[], DivertTarget | None],
+        on_departure: Callable[[], Awaitable[None]],
+        on_approach: Callable[[], Awaitable[None]],
+        on_arrival: Callable[[], None],
+        on_depart_here: Callable[[], Awaitable[None]],
+        on_airport: Callable[[str], Awaitable[None]],
+        on_procedure: Callable[[str], Awaitable[None]],
     ):
         self._plan = plan
         self._generator = generator
@@ -237,7 +240,7 @@ class RouteLines:
                 f"Changed for the weather, in plan only\nPlanned: ARR {star} · {app} · {rwy}"
             )
 
-    def _update_brake(self, plan):
+    def _update_brake(self, plan: FMSPlan):
         """Suggested autobrake for the arrival runway, blank without a
         landing calc"""
         landing = arrival_landing(self._plan, self._generator, plan)
@@ -251,14 +254,14 @@ class RouteLines:
         self._brake_tip.set_text(tip)
 
     @staticmethod
-    def _set_link(label, linked: bool):
+    def _set_link(label: ui.label, linked: bool):
         """Style label as a link only when there's a chart to open"""
         if linked:
             label.classes("cursor-pointer underline")
         else:
             label.classes(remove="cursor-pointer underline")
 
-    async def _open_airport(self, plan, field):
+    async def _open_airport(self, plan: FMSPlan | None, field: str):
         """Chart of the plan's ADEP or ADES, nothing without one"""
         icao = getattr(plan, field, None) if plan else None
         if icao:

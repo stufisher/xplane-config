@@ -8,6 +8,7 @@ from ..core.location import ELEVATION_DREF, LAT_DREF, LON_DREF
 from ..core.plan import FLAP_LEVER_DREF, VLS_DREF, Plan
 from ..core.units import M_TO_FT
 from ..checklist.checks import IAS_DREF
+from ..core.types import ArrivalLookup
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
@@ -24,7 +25,7 @@ GATE_RANGE_NM = 10
 GEAR_DOWN_LOCKED = 2
 
 
-def _runway(name):
+def _runway(name: str | None) -> str | None:
     return name.replace("RW", "") if name else None
 
 
@@ -32,7 +33,7 @@ class ApproachMonitor:
     """The gates of the current approach, each recorded once: the first
     sample at or below it while descending, after one above it"""
 
-    def __init__(self, plan: Plan, generator: Generator, arrival: Callable):
+    def __init__(self, plan: Plan, generator: Generator, arrival: ArrivalLookup):
         self._plan = plan
         self._generator = generator
         # The arrival shown, the diversion's while diverting
@@ -52,7 +53,7 @@ class ApproachMonitor:
         self.gates = []
         self._armed = set()
 
-    def _value(self, dref):
+    def _value(self, dref: str) -> float | None:
         return self._plan.dref_value(dref)
 
     def _where(self):
@@ -96,7 +97,9 @@ class ApproachMonitor:
                 return gate
         return None
 
-    def _record(self, gate_ft, icao, runway, approach, height) -> Gate:
+    def _record(
+        self, gate_ft: int, icao: str, runway: str | None, approach: str | None, height: float
+    ) -> Gate:
         value = self._value
         agl = value(AGL_DREF)
         gear = [value(d) for d in drefs.GEAR_IND_DREFS]
@@ -126,7 +129,7 @@ class ApproachMonitor:
         gate.stable = stable(gate)
         return gate
 
-    def _vapp(self, icao, runway) -> float | None:
+    def _vapp(self, icao: str, runway: str | None) -> float | None:
         """The app's VAPP for the runway, as the landing score works it out"""
         if not runway:
             return None

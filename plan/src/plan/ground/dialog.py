@@ -17,7 +17,7 @@ class GroundDialog:
         # a request
         following = {"on": False}
 
-        def run(name):
+        def run(name: str):
             async def handler():
                 await self._plan.ground.command(name)
 
@@ -45,7 +45,7 @@ class GroundDialog:
             if tug_label.text != text:
                 tug_label.set_text(text)
 
-        def buttons(title, rows):
+        def buttons(title: str, rows: list[tuple[str, str, str]]):
             with ui.row().classes("w-full items-center gap-2"):
                 ui.label(title).classes("w-24 font-bold")
                 for text, name, tip in rows:

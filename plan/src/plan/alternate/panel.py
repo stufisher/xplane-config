@@ -4,7 +4,9 @@ from typing import Callable
 from nicegui import run, ui
 
 from ..core.fms import Waypoint
+from ..core.grib import Winds
 from ..core.plan import Plan
+from ..core.types import MetarLookup
 from ..fuel.model import alternate_fl
 from ..planner.enroute import enroute_wind, route_points
 from ..planner.generate import Generator
@@ -25,8 +27,8 @@ class AlternatePanel:
         plan: Plan,
         generator: Generator,
         divert: Divert,
-        metar: Callable,
-        winds_aloft: Callable,
+        metar: MetarLookup,
+        winds_aloft: Callable[[], Winds | None],
         on_change: Callable[[], None],
     ):
         self._plan = plan
@@ -91,7 +93,7 @@ class AlternatePanel:
         wind = enroute_wind(route_points(path, step=5), winds)
         return wind.component if wind else 0.0
 
-    async def update(self, force=False):
+    async def update(self, force: bool = False):
         """Suitable alternates for the destination, found again when it
         changes or force is set, as when the weather changes"""
         plan = self._plan.current

@@ -48,7 +48,7 @@ class VSpeeds:
 
 class FlexMath:
     @staticmethod
-    def parseQNH(qnh: int, ishpa=True):
+    def parseQNH(qnh: int, ishpa: bool = True):
         # workaround to allow decimal or not,
         # valid imputs become 29.92 or 2992 (inHg) or 1013 (hPa)
         if qnh - math.floor(qnh) != 0:
@@ -61,7 +61,7 @@ class FlexMath:
         return qnh
 
     @staticmethod
-    def parseWeight(w: int, iskg=True):
+    def parseWeight(w: int, iskg: bool = True):
         r = w
         if not iskg:
             r = w / 2.20462262
@@ -70,7 +70,7 @@ class FlexMath:
         return r
 
     @staticmethod
-    def parseDist(d: float, ism=True):
+    def parseDist(d: float, ism: bool = True):
         r = d
         if not ism:
             r = d / 3.2808399
@@ -273,7 +273,7 @@ class FlexMath:
 
     # ported to js from https://stackoverflow.com/questions/7437660/
     @staticmethod
-    def lsft(known_y: list[int], known_x: list[int], offset_x=0):
+    def lsft(known_y: list[int], known_x: list[int], offset_x: int = 0):
         if len(known_y) != len(known_x):
             return [0, 0]
 
@@ -317,9 +317,7 @@ class FlexMath:
 
     # https://stackoverflow.com/a/14163874
     @staticmethod
-    def growth(
-        known_y: list[int], known_x: list[int], new_x: list[int], use_const=True
-    ):
+    def growth(known_y: list[int], known_x: list[int], new_x: list[int], use_const: bool = True):
         tbeta: float
         talpha: float
 
@@ -397,7 +395,7 @@ class FlexMath:
     # }
 
     @staticmethod
-    def AltitudeCorrection(params: any, densityAltitude: float):
+    def AltitudeCorrection(params: SimpleNamespace, densityAltitude: float):
         MLAND = params.airframe.mlw
         WeightReferenceISA2 = params.airframe.landing.WeightReferenceISA[1]
         AltitudeCorrectionTable = params.airframe.landing.AltitudeCorrectionTable
@@ -461,7 +459,7 @@ class FlexMath:
         )
 
     @staticmethod
-    def calibratedDistance(params: any, densityAltitude: float):
+    def calibratedDistance(params: SimpleNamespace, densityAltitude: float):
         DistanceRequiredISATable = params.airframe.landing.DistanceReferenceISA
         WeightReferenceISATable = params.airframe.landing.WeightReferenceISA
         diffsTable = [
@@ -564,7 +562,7 @@ class FlexMath:
         return V1Candidate
 
     @staticmethod
-    def calculateStopDistanceReq(params: any):
+    def calculateStopDistanceReq(params: SimpleNamespace):
         flapMultiplier = params.airframe.landing.FlapsMultiplier
         ISAIncrease = params.airframe.ISAIncrease
         altitude = params.altitude
@@ -605,7 +603,7 @@ class FlexMath:
         )
 
     @staticmethod
-    def calculateRCAM(distance: float, runwayCondition: float, params: any):
+    def calculateRCAM(distance: float, runwayCondition: float, params: SimpleNamespace):
         runwayConditions = params.airframe.landing.RunwayConditionMultiplier
         # dry/wet
         return distance * runwayConditions[runwayCondition]
@@ -635,7 +633,7 @@ class FlexMath:
         return abs(a * 2e-4) if f == 2 else 0
 
     @staticmethod
-    def v2Speed(w: float, f: float, a: any, airframe: Airframe):
+    def v2Speed(w: float, f: float, a: float, airframe: Airframe):
         table = airframe.VSpeeds[str(f)]
         v2 = table.get(FlexMath.round5down(w))
         if v2 is None:
@@ -651,7 +649,7 @@ class FlexMath:
         return v2 - 4
 
     @staticmethod
-    def v1Speed(a: float, r: float, vR: float, asd=1621):
+    def v1Speed(a: float, r: float, vR: float, asd: float = 1621):
         v1 = (asd / 2 - (a - r)) / 50
         # print("v1", v1, "vr", vR)
         return vR - math.ceil(v1) if v1 > 0 else vR
@@ -666,7 +664,7 @@ class FlexMath:
         isMeters: bool,
         isKG: bool,
         airframe: Airframe,
-        ASD=1621,
+        ASD: float = 1621,
     ):
         w = FlexMath.parseWeight(Weight, isKG) / 1000
         v2 = FlexMath.v2Speed(w, Flaps, RunwayAlt, airframe)

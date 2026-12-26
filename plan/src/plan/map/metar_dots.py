@@ -2,9 +2,12 @@
 
 import hashlib
 import json
+from typing import Iterable
 
 from fastapi import Response
+from metar.Metar import Metar
 
+from ..core.types import LatLon
 from .weather_tiles import CACHE_HEADERS, CB_COLOURS, RAIN_COLOURS, SNOW_COLOURS
 
 DOTS_ROUTE = "/weather/metars/{version}.json"
@@ -16,7 +19,7 @@ LIGHT_SNOW, MODERATE_SNOW, HEAVY_SNOW = 4, 5, 6
 SOME_CB, MUCH_CB = 7, 8
 
 
-def _css(colour) -> str:
+def _css(colour: tuple[float, int, int, int, int]) -> str:
     _, r, g, b, _ = colour
     return f"rgb({r}, {g}, {b})"
 
@@ -30,7 +33,7 @@ LIFTED = ("BL", "DR")
 INTENSITY = {"-": 0, "+": 2}
 
 
-def dot_kind(metar) -> int:
+def dot_kind(metar: Metar) -> int:
     """The kind of dot for a parsed METAR: CB before snow before rain"""
     thunder = any(descriptor == "TS" for _, descriptor, *_ in metar.weather)
     cb = [cover for cover, _, cloud in metar.sky if cloud == "CB"]
@@ -59,7 +62,7 @@ class MetarDots:
         self._version = None
         self._body = b""
 
-    def set(self, reports) -> str:
+    def set(self, reports: Iterable[tuple[LatLon, Metar]]) -> str:
         """The address of the dots for [((lat, lon), parsed METAR)], which
         changes with them"""
         dots = [

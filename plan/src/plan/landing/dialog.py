@@ -1,13 +1,16 @@
-from typing import Callable
+from typing import Awaitable, Callable
 
 from nicegui import ui
 
 from ..core.cifp import with_transition
+from ..core.fms import FMSPlan
 from ..core.plan import Plan
+from ..core.types import ArrivalLookup, MetarLookup
 from ..core.weather import metar_wind
-from ..planner.generate import Generator
+from ..planner.generate import Generator, RunwayChange
 from ..planner.generate_view import CHANGE_COLOUR, approach_text, planned_landing, runway_change_text
 from ..takeoff.airframe import a20n
+from ..touchdown.touchdown import Touchdown
 from ..ui.text import arrival_fields
 from .landing_view import landing_svg
 
@@ -19,13 +22,13 @@ class LandingDialog:
         self,
         plan: Plan,
         generator: Generator,
-        metar: Callable,
-        shown_arrival: Callable,
+        metar: MetarLookup,
+        shown_arrival: ArrivalLookup,
         diverting: Callable[[], bool],
-        runway_change: Callable,
-        use_arrival: Callable,
-        use_divert_runway: Callable,
-        last_touchdown: Callable,
+        runway_change: Callable[[FMSPlan], RunwayChange | None],
+        use_arrival: Callable[[str | None, str | None, str | None], Awaitable[None]],
+        use_divert_runway: Callable[[str, str | None], None],
+        last_touchdown: Callable[[], Touchdown | None],
     ):
         self._plan = plan
         self._generator = generator
@@ -59,12 +62,12 @@ class LandingDialog:
         change = self._runway_change(plan)
         runways = self._generator.runway_approaches(plan.ADES)
 
-        def approach_options(rwy):
+        def approach_options(rwy: str) -> dict[str | None, str]:
             return {
                 name: approach_text(name, cls) for name, cls in runways.get(rwy, []) if name
             } or {None: "Visual"}
 
-        def star_options(rwy):
+        def star_options(rwy: str) -> dict[str, str]:
             """STARs to rwy, with the planned one kept and "" for none"""
             keys = [with_transition(n, t) for n, t in self._generator.star_choices(plan.ADES, rwy)]
             current = with_transition(plan.STAR, plan.STARTRANS)
@@ -72,7 +75,7 @@ class LandingDialog:
                 keys.insert(0, current)
             return {"": "No STAR", **{k: k for k in keys}}
 
-        def default_star(rwy):
+        def default_star(rwy: str) -> str:
             """The STAR joining the planned route to rwy"""
             planned = self._plan.current
             if rwy == plan.DESRWY:

@@ -47,7 +47,16 @@ def opposite_runway(name: str) -> str:
     return f"{number:02d}{side}"
 
 
-def _text(x, y, content, size=13, fill=INK, anchor="start", weight="normal", extra=""):
+def _text(
+    x: float,
+    y: float,
+    content: str,
+    size: float = 13,
+    fill: str = INK,
+    anchor: str = "start",
+    weight: str = "normal",
+    extra: str = "",
+) -> str:
     return (
         f'<text x="{x:.1f}" y="{y:.1f}" font-family="{FONT}" font-size="{size}" '
         f'fill="{fill}" text-anchor="{anchor}" font-weight="{weight}" {extra}>'
@@ -64,7 +73,7 @@ def _threshold(y: float) -> str:
     return "".join(keys)
 
 
-def runway_drawing(name, length_ft, bottom) -> str:
+def runway_drawing(name: str, length_ft: int, bottom: float) -> str:
     """The runway from RWY_TOP down to bottom, px, with name at the bottom
     end, the opposite runway's at the top and its length alongside"""
     parts = [
@@ -125,7 +134,7 @@ def _runway(takeoff: FlexVSpeeds) -> str:
     return "".join(parts)
 
 
-def _speed_marks(takeoff: FlexVSpeeds, length_px) -> list[str]:
+def _speed_marks(takeoff: FlexVSpeeds, length_px: float) -> list[str]:
     """V1, VR and V2 across the runway where each is roughly reached: steady
     acceleration in groundspeed from the start of the roll, set so V2 comes
     at LIFTOFF_SHARE of the required distance, the rest being the climb to

@@ -1,11 +1,13 @@
 import time
-from typing import Callable
+from typing import Awaitable, Callable
 
 from nicegui import background_tasks, events, ui
 
+from ..charts.chart import ApproachChart
 from ..charts.chart_view import hold_paths, missed_path
-from ..core.fms import latlon_to_fms
+from ..core.fms import FMSPlan, Waypoint, latlon_to_fms
 from ..core.plan import Plan
+from ..core.types import ArrivalLookup
 from ..ui.widgets import ToggleButton
 from .weather_layer import WeatherLayer
 from .route_map import ICON_PLANE, ROTATED_MARKER_JS, draw_route, fit_route, remove_layers
@@ -17,8 +19,8 @@ class MapView:
     def __init__(
         self,
         plan: Plan,
-        arrival: Callable,
-        approach_chart: Callable,
+        arrival: ArrivalLookup,
+        approach_chart: Callable[[str, str], Awaitable[ApproachChart | None]],
         on_moved: Callable[[], None],
         weather: WeatherLayer,
     ):
@@ -29,7 +31,9 @@ class MapView:
         self.weather = weather
         # (ICAO, approach) -> its missed approach and holds as map waypoints,
         # None while being read
-        self._missed_paths: dict[tuple[str, str], tuple | None] = {}
+        self._missed_paths: dict[
+            tuple[str, str], tuple[list[Waypoint], list[list[Waypoint]]] | None
+        ] = {}
         self._layers = []
         self._last_moved = 0
         self._centre = None
@@ -99,7 +103,7 @@ class MapView:
         self._layers = draw_route(self.leaflet, segments)
         self.weather.route_wind.update()
 
-    def _missed_approach(self, plan):
+    def _missed_approach(self, plan: FMSPlan) -> tuple[list[Waypoint], list[list[Waypoint]]] | None:
         """(missed approach, holds) as map waypoints for the approach, read
         from the navdata once in the background and the route drawn again
         when they arrive; None until then or without an approach"""

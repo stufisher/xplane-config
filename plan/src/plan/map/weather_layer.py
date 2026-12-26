@@ -1,10 +1,12 @@
 from datetime import datetime
 import json
-from typing import Callable
+from typing import Callable, Iterable, Sequence
 
-from nicegui import run, ui
+from metar.Metar import Metar
+from nicegui import events, run, ui
 
 from ..core.grib import HIGH_CLOUD, LOW_CLOUD, MIDDLE_CLOUD, Winds
+from ..core.types import LatLon
 from ..core.weather import WeatherSource
 from .metar_dots import DOT_COLOURS, MetarDots
 from .route_map import remove_layers
@@ -24,6 +26,7 @@ from .weather_tiles import (
     WeatherMap,
     WeatherTiles,
     WindMap,
+    Colours,
 )
 
 OFF, PRECIP, CLOUD, WIND, TURB = "off", "precip", "cloud", "wind", "turbulence"
@@ -97,7 +100,13 @@ class SourceRow:
         self._text.set_text(text)
 
 
-def scale_bar(title: str, colours, factor=1, names=None, width=SCALE_BLOCK_PX) -> str:
+def scale_bar(
+    title: str,
+    colours: Colours,
+    factor: float = 1,
+    names: Sequence[str] | None = None,
+    width: int = SCALE_BLOCK_PX,
+) -> str:
     """Colour blocks with the limit each starts from, or its name, under its
     left edge"""
     names = names or [f"{limit * factor:g}" for limit, *_ in colours]
@@ -109,7 +118,7 @@ def scale_bar(title: str, colours, factor=1, names=None, width=SCALE_BLOCK_PX) -
     return f'<div>{title}<div style="display: flex">{blocks}</div></div>'
 
 
-def cloud_scale(title: str, marks, alpha: int) -> str:
+def cloud_scale(title: str, marks: Iterable[int], alpha: int) -> str:
     """Shades of white from clear to alpha, with marks evenly along them"""
     marks = "".join(f"<span>{mark}</span>" for mark in marks)
     return (
@@ -129,7 +138,7 @@ class WeatherLayer:
         now: Callable[[], datetime],
         auto_level: Callable[[], int | None],
         dots: MetarDots,
-        reports: Callable[[], list],
+        reports: Callable[[], list[tuple[LatLon, Metar]]],
         route_wind: RouteWind,
     ):
         self._tiles = tiles
@@ -175,24 +184,24 @@ class WeatherLayer:
         self._button.tooltip("Weather on the map")
         with self._button, ui.menu() as menu:
 
-            async def choose(e):
+            async def choose(e: events.ValueChangeEventArguments[str]):
                 menu.close()
                 self._choice = e.value
                 level.set_visibility(e.value in AT_LEVEL)
                 cloud.set_visibility(e.value == CLOUD)
                 await self.update()
 
-            async def choose_level(e):
+            async def choose_level(e: events.ValueChangeEventArguments[int]):
                 menu.close()
                 self._level = e.value
                 await self.update()
 
-            async def choose_cloud(e):
+            async def choose_cloud(e: events.ValueChangeEventArguments[int]):
                 menu.close()
                 self._cloud = e.value
                 await self.update()
 
-            async def toggle_route_wind(e):
+            async def toggle_route_wind(e: events.ValueChangeEventArguments[bool | None]):
                 menu.close()
                 self._route_wind_on = e.value
                 await self.update()

@@ -9,7 +9,7 @@ GOOD = PART_COLOURS["good"]
 FAIR = PART_COLOURS["fair"]
 
 
-def _span(text, colour) -> str:
+def _span(text: str, colour: str) -> str:
     return f'<span style="color: {colour}">{text}</span>'
 
 
@@ -72,7 +72,7 @@ def _short_summary(gate: Gate) -> str:
     return ", ".join(parts)
 
 
-def gates_html(gates: list[Gate], compact=False) -> str:
+def gates_html(gates: list[Gate], compact: bool = False) -> str:
     """One row per gate, each approach after a go-around numbered; compact
     gives short reasons and leaves out the height, for the landing popup"""
     cell = 'style="padding: 2px 8px"'

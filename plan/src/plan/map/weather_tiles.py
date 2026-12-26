@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import io
 import math
+from typing import Iterable, Sequence
 
 from fastapi import Response
 import numpy as np
@@ -25,6 +26,7 @@ KEPT_VERSIONS = 3
 CACHE_HEADERS = {"Cache-Control": "public, max-age=3600, immutable"}
 
 # (from, red, green, blue, alpha), for the dark map
+Colours = Sequence[tuple[float, int, int, int, int]]
 # Rain, mm/h
 RAIN_COLOURS = [
     (0.1, 45, 125, 65, 150),
@@ -120,7 +122,7 @@ class WindMap:
         self.version = f"wind_{winds.version}_FL{level:03d}"
         self._u, self._v = winds.level(level * 100)
 
-    def sample(self, lats, lons):
+    def sample(self, lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(u, v) in kt at every lat, as rows, and lon, as columns"""
         return self._u.sample(lats, lons) * MS_TO_KT, self._v.sample(lats, lons) * MS_TO_KT
 
@@ -182,7 +184,7 @@ def tile_positions(z: int, x: int, y: int, margin: int = 0, size: int = TILE_SIZ
     return lats, lons
 
 
-def coloured(values, colours) -> Image.Image:
+def coloured(values: np.ndarray, colours: Colours) -> Image.Image:
     """Image of the values in the colour of the highest limit each reaches"""
     table = np.array([(0, 0, 0, 0)] + [colour for _, *colour in colours], dtype=np.uint8)
     return Image.fromarray(table[np.digitize(values, [limit for limit, *_ in colours])])
@@ -284,7 +286,7 @@ def draw_barbs(image: Image.Image, wind: WindMap, z: int, x: int, y: int):
             angle = math.atan2(-east, -north)
             cos, sin = math.cos(angle), math.sin(angle)
 
-            def place(points):
+            def place(points: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
                 return [
                     (
                         (right + a * side * cos - b * sin) * pixel,

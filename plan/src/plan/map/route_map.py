@@ -1,6 +1,11 @@
 import logging
+from types import SimpleNamespace
+from typing import Iterable, Sequence
 
 from nicegui import ui
+from nicegui.elements.leaflet.leaflet_layer import Layer
+
+from ..core.fms import Waypoint
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +47,11 @@ DASHED_SEGMENTS = {"VIS": "6 6", "MISSED": "4 6"}
 # Zoom for a route of a single point, which has no extent to fit
 SINGLE_POINT_ZOOM = 8
 
+# (segment name, the points on it); a point can stand in for a fix, as for the aircraft
+Segments = Sequence[tuple[str, Sequence[Waypoint | SimpleNamespace]]]
 
-def remove_layers(leaflet: ui.leaflet, layers):
+
+def remove_layers(leaflet: ui.leaflet, layers: Iterable[Layer]):
     for layer in layers:
         try:
             leaflet.remove_layer(layer)
@@ -51,7 +59,7 @@ def remove_layers(leaflet: ui.leaflet, layers):
             logger.debug("Could not remove existing layer")
 
 
-def draw_route(leaflet: ui.leaflet, segments) -> list:
+def draw_route(leaflet: ui.leaflet, segments: Segments) -> list[Layer]:
     """Draw (segment, waypoints) legs as coloured lines with a named diamond
     at each fix; returns the layers added"""
     layers = []
@@ -87,7 +95,7 @@ def draw_route(leaflet: ui.leaflet, segments) -> list:
     return layers
 
 
-def fit_route(leaflet: ui.leaflet, segments, padding=20) -> bool:
+def fit_route(leaflet: ui.leaflet, segments: Segments, padding: int = 20) -> bool:
     """Zoom the map to the route; False when it has no points"""
     points = [(w.latitude, w.longitude) for _, waypoints in segments for w in waypoints]
     if not points:
@@ -117,7 +125,7 @@ class RouteMap:
         self._layers = []
         self.leaflet.on("init", self._draw)
 
-    def show(self, segments, aircraft=None):
+    def show(self, segments: Segments, aircraft: tuple[float, float, float | None] | None = None):
         """aircraft is (lat, lon, heading) or None"""
         self._segments = segments
         self._aircraft = aircraft
