@@ -4,7 +4,9 @@ VFR reporting points, nearby airports and the airport's runways."""
 from dataclasses import dataclass
 from html import escape
 import math
+from typing import Sequence
 
+from ..core.types import Box, LatLon
 from .chart_view import (
     INK,
     MUTED,
@@ -17,6 +19,7 @@ from .chart_view import (
     _Projection,
     _relief,
     _text,
+    Point,
 )
 from .vfr import Airspace, Circuit, NearbyAirport, ReportingPoint
 
@@ -60,10 +63,10 @@ class VfrChart:
     lon: float
     elevation: int | None
     # (service, MHz, name), from apt.dat
-    frequencies: list
+    frequencies: list[tuple[str, float, str]]
     transition_alt: int | None
     # Runway ends as (name, (lat, lon), (lat, lon) of the far end)
-    runways: list
+    runways: list[tuple[str, LatLon, LatLon | None]]
     airspaces: list[Airspace]
     points: list[ReportingPoint]
     airports: list[NearbyAirport]
@@ -83,7 +86,7 @@ def _header(chart: VfrChart) -> str:
     return _airport_header(chart, "VFR", ("ATIS", "APP", "TWR", "GND", "DEL"), [transition])
 
 
-def _polygon_label_point(points_xy, box):
+def _polygon_label_point(points_xy: Sequence[Point], box: Box):
     """A point to label an airspace at: its visible vertices' mean, inside
     the map"""
     inside = [
@@ -109,7 +112,7 @@ def _map(chart: VfrChart, terrain: bool) -> str:
         f'<clipPath id="vfr"><rect x="{left}" y="{MAP_TOP}" width="{right - left}" '
         f'height="{MAP_BOTTOM - MAP_TOP}"/></clipPath><g clip-path="url(#vfr)">'
     )
-    taken = [(right - 40, MAP_TOP, right, MAP_TOP + 64), (left, MAP_BOTTOM - 30, left + 140, MAP_BOTTOM)]
+    taken: list[Box] = [(right - 40, MAP_TOP, right, MAP_TOP + 64), (left, MAP_BOTTOM - 30, left + 140, MAP_BOTTOM)]
     if chart.circuit:
         taken.append(
             (right - INSET_WIDTH - 10, MAP_BOTTOM - INSET_HEIGHT - 26, right, MAP_BOTTOM)
@@ -232,10 +235,10 @@ def _circuit_legs(chart: VfrChart):
         return None
     k = math.cos(math.radians(threshold[0]))
 
-    def to_nm(p):
+    def to_nm(p: LatLon):
         return ((p[1] - threshold[1]) * 60 * k, (p[0] - threshold[0]) * 60)
 
-    def to_lat_lon(x, y):
+    def to_lat_lon(x: float, y: float):
         return threshold[0] + y / 60, threshold[1] + x / (60 * k)
 
     fx, fy = to_nm(far)
@@ -253,7 +256,7 @@ def _circuit_legs(chart: VfrChart):
     return [(name, points[i], points[i + 1]) for i, name in enumerate(names)]
 
 
-def _circuit_inset(chart: VfrChart, legs) -> str:
+def _circuit_inset(chart: VfrChart, legs: Sequence[tuple[str, LatLon, LatLon]]) -> str:
     """Zoomed runway and circuit with each leg named and its direction
     arrowed, in the map's bottom right corner"""
     right = WIDTH - MARGIN

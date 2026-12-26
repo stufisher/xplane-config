@@ -4,7 +4,8 @@ displaced thresholds, taxiway names, gates and the tower."""
 from html import escape
 import math
 
-from .airport_diagram import AirportDiagram, Node
+from ..core.types import Box
+from .airport_diagram import AirportDiagram, DiagramRunway, Node, TaxiEdge
 from .chart_view import INK, MUTED, PAPER, _airport_header, _arrow, _box, _line, _overlaps, _Projection, _text
 
 WIDTH = 760
@@ -23,7 +24,7 @@ AIRCRAFT_ID = "aircraft"
 M_PER_DEG = 111_320
 
 
-def _ring_path(ring: list[Node], project) -> str:
+def _ring_path(ring: list[Node], project: _Projection) -> str:
     """SVG path of a pavement ring: a cubic segment wherever either end has a
     control point, the one at the far end mirrored as apt.dat defines it"""
     if not ring:
@@ -47,7 +48,7 @@ def _ring_path(ring: list[Node], project) -> str:
     return " ".join(out)
 
 
-def _runway(runway, project, taken) -> list[str]:
+def _runway(runway: DiagramRunway, project: _Projection, taken: list[Box]) -> list[str]:
     """Runway strip at its width, threshold bars, numbers beyond each end
     reading towards the landing direction, and displaced thresholds dashed;
     the numbers' space goes in taken"""
@@ -83,9 +84,11 @@ def _runway(runway, project, taken) -> list[str]:
     return parts
 
 
-def _taxiway_labels(diagram: AirportDiagram, project, taken, box) -> list[str]:
+def _taxiway_labels(
+    diagram: AirportDiagram, project: _Projection, taken: list[Box], box: Box
+) -> list[str]:
     """Each taxiway named once or twice, on its longest edges, in small boxes"""
-    by_name: dict[str, list] = {}
+    by_name: dict[str, list[TaxiEdge]] = {}
     for edge in diagram.taxiways:
         by_name.setdefault(edge.name, []).append(edge)
     parts = []
@@ -96,7 +99,7 @@ def _taxiway_labels(diagram: AirportDiagram, project, taken, box) -> list[str]:
         )
         w, h = len(name) * 6.5 + 6, 13
 
-        def label(mx, my):
+        def label(mx: float, my: float):
             rect = (mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
             taken.append(rect)
             placed.append((mx, my))
@@ -129,7 +132,7 @@ def _taxiway_labels(diagram: AirportDiagram, project, taken, box) -> list[str]:
     return parts
 
 
-def _gates(diagram: AirportDiagram, project, taken) -> list[str]:
+def _gates(diagram: AirportDiagram, project: _Projection, taken: list[Box]) -> list[str]:
     """A dot and nose tick at each stand, its name where there's room"""
     parts = []
     for gate in diagram.gates:
@@ -188,7 +191,7 @@ def _stand_label(name: str) -> str:
 PREFIX_NAMES = {"S": "Stand", "G": "Gate", "P": "Parking", "A": "Apron"}
 
 
-def _key(diagram: AirportDiagram, right, bottom):
+def _key(diagram: AirportDiagram, right: float, bottom: float) -> tuple[str, Box]:
     """(SVG, box) of the key in the bottom right corner: the stand prefixes
     this airport uses, the stand markers, taxiway names and the tower"""
     used = []
@@ -262,7 +265,7 @@ def _map(diagram: AirportDiagram) -> str:
         parts.append(
             f'<path d="{path}" fill="{fill}" fill-rule="evenodd" stroke="{edge}" stroke-width="0.6"/>'
         )
-    taken = [(right - 40, MAP_TOP, right, MAP_TOP + 64), (left, MAP_BOTTOM - 30, left + 160, MAP_BOTTOM)]
+    taken: list[Box] = [(right - 40, MAP_TOP, right, MAP_TOP + 64), (left, MAP_BOTTOM - 30, left + 160, MAP_BOTTOM)]
     key, key_box = _key(diagram, right, MAP_BOTTOM)
     taken.append(key_box)
     for runway in diagram.runways:

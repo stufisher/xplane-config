@@ -1,10 +1,12 @@
 import os
 import threading
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
 
-from nicegui import run, ui
+from nicegui import events, run, ui
 
 from ..core import paths
+from ..core.fms import FMSPlan
+from ..core.types import ArrivalLookup, MetarLookup
 from ..core.weather import metar_wind
 from ..core.xplane import XPlanePaths
 from ..planner.generate import Generator, reciprocal_runway
@@ -30,6 +32,12 @@ from .chart_view import (
 from .vfr import read_vfr
 from .vfr_view import vfr_svg
 
+if TYPE_CHECKING:
+    from ..core.plan import Plan
+
+# Called with (icao, kind, approach, runway, procedure) of the chart picked
+ChartPicked = Callable[[str | None, str, str | None, str | None, str | None], None]
+
 # Chart kinds drawn from a SID or STAR
 PROCEDURE_KINDS = ("SID", "STAR")
 # Chart kinds with a split layout
@@ -41,7 +49,7 @@ AIRPORT_MATCHES = 50
 CACHE_DIR = os.path.join(paths.CACHE_DIR, "charts")
 
 
-def _cache_path(*key) -> str:
+def _cache_path(*key: str | bool | None) -> str:
     name = "_".join(str(part) for part in key).replace(os.sep, "-")
     return os.path.join(CACHE_DIR, f"{name}.svg")
 
@@ -72,7 +80,7 @@ class AirportSelect(ui.select):
     """Airport select whose pick is the ICAO starting the picked label, as
     the options change while typing and the browser's index may be stale"""
 
-    def _event_args_to_value(self, e):
+    def _event_args_to_value(self, e: events.GenericEventArguments):
         if not isinstance(e.args, dict):
             return super()._event_args_to_value(e)
         label = str(e.args.get("label") or "")
@@ -96,12 +104,12 @@ class ChartPanel:
 
     def __init__(
         self,
-        plan,
+        plan: "Plan | None",
         paths: XPlanePaths,
         generator: Generator,
         divert: Divert,
-        metar: Callable | None = None,
-        shown_arrival: Callable | None = None,
+        metar: MetarLookup | None = None,
+        shown_arrival: ArrivalLookup | None = None,
     ):
         self._plan = plan
         self._paths = paths
@@ -166,7 +174,7 @@ class ChartPanel:
             matches.setdefault(current, self._airports[current])
         return matches
 
-    async def show(self, choose=True):
+    async def show(self, choose: bool = True):
         """Approach, SID, STAR, VFR or airport chart drawn from the sim's navdata,
         starting on the arrival in use, the diversion's while diverting; with
         choose any airport and approach can be picked at the top, else they
@@ -206,13 +214,13 @@ class ChartPanel:
 
     async def fill(
         self,
-        container,
+        container: ui.element,
         icao: str | None = None,
         approach: str | None = None,
         kind: str = "Approach",
         runway: str | None = None,
         procedure: str | None = None,
-        shown: Callable | None = None,
+        shown: ChartPicked | None = None,
     ):
         """The charts drawn into container, filling it, starting on icao's
         approach, or its chart of another kind for runway (27) and the SID or
@@ -234,8 +242,18 @@ class ChartPanel:
             self._airports = _airports[root]
 
     def _fill(
-        self, container, plan, start_airport, start_approach, choose, close=None, wrap=False, kind="Approach",
-        start_runway=None, start_procedure=None, shown=None,
+        self,
+        container: ui.element,
+        plan: FMSPlan | None,
+        start_airport: str | None,
+        start_approach: str | None,
+        choose: bool,
+        close: Callable[[], ui.dialog] | None = None,
+        wrap: bool = False,
+        kind: str = "Approach",
+        start_runway: str | None = None,
+        start_procedure: str | None = None,
+        shown: ChartPicked | None = None,
     ):
         """Builds the header and chart area in container; returns the
         coroutine function that draws the first chart. plan is the shown
@@ -474,7 +492,7 @@ class ChartPanel:
                 )
                 self.update_aircraft()
 
-        def runways_for(icao):
+        def runways_for(icao: str | None):
             """The airport's runway ends, starting on one apt.dat gives a
             traffic pattern for, else the one the wind favours"""
             names = sorted(self._generator.runway_ends(icao)) if icao else []
@@ -488,7 +506,7 @@ class ChartPanel:
                 start = start if start in names else names[0]
             return {name: name for name in names}, start
 
-        def planned(which, icao, procedure=None):
+        def planned(which: str, icao: str | None, procedure: str | None = None):
             """(runway e.g. 27, SID or STAR, transition) the plan flies at icao,
             Nones when it doesn't; the transition only for procedure"""
             if not plan or which not in PROCEDURE_KINDS:
@@ -535,7 +553,7 @@ class ChartPanel:
             if not await procedures_changed():
                 await draw()
 
-        async def airport_picked(wanted=None, wanted_runway=None):
+        async def airport_picked(wanted: str | None = None, wanted_runway: str | None = None):
             icao = airport_select.value
             runways, start = await run.io_bound(runways_for, icao)
             runway = wanted_runway or planned(kind.value, icao)[0]
@@ -590,14 +608,16 @@ class ChartPanel:
         runway_select.on_value_change(runway_changed)
         return lambda: airport_picked(start_approach, start_runway)
 
-    def _airport_diagram(self, icao):
+    def _airport_diagram(self, icao: str):
         """icao's airport diagram from apt.dat, named from airports-py"""
         found = read_diagram(self._paths, icao)
         if found is not None:
             found.name = self._generator.airports.get(icao, {}).get("airport", "")
         return found
 
-    def _procedure_chart(self, icao, which, name, runway, transition):
+    def _procedure_chart(
+        self, icao: str, which: str, name: str, runway: str | None, transition: str | None
+    ):
         """ProcedureChart for icao's SID or STAR with runway (27) and
         transition highlighted, None when the navdata lacks it"""
         return read_procedure(
@@ -610,7 +630,7 @@ class ChartPanel:
             self._generator.field_elevation(icao),
         )
 
-    async def approach_chart(self, icao, approach):
+    async def approach_chart(self, icao: str, approach: str):
         """ApproachChart for icao's approach, None when the navdata lacks it"""
         ends = {end.name: (end.lat, end.lon) for end in runway_ends(self._generator, icao)}
 

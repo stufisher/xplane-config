@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from ..core.cifp import Leg, hold_legs, procedure_legs, procedure_names
 from ..core.fms import runway_matches
 from ..core.geo import nm, true_bearing
+from ..core.types import LatLon
 from ..core.xplane import XPlanePaths
 from ..planner.generate import reciprocal_runway
 from .chart import (
@@ -195,7 +196,9 @@ def read_procedure(
     return chart
 
 
-def _references(paths: XPlanePaths, legs: list[Leg], centre, navaids: dict):
+def _references(
+    paths: XPlanePaths, legs: list[Leg], centre: LatLon, navaids: dict[str, Navaid]
+) -> dict[str, list[str]]:
     """Fix -> radial and DME texts from the nearest VOR/DMEs, for each fix
     without a coded navaid reference; VOR/DMEs the route flies to are left
     out, as its legs name them. Those used are added to navaids."""
@@ -243,7 +246,7 @@ def _holds(paths: XPlanePaths, icao: str, legs: list[Leg], runway: str | None):
     coded = hold_legs(paths.cifp, icao)
     number = (runway or "").removeprefix("RW")
 
-    def rank(found):
+    def rank(found: tuple[str, str, Leg]):
         kind, name, hold = found
         missed_here = kind == "APPCH" and hold.missed and number and name[1:].startswith(number)
         return 0 if missed_here else 1

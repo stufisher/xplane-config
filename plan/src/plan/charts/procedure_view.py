@@ -5,10 +5,12 @@ its constraints, and a key, black on white, drawn from the sim's navdata."""
 from dataclasses import replace
 from html import escape
 import math
+from typing import Sequence
 
 from ..checklist.checks import sid_initial_alt
 from ..core.cifp import Leg
 from ..core.geo import flat_nm, point_at, true_bearing
+from ..core.types import Box, LatLon
 from .chart_view import (
     FOCUS_MIN_NM,
     FOCUS_TRANSITION_LEGS,
@@ -18,6 +20,7 @@ from .chart_view import (
     MARGIN,
     MUTED,
     PAPER,
+    Point,
     REFERENCED_NAVAID_NM,
     STRIP_ROW,
     WIDTH,
@@ -56,7 +59,7 @@ from .procedure import (
     route_texts,
     speed_words,
 )
-from .procedure_path import CLIMB_PATHS, DME_PATHS, OPEN_LEG_NM, procedure_routes
+from .procedure_path import CLIMB_PATHS, DME_PATHS, OPEN_LEG_NM, ProcedureRoute, procedure_routes
 
 # Plan view
 PLAN_TOP = 120
@@ -70,7 +73,7 @@ ROW_H = 18
 NOT_IN_NAVDATA = "MSA, climb gradients and chart notes"
 
 
-def _fit_points(chart: ProcedureChart, routes) -> list:
+def _fit_points(chart: ProcedureChart, routes: Sequence[ProcedureRoute]) -> list[LatLon]:
     """Points the plan view frames: the runways and a readable area round
     them, the runway transitions and common route, the en-route transitions'
     legs nearest the airport, holds and nearby navaids"""
@@ -142,7 +145,9 @@ def _hold_text(hold: Leg) -> str:
     return " ".join(parts)
 
 
-def _label_along(a, b, label, colour, taken, size=9) -> str:
+def _label_along(
+    a: Point, b: Point, label: str, colour: str, taken: list[Box], size: float = 9
+) -> str:
     """label along the segment a-b, at its middle or slid along it or to its
     other side clear of taken, which it's added to; "" when no place is
     clear"""
@@ -189,7 +194,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
         f'height="{bottom - top}"/></clipPath><g clip-path="url(#procedure-plan)">'
     )
     # The north arrow, scale bar and runways are kept clear of labels
-    taken = [(right - 40, top, right, top + 64), (left, bottom - 44, left + 120, bottom)]
+    taken: list[Box] = [(right - 40, top, right, top + 64), (left, bottom - 44, left + 120, bottom)]
     drawn = set()
     for threshold, far_end in chart.runways.values():
         if far_end and frozenset((threshold, far_end)) not in drawn:
@@ -287,7 +292,7 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
 
     # Each fix labelled once, from the highlighted routes first and the leg
     # carrying the most constraints
-    chosen: dict[str, tuple] = {}
+    chosen: dict[str, tuple[Point, Leg, int]] = {}
     for group, name, segments, fixes, lit in sorted(routes, key=lambda r: not r[4]):
         for position, leg in fixes:
             if not leg.fix or leg.fix_kind == "RWY":

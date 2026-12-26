@@ -6,7 +6,13 @@ import math
 
 from ..core.cifp import Leg
 from ..core.geo import flat_nm, point_at, true_bearing
+from ..core.types import LatLon
 from .procedure import HOLD_PATHS, ProcedureChart
+
+# (from, to, leg, kind), the kinds as leg_segments lists them
+RouteSegment = tuple[LatLon, LatLon, Leg, str]
+# (group, name, segments, fixes, highlighted)
+ProcedureRoute = tuple[str, str, list[RouteSegment], list[tuple[LatLon, Leg]], bool]
 
 # Legs without a fix, such as CA or VM, are drawn this long along their course, nm
 OPEN_LEG_NM = 2.5
@@ -29,7 +35,7 @@ FITTED_RADIUS = (0.5, 1.5)
 TURN_STEP_DEG = 10
 
 
-def leg_end(base, leg: Leg, variation):
+def leg_end(base: LatLon, leg: Leg, variation: float):
     """Where a leg flown on its course from base ends: an FD, CD or VD leg where
     it reaches its DME distance from the navaid, an FC leg after its
     distance; without the navaid the distance counts from base"""
@@ -52,7 +58,7 @@ def leg_end(base, leg: Leg, variation):
     return point_at(base, bearing, distance)
 
 
-def leg_segments(legs: list[Leg], start, variation, stub_nm):
+def leg_segments(legs: list[Leg], start: LatLon | None, variation: float, stub_nm: float):
     """([(from, to, leg, kind)], [(position, leg)] of fixes, end) for legs
     flown from start; kind is "leg" between fixes or to an intercept, "dme"
     for a leg ending at a DME distance, "climb" for one to an altitude ending
@@ -133,7 +139,7 @@ INTERCEPT_MAX_NM = 60
 AT_FIX_NM = 0.5
 
 
-def _intercept(start, bearing, following: Leg | None, variation):
+def _intercept(start: LatLon, bearing: float, following: Leg | None, variation: float):
     """Where a leg flown from start on a true bearing meets the following CF
     leg's course into its fix, ahead of start and no later than the fix; None
     when it doesn't"""
@@ -164,7 +170,7 @@ def _intercept(start, bearing, following: Leg | None, variation):
     return point_at(start, bearing, t)
 
 
-def _signed_turn(course, onto, direction) -> float:
+def _signed_turn(course: float, onto: float, direction: str) -> float:
     """Degrees turned from course to onto, right positive, the coded way (R
     or L), else the shorter"""
     right = (onto - course) % 360
@@ -191,7 +197,7 @@ def _turn_degrees(legs: list[Leg]) -> float | None:
     return _signed_turn(climb.course, intercept.course, intercept.turn)
 
 
-def _climb_turn(start, legs: list[Leg], variation):
+def _climb_turn(start: LatLon | None, legs: list[Leg], variation: float):
     """Where a climb to an altitude from start turns onto the intercept leg
     after it, so that leg joins the following CF at its coded length from the
     fix. The altitude itself gives no position. None when the legs aren't
@@ -218,7 +224,7 @@ def _turn_radius(legs: list[Leg]) -> float:
     return TURN_RADIUS_NM * (min([TURN_SPEED_KT, *limits]) / TURN_SPEED_KT) ** 2
 
 
-def _direct_degrees(start, legs: list[Leg], variation) -> float | None:
+def _direct_degrees(start: LatLon, legs: list[Leg], variation: float) -> float | None:
     """Degrees turned, right positive, from a climb to an altitude at start
     until the fix of the DF after it is straight ahead, the shorter way when
     no direction is coded; None unless legs start with those two or when the
@@ -248,7 +254,7 @@ def _direct_degrees(start, legs: list[Leg], variation) -> float | None:
     return min(turns, key=abs, default=None)
 
 
-def _onto_course(start, legs: list[Leg], variation) -> tuple[float, float] | None:
+def _onto_course(start: LatLon, legs: list[Leg], variation: float) -> tuple[float, float] | None:
     """(degrees turned, right positive, radius) of the turn from a climb to an
     altitude at start that ends on the course of the CF after it, before its
     fix; None unless legs start with those two and the radius is one that can
@@ -283,7 +289,7 @@ def _onto_course(start, legs: list[Leg], variation) -> tuple[float, float] | Non
     return degrees, radius
 
 
-def _early_turn(start, legs: list[Leg], variation) -> list:
+def _early_turn(start: LatLon | None, legs: list[Leg], variation: float) -> list[LatLon]:
     """Points along the turn after a climb to an altitude, flown at start, the
     earliest it can be: direct to a fix, onto a CF's course, or sharply onto a
     leg intercepting the following CF. Empty when the legs are none of these
@@ -327,7 +333,7 @@ def _runway_start(chart: ProcedureChart, transition: str | None):
     return None
 
 
-def procedure_routes(chart: ProcedureChart, stub_nm: float):
+def procedure_routes(chart: ProcedureChart, stub_nm: float) -> list[ProcedureRoute]:
     """[(group, name, segments, fixes, highlighted)] for every runway
     transition, the common route and every en-route transition, each
     starting where the one before it ends"""
@@ -335,7 +341,7 @@ def procedure_routes(chart: ProcedureChart, stub_nm: float):
     highlighted_rw = chart.runway_transition(chart.runway)
     routes = []
 
-    def add(group, name, legs, start, lit):
+    def add(group: str, name: str, legs: list[Leg], start: LatLon | None, lit: bool):
         segments, fixes, end = leg_segments(legs, start, variation, stub_nm)
         routes.append((group, name, segments, fixes, lit))
         return end

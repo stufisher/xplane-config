@@ -16,9 +16,10 @@ from ..core.cifp import (
     read_rows,
     runway_from_row,
 )
-from ..core.earth_nav import NavaidRow, read_navaids
+from ..core.earth_nav import Ils, NavaidRow, read_navaids
 from ..core.fms import get_waypoint
 from ..core.geo import nm
+from ..core.types import AirportRecord, LatLon
 from ..core.xplane import XPlanePaths
 
 # apt.dat frequency rows, in kHz
@@ -170,7 +171,9 @@ def runway_rows(
     return found
 
 
-def locate_legs(paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict):
+def locate_legs(
+    paths: XPlanePaths, icao: str, legs: list[Leg], runways: dict[str, tuple[LatLon, int | None]]
+):
     """Set each leg's fix position, and its navaid's for legs measured from
     it; runways as runway_rows gives them"""
     positions = {}
@@ -207,8 +210,8 @@ def read_approach(
     paths: XPlanePaths,
     icao: str,
     approach: str,
-    localizers: dict | None = None,
-    far_ends: dict | None = None,
+    localizers: dict[str, Ils] | None = None,
+    far_ends: dict[str, LatLon | None] | None = None,
     airport_elevation: int | None = None,
 ) -> ApproachChart | None:
     """The approach's legs with their fix positions, None when the CIFP lacks
@@ -363,7 +366,7 @@ def approach_label(approach: str) -> str:
     return f"{approach} – {title_for(approach, runway)}"
 
 
-def chart_airports(paths: XPlanePaths, airports: dict) -> dict[str, str]:
+def chart_airports(paths: XPlanePaths, airports: dict[str, AirportRecord]) -> dict[str, str]:
     """ICAO -> "ICAO name" for every airport with procedures in the CIFP, by
     ICAO; airports maps ICAO -> airports-py record"""
     try:

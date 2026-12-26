@@ -72,7 +72,7 @@ class AirportDiagram:
     gates: list[Gate] = field(default_factory=list)
     tower: tuple[float, float] | None = None
     # (service, MHz, name)
-    frequencies: list = field(default_factory=list)
+    frequencies: list[tuple[str, float, str]] = field(default_factory=list)
 
 
 def _node(parts: list[str]) -> Node:
