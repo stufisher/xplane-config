@@ -4,7 +4,9 @@ import logging
 import math
 import mmap
 import os
+from pathlib import Path
 import re
+from typing import Sequence
 
 from nicegui import run
 
@@ -166,8 +168,11 @@ class APT:
         return runways[name]
 
     async def get_ramps(
-        self, icao_code: str, aircraft_type="jets", location_types=["gate", "tie_down"]
-    ):
+        self,
+        icao_code: str,
+        aircraft_type: str = "jets",
+        location_types: Sequence[str] = ["gate", "tie_down"],
+    ) -> dict[str, Gate]:
         if icao_code not in self._airport_ramps:
             await self._parse(icao_code)
 
@@ -260,11 +265,13 @@ _INDEX_ROWS = re.compile(
     rb"|^100 +(?:\S+ +){8}(\S+) +(\S+)",
     re.M,
 )
+# (lat, lon, elevation ft, name, city)
+SimAirport = tuple[float, float, int, str, str]
 # Bumped when the cached index's fields change
 _INDEX_VERSION = 4
 
 
-def _scan_positions(apt_path: str) -> dict:
+def _scan_positions(apt_path: str) -> dict[str, SimAirport]:
     """ICAO -> (lat, lon, elevation ft, name, city) of every land airport: its
     datum, else its first runway end; city "" when not given"""
     found = {}
@@ -317,7 +324,9 @@ def _scan_positions(apt_path: str) -> dict:
     return found
 
 
-def airport_positions(apt_path: str, cache_dir) -> dict:
+def airport_positions(
+    apt_path: str, cache_dir: str | Path
+) -> dict[str, SimAirport]:
     """ICAO -> (lat, lon, elevation ft, name, city) from the sim's apt.dat,
     cached on disk until apt.dat changes; empty when apt.dat can't be read"""
     try:

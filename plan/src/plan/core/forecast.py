@@ -9,6 +9,7 @@ import os
 import re
 import struct
 import threading
+from typing import Iterable
 
 import numpy as np
 
@@ -112,7 +113,7 @@ class Forecast:
     # Whether it is NOAA's, not the sim's
     live: bool = False
 
-    def sample(self, lats, lons):
+    def sample(self, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
         """Values at every lat, as rows, and lon, as columns"""
         return self.scale * sum(
             weight * field.sample(lats, lons) for weight, field in self.parts
@@ -144,7 +145,13 @@ class Storms:
     thins out storms that move between them. Tops are in feet."""
 
     def __init__(
-        self, valid: datetime, runs: list[datetime], version: str, covers, tops, live=False
+        self,
+        valid: datetime,
+        runs: list[datetime],
+        version: str,
+        covers: list[ScalarField],
+        tops: list[np.ndarray],
+        live: bool = False,
     ):
         self.live = live
         self.valid = valid
@@ -154,17 +161,17 @@ class Storms:
         # Below 0 where there is no CB
         cover = np.maximum(np.maximum.reduce([field.values for field in covers]), 0)
         self._cover = ScalarField(runs[-1], grid, cover)
-        self._labels: dict[int, list] = {}
+        self._labels: dict[int, list[tuple[float, float, int]]] = {}
         self._lock = threading.Lock()
         levels = np.round(np.maximum.reduce(tops) / 1000) * 10
         self._levels = ScalarField(runs[-1], grid, levels)
         self._peaks = _peaks(grid, cover, levels)
 
-    def sample(self, lats, lons):
+    def sample(self, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
         """Cover, 0 to 1, at every lat, as rows, and lon, as columns"""
         return self._cover.sample(lats, lons)
 
-    def at(self, lats, lons):
+    def at(self, lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(cover, top as a flight level) at each (lat, lon) pair"""
         return self._cover.nearest(lats, lons), self._levels.nearest(lats, lons)
 
@@ -192,7 +199,9 @@ class Storms:
         return labels
 
 
-def _peaks(grid: Grid, cover, levels):
+def _peaks(
+    grid: Grid, cover: np.ndarray, levels: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(lats, lons, flight levels) of the highest top in each block of the grid
     with CB, the one with most cover among equals, highest first"""
     j, i = np.nonzero(cover >= CB_FROM)
@@ -227,13 +236,13 @@ class Turbulence:
         values = sum(weight / TURB_STEPS * field.values.astype(np.float32) for weight, field in fields)
         return ScalarField(first.run, first.grid, values)
 
-    def load(self, altitudes):
+    def load(self, altitudes: Iterable[float]):
         """Decode the levels nearest the altitudes, for at(); slow"""
         for altitude in {self.altitude(a) for a in altitudes}:
             for _, levels in self._parts:
                 levels.field(altitude)
 
-    def at(self, lats, lons, altitude_ft: float):
+    def at(self, lats: np.ndarray, lons: np.ndarray, altitude_ft: float) -> np.ndarray | None:
         """Values at each (lat, lon) pair from the level nearest the altitude,
         None unless it is loaded"""
         nearest = self.altitude(altitude_ft)
@@ -402,7 +411,7 @@ class LiveForecast(LiveGfs):
             (m.template, m.category, m.parameter, m.level_type): m for m in read_messages(path)
         }
 
-        def field(*key) -> ScalarField:
+        def field(*key: int) -> ScalarField:
             if key not in messages:
                 raise ValueError(f"{key} missing in {os.path.basename(path)}")
             return ScalarField.decode(messages[key])
@@ -437,7 +446,9 @@ class LiveForecast(LiveGfs):
         )
 
 
-def estimated_cb(rate, base, top):
+def estimated_cb(
+    rate: np.ndarray, base: np.ndarray, top: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     """(cover, top in feet) of CB from the average convective precipitation,
     kg/m²/s, and the convective cloud's base and top, Pa, NaN without any; both
     0 where there is no CB"""

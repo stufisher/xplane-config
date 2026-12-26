@@ -4,10 +4,15 @@ on the route before the arrival"""
 
 from dataclasses import dataclass
 import os
+from typing import TYPE_CHECKING
 
 from .geo import nm, true_bearing
 from .units import M_TO_FT, MS_TO_KT
 from ..touchdown.drefs import BANK_DREF, HEADING_DREF, ONGROUND_DREF, PITCH_DREF
+from .types import DrefLookup, LatLon
+
+if TYPE_CHECKING:
+    from .fms import Waypoint
 
 LAT_DREF = "sim/flightmodel/position/latitude,5"
 LON_DREF = "sim/flightmodel/position/longitude,5"
@@ -67,7 +72,7 @@ class Location:
     on_ground: bool = False
 
     @classmethod
-    def from_sim(cls, value) -> "Location":
+    def from_sim(cls, value: DrefLookup) -> "Location":
         """From the subscribed datarefs, read with value(key)"""
         return cls(
             latitude=value(LAT_DREF),
@@ -83,7 +88,7 @@ class Location:
         )
 
     @classmethod
-    def current(cls, value, waypoints, offline: bool) -> "Location":
+    def current(cls, value: DrefLookup, waypoints: "list[Waypoint]", offline: bool) -> "Location":
         """From the sim's datarefs, read with value(key), or offline the mock
         on waypoints, the current plan's"""
         if not offline:
@@ -129,15 +134,13 @@ def mode():
     return value if value in (GATE, DESCENT) else GATE
 
 
-def _toward(a, b, fraction):
+def _toward(a: LatLon, b: LatLon, fraction: float) -> LatLon:
     """Point that fraction of the way from a to b; linear is close enough
     over one leg"""
     return (a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction)
 
 
-def position(
-    points: list[tuple[float, float]], departure_ft: float = 0, arrival_ft: float = 0
-) -> Position:
+def position(points: list[LatLon], departure_ft: float = 0, arrival_ft: float = 0) -> Position:
     """The mock aircraft on a route of (lat, lon) points, at the departure's
     elevation on the ground or on a 3° profile above the arrival's"""
     if not points:
@@ -168,7 +171,7 @@ def position(
     )
 
 
-def on_ground(value, offline: bool) -> bool:
+def on_ground(value: DrefLookup, offline: bool) -> bool:
     """Any wheel on the ground; offline, as PLAN_OFFLINE_AT places it"""
     if offline:
         return mode() == GATE

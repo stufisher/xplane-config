@@ -80,7 +80,7 @@ def signed(value: int, bits: int) -> int:
     return -(value & (sign - 1)) if value & sign else value
 
 
-def unpack_bits(data: bytes, starts, widths):
+def unpack_bits(data: bytes, starts: np.ndarray, widths: np.ndarray | int) -> np.ndarray:
     """Unsigned values from the bit each starts at and its width, up to 32"""
     # Eight bytes from the one each value starts in, as one number
     padded = np.frombuffer(data + bytes(8), dtype=np.uint8)
@@ -266,7 +266,7 @@ def unpack_jpeg2000(section5: bytes, section7: bytes, npoints: int):
     return (reference + packed * 2.0**binary_scale) / 10.0**decimal_scale
 
 
-def cubic_weights(f):
+def cubic_weights(f: np.ndarray) -> np.ndarray:
     """Catmull-Rom weights, (4, n), of the points at -1, 0, 1 and 2 for
     fractions f between the middle two"""
     return np.stack([
@@ -280,7 +280,7 @@ def cubic_weights(f):
 class ScalarField:
     """One field over the whole globe"""
 
-    def __init__(self, run: datetime, grid: Grid, values):
+    def __init__(self, run: datetime, grid: Grid, values: np.ndarray):
         self.run = run
         self.grid = grid
         # (nj, ni)
@@ -302,7 +302,7 @@ class ScalarField:
             message.run, grid, np.array(values, dtype=np.float32).reshape(grid.nj, grid.ni)
         )
 
-    def nearest(self, lats, lons):
+    def nearest(self, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
         """Values at the grid point nearest each (lat, lon) pair"""
         g = self.grid
         y = (g.lat1 - lats) / g.dj if g.south else (lats - g.lat1) / g.dj
@@ -310,7 +310,7 @@ class ScalarField:
         i = np.rint((lons - g.lon1) % 360 / g.di).astype(int) % g.ni
         return self.values[j, i]
 
-    def sample(self, lats, lons):
+    def sample(self, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
         """Values at every lat, as rows, and lon, as columns: smooth through
         the grid points, and never beyond the four around each position"""
         g = self.grid
@@ -403,7 +403,7 @@ class WindField:
         fy = min(max(y - j0, 0.0), 1.0)
         fx = x - math.floor(x)
 
-        def blend(values):
+        def blend(values: np.ndarray) -> float:
             top = values[j0, i0] * (1 - fx) + values[j0, i1] * fx
             bottom = values[j0 + 1, i0] * (1 - fx) + values[j0 + 1, i1] * fx
             return float(top * (1 - fy) + bottom * fy)

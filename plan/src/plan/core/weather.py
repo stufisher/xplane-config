@@ -11,7 +11,7 @@ import math
 import os
 import re
 import time
-from typing import Callable
+from typing import Callable, Sequence
 
 import httpx
 from metar import Metar
@@ -29,9 +29,12 @@ MAX_METAR_AGE = timedelta(minutes=90)
 LIVE_METAR_URL = "https://aviationweather.gov/data/cache/metars.cache.csv.gz"
 LIVE_REFRESH_S = 300
 
+# (direction, degrees true, None when variable; speed, kt)
+Wind = tuple[float | None, float]
 
-def sorted_listing_by_creation_time(directory):
-    def get_creation_time(item):
+
+def sorted_listing_by_creation_time(directory: str) -> list[str]:
+    def get_creation_time(item: str) -> float:
         item_path = os.path.join(directory, item)
         return os.path.getmtime(item_path)
 
@@ -40,7 +43,7 @@ def sorted_listing_by_creation_time(directory):
     return sorted_items
 
 
-def get_lines_iterator(filename, n=3):
+def get_lines_iterator(filename: str, n: int = 3):
     with open(filename) as fp:
         for line in fp:
             yield [line] + list(islice(fp, n - 1))
@@ -53,7 +56,7 @@ def parse_metar(report: str, month: int | None, year: int | None) -> Metar.Metar
 
 
 class Weather:
-    def __init__(self, path=None):
+    def __init__(self, path: str | None = None):
         self._path = path if path is not None else XPlanePaths().real_weather
         self._weather_cache = {}
         # UTC time in the name of the METAR file in use
@@ -267,7 +270,7 @@ class WeatherSource:
         return live.storms if live else self._sim_forecast.storms(now)
 
 
-def is_wet(metar) -> bool:
+def is_wet(metar: Metar.Metar | None) -> bool:
     """True when the METAR reports precipitation at the field"""
     if not metar:
         return False
@@ -277,7 +280,7 @@ def is_wet(metar) -> bool:
     return False
 
 
-def wet_reason(metar) -> str:
+def wet_reason(metar: Metar.Metar | None) -> str:
     """The METAR's precipitation that makes the runway wet, e.g. "-RA"; ""
     when there is none"""
     if not metar:
@@ -295,7 +298,7 @@ ICING_OAT_C = 10
 ICING_VISIBILITY_M = 1600
 
 
-def icing_reason(metar) -> str:
+def icing_reason(metar: Metar.Metar | None) -> str:
     """Why the METAR suggests icing conditions on the ground, e.g. "OAT 3°C,
     BR"; "" when it doesn't or lacks the temperature"""
     if not metar or not metar.temp:
@@ -316,7 +319,7 @@ def icing_reason(metar) -> str:
     return f"OAT {oat:.0f}°C, " + ", ".join(dict.fromkeys(moisture))
 
 
-def metar_wind(metar):
+def metar_wind(metar: Metar.Metar | None) -> Wind | None:
     """(direction or None when variable, speed kt), None without a METAR"""
     if not metar or not metar.wind_speed:
         return None
@@ -324,14 +327,14 @@ def metar_wind(metar):
     return direction, metar.wind_speed.value("KT")
 
 
-def metar_qnh(metar):
+def metar_qnh(metar: Metar.Metar | None) -> float | None:
     """QNH, hPa, None without one; A (inHg) reports are converted"""
     if not metar or not metar.press:
         return None
     return metar.press.value("MB")
 
 
-def metar_temp(metar):
+def metar_temp(metar: Metar.Metar | None) -> float | None:
     """Temperature, °C, None without one"""
     if not metar or not metar.temp:
         return None
@@ -366,7 +369,7 @@ HAZARD_ICONS = {
 }
 
 
-def wind_components(wind, heading_true) -> tuple[float, float]:
+def wind_components(wind: Wind | None, heading_true: float) -> tuple[float, float]:
     """(headwind, crosswind) in kt, negative for a tailwind and from the left,
     of a METAR's (direction or None, speed) wind on a true heading, as METAR
     directions are true; zeros when calm or variable"""
@@ -377,7 +380,7 @@ def wind_components(wind, heading_true) -> tuple[float, float]:
     return speed * math.cos(relative), speed * math.sin(relative)
 
 
-def crosswind(wind_dir, wind_kt, runway_headings):
+def crosswind(wind_dir: float | None, wind_kt: float, runway_headings: Sequence[float]) -> float:
     """Smallest crosswind over the runways' true headings; variable wind
     counts in full"""
     if not runway_headings:
@@ -390,7 +393,7 @@ def crosswind(wind_dir, wind_kt, runway_headings):
     )
 
 
-def challenge(metar, runway_headings) -> Challenge:
+def challenge(metar: Metar.Metar | None, runway_headings: Sequence[float]) -> Challenge:
     """How hard the METAR makes an arrival on the best aligned of the runways,
     by their true headings.
 

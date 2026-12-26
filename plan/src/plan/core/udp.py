@@ -3,6 +3,7 @@ import logging
 import random
 import struct
 import time
+from typing import Callable
 
 from .apt import APT
 
@@ -18,10 +19,10 @@ STALE_S = 5
 
 
 class _Protocol(asyncio.DatagramProtocol):
-    def __init__(self, on_packet: callable):
+    def __init__(self, on_packet: Callable[[bytes], None]):
         self._on_packet = on_packet
 
-    def datagram_received(self, data, addr):
+    def datagram_received(self, data: bytes, addr: tuple[str, int]):
         self._on_packet(data)
 
 
@@ -33,8 +34,8 @@ class UDP:
         self,
         apt: APT,
         host: str = "localhost",
-        on_drefs_changed: callable = None,
-        on_offline: callable = None,
+        on_drefs_changed: Callable[[dict[str, float]], None] | None = None,
+        on_offline: Callable[[], None] | None = None,
     ):
         self._apt = apt
         self._address = (host, XPLANE_UDP_PORT)
@@ -67,7 +68,7 @@ class UDP:
         self._drefs = sorted(drefs)
         self._dref_cache = {key: None for key in self._drefs}
 
-    def get_dref_value(self, dref: str):
+    def get_dref_value(self, dref: str | list[str]):
         if isinstance(dref, list):
             return [self._dref_cache.get(d) for d in dref]
         return self._dref_cache.get(dref)
@@ -141,7 +142,7 @@ class UDP:
 
         self.send(msg)
 
-    async def move_aircraft_to_gate(self, icao_code: str, gate_name: str = None):
+    async def move_aircraft_to_gate(self, icao_code: str, gate_name: str | None = None):
         await self._ensure_transport()
         logger.info(
             f"Finding airport info for {icao_code} {gate_name if gate_name else 'and selecting random gate'}"

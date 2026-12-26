@@ -1,11 +1,12 @@
 import asyncio
 from datetime import date, datetime, time, timedelta, timezone
 import logging
+from typing import Callable
 
 from nicegui import background_tasks
 
 from .apt import APT
-from .fms import FMS, Waypoint, airport_position
+from .fms import FMS, FMSPlan, Waypoint, airport_position
 from . import location
 from .location import Location
 from .rest import REST
@@ -19,8 +20,8 @@ from ..ground.services import GroundServices
 from ..takeoff.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
 from ..touchdown import drefs as touchdown_drefs
 from ..touchdown import replay_drefs
-from ..touchdown.replay import LandingRecorder
-from ..touchdown.touchdown import TouchdownMonitor
+from ..touchdown.replay import LandingRecorder, LandingRecording
+from ..touchdown.touchdown import Touchdown, TouchdownMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -54,15 +55,15 @@ class Plan:
     def __init__(
         self,
         apt: APT,
-        update_time: callable = None,
-        update_location: callable = None,
+        update_time: Callable[[], None] | None = None,
+        update_location: Callable[[], None] | None = None,
         paths: XPlanePaths = XPlanePaths(),
         host: str = "localhost",
         rest_drefs: bool = False,
         is_offline: bool = False,
-        on_touchdown: callable = None,
+        on_touchdown: Callable[[Touchdown, float | None], None] | None = None,
         rest_port: int = 8086,
-        on_landing_recorded: callable = None,
+        on_landing_recorded: Callable[[LandingRecording], None] | None = None,
     ):
         self._fms = FMS(apt, paths)
         # MCDU input and display always go through REST
@@ -104,7 +105,7 @@ class Plan:
         self.landing_recorder = LandingRecorder()
         self._on_landing_recorded = on_landing_recorded
 
-    def on_drefs_changed(self, drefs: dict[str, any]):
+    def on_drefs_changed(self, drefs: dict[str, float]):
         for dref in drefs:
             if dref == TIME_DREF:
                 if self._update_time:
@@ -186,7 +187,7 @@ class Plan:
         """Make a local flight from runway (RW27) at icao the current plan"""
         self._plan = await self._fms.local_plan(icao, runway)
 
-    async def with_fields(self, base, **fields):
+    async def with_fields(self, base: FMSPlan, **fields: str | None) -> FMSPlan:
         """A copy of base, the current plan or a copy of it, with other
         departure or arrival fields and their procedures; the current plan and
         its file stay as they are"""
@@ -251,7 +252,12 @@ class Plan:
         return self.weather.forecast(self._plan.ADEP)
 
     async def mcdu_init(
-        self, cost=10, flt_number="A123", cruise_alt=350, plan=None, alternate=None
+        self,
+        cost: int | str = 10,
+        flt_number: str = "A123",
+        cruise_alt: int | str = 350,
+        plan: FMSPlan | None = None,
+        alternate: str | None = None,
     ):
         """Fill INIT and the flight plan's procedures; plan, when given, is a
         copy of the current plan with another departure or arrival, and
@@ -405,7 +411,13 @@ class Plan:
         return True
 
     async def calc_takeoff(
-        self, icao, runway, to_flaps="1", runway_condition=0, packs=True, anti_ice=False
+        self,
+        icao: str,
+        runway: str,
+        to_flaps: str = "1",
+        runway_condition: int = 0,
+        packs: bool = True,
+        anti_ice: bool = False,
     ) -> FlexVSpeeds | None:
         """Takeoff speeds, flex and trim for runway (RW27 or 27) at icao, kept
         as self.takeoff; None, logged, without the weight, CG, weather or
@@ -428,13 +440,18 @@ class Plan:
         self.takeoff = flex_vspeeds
         return flex_vspeeds
 
-    async def takeoff_runway(self, icao, runway) -> FlexVSpeeds | None:
+    async def takeoff_runway(self, icao: str, runway: str) -> FlexVSpeeds | None:
         """The runway (RW27 or 27) and its wind for the takeoff drawing when
         the speeds can't be calculated"""
         return await self._to.runway_only(icao, runway.replace("RW", ""))
 
     async def mcdu_perf(
-        self, to_flaps="1", runway_condition=0, packs=True, anti_ice=False, plan=None
+        self,
+        to_flaps: str = "1",
+        runway_condition: int = 0,
+        packs: bool = True,
+        anti_ice: bool = False,
+        plan: FMSPlan | None = None,
     ):
         """Calculate the takeoff for plan's departure runway, the current
         plan's when not given, and write it into the MCDU PERF page"""
