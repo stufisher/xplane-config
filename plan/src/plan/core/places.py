@@ -1,7 +1,7 @@
 import csv
-from dataclasses import dataclass
 import logging
 import os
+from dataclasses import dataclass
 from typing import Optional
 
 import httpx

@@ -4,15 +4,20 @@ airport's dot for its local flights, shows those flights' tracks."""
 
 import math
 from dataclasses import dataclass
-from typing import Callable, Iterable
+from typing import Callable
+from typing import Iterable
 
-from nicegui import events, run, ui
+from nicegui import events
+from nicegui import run
+from nicegui import ui
 from nicegui.elements.leaflet.leaflet_layer import Layer
 
 from ..core.types import LatLon
 from ..map.route_map import remove_layers
 from ..ui.style import ECAM_CYAN
-from .store import Flight, FlightStore, TrackPoint
+from .store import Flight
+from .store import FlightStore
+from .store import TrackPoint
 
 # ICAOs -> ICAO: (lat, lon), as Generator.positions gives them
 Positions = Callable[[Iterable[str]], dict[str, LatLon]]
@@ -46,11 +51,21 @@ class RouteLine:
     path: list[tuple[float, float]]
 
 
-def great_circle(start: tuple[float, float], end: tuple[float, float]) -> list[tuple[float, float]]:
+def great_circle(
+    start: tuple[float, float], end: tuple[float, float]
+) -> list[tuple[float, float]]:
     """Points along the great circle from start to end, (lat, lon) in degrees"""
     lat1, lon1, lat2, lon2 = map(math.radians, (*start, *end))
-    a = (math.cos(lat1) * math.cos(lon1), math.cos(lat1) * math.sin(lon1), math.sin(lat1))
-    b = (math.cos(lat2) * math.cos(lon2), math.cos(lat2) * math.sin(lon2), math.sin(lat2))
+    a = (
+        math.cos(lat1) * math.cos(lon1),
+        math.cos(lat1) * math.sin(lon1),
+        math.sin(lat1),
+    )
+    b = (
+        math.cos(lat2) * math.cos(lon2),
+        math.cos(lat2) * math.sin(lon2),
+        math.sin(lat2),
+    )
     angle = math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b)))))
     steps = max(1, math.ceil(math.degrees(angle) / ARC_STEP_DEG))
     points = []
@@ -59,7 +74,10 @@ def great_circle(start: tuple[float, float], end: tuple[float, float]) -> list[t
         if angle < 1e-9:
             v = a
         else:
-            wa, wb = math.sin((1 - f) * angle) / math.sin(angle), math.sin(f * angle) / math.sin(angle)
+            wa, wb = (
+                math.sin((1 - f) * angle) / math.sin(angle),
+                math.sin(f * angle) / math.sin(angle),
+            )
             v = tuple(wa * x + wb * y for x, y in zip(a, b))
         lat = math.degrees(math.atan2(v[2], math.hypot(v[0], v[1])))
         lon = math.degrees(math.atan2(v[1], v[0]))
@@ -81,14 +99,20 @@ def route_lines(store: FlightStore, positions: Positions) -> list[RouteLine]:
         if r.dep not in known or r.dest not in known:
             continue
         start, end = known[r.dep], known[r.dest]
-        lines.append(RouteLine(r.dep, r.dest, r.flights, start, end, great_circle(start, end)))
+        lines.append(
+            RouteLine(r.dep, r.dest, r.flights, start, end, great_circle(start, end))
+        )
     # Busiest drawn last, on top
     return sorted(lines, key=lambda line: line.flights)
 
 
-def route_tracks(store: FlightStore, dep: str, dest: str) -> list[tuple[Flight, list[TrackPoint]]]:
+def route_tracks(
+    store: FlightStore, dep: str, dest: str
+) -> list[tuple[Flight, list[TrackPoint]]]:
     """Each flight on the route with its track, newest first"""
-    return [(flight, store.track(flight.id)) for flight in store.route_flights(dep, dest)]
+    return [
+        (flight, store.track(flight.id)) for flight in store.route_flights(dep, dest)
+    ]
 
 
 def _mix(low: float, high: float, t: float):
@@ -130,18 +154,22 @@ class OverviewMap:
         self._name = name
         self._lines: list[RouteLine] = []
         # (route, its flights with their tracks) while one route is shown
-        self._shown: tuple[RouteLine, list[tuple[Flight, list[TrackPoint]]]] | None = None
+        self._shown: tuple[RouteLine, list[tuple[Flight, list[TrackPoint]]]] | None = (
+            None
+        )
         # Called with the route shown, (dep, where its flights landed), or
         # None for all of them
         self.on_route = None
         self._layers = []
         with ui.row().classes("w-full items-center no-wrap gap-2"):
             self._title = ui.label().classes("text-subtitle2 flex-1")
-            self._back = ui.button("All routes", icon="arrow_back", on_click=self.show_routes).props(
-                "flat dense no-caps"
-            )
-        self.leaflet = ui.leaflet(center=(30, 0), zoom=2).classes("w-full").style(
-            "height: 45vh; min-height: 300px"
+            self._back = ui.button(
+                "All routes", icon="arrow_back", on_click=self.show_routes
+            ).props("flat dense no-caps")
+        self.leaflet = (
+            ui.leaflet(center=(30, 0), zoom=2)
+            .classes("w-full")
+            .style("height: 45vh; min-height: 300px")
         )
         # Layer clicks come back as page-wide events: a route's index, or a
         # track's flight id
@@ -189,7 +217,11 @@ class OverviewMap:
         self._back.set_visibility(self._shown is not None)
         if self._shown:
             line, tracks = self._shown
-            route = f"{line.dep} local" if line.dep == line.dest else f"{line.dep} → {line.dest}"
+            route = (
+                f"{line.dep} local"
+                if line.dep == line.dest
+                else f"{line.dep} → {line.dest}"
+            )
             self._title.set_text(f"{route} · {_flights(line.flights)}")
         else:
             self._title.set_text("Routes flown · click one for its flights")
@@ -199,7 +231,9 @@ class OverviewMap:
         if points:
             lats, lons = zip(*points)
             self.leaflet.run_map_method(
-                "fitBounds", [[min(lats), min(lons)], [max(lats), max(lons)]], {"padding": [20, 20]}
+                "fitBounds",
+                [[min(lats), min(lons)], [max(lats), max(lons)]],
+                {"padding": [20, 20]},
             )
 
     def _on_click(self, layer: Layer, event: str, value: int):
@@ -208,8 +242,14 @@ class OverviewMap:
     def _draw_routes(self) -> list[LatLon]:
         """Route lines and airport dots; returns the airports' positions"""
         # Flights back to where they started, by airport, with their route's index
-        local = {line.dep: (i, line.flights) for i, line in enumerate(self._lines) if line.dep == line.dest}
-        busiest = max((line.flights for line in self._lines if line.dep != line.dest), default=1)
+        local = {
+            line.dep: (i, line.flights)
+            for i, line in enumerate(self._lines)
+            if line.dep == line.dest
+        }
+        busiest = max(
+            (line.flights for line in self._lines if line.dep != line.dest), default=1
+        )
         for i, line in enumerate(self._lines):
             if line.dep == line.dest:
                 continue
@@ -217,19 +257,33 @@ class OverviewMap:
             # The halo is the wider target, so it takes the tooltip and clicks
             halo = self.leaflet.generic_layer(
                 name="polyline",
-                args=[line.path, {
-                    "color": ECAM_CYAN, "weight": _mix(*HALO_WEIGHT, t), "opacity": _mix(*HALO_OPACITY, t),
-                    "lineCap": "round",
-                }],
+                args=[
+                    line.path,
+                    {
+                        "color": ECAM_CYAN,
+                        "weight": _mix(*HALO_WEIGHT, t),
+                        "opacity": _mix(*HALO_OPACITY, t),
+                        "lineCap": "round",
+                    },
+                ],
             )
-            halo.run_method("bindTooltip", f"{line.dep} → {line.dest} · {_flights(line.flights)}", {"sticky": True})
+            halo.run_method(
+                "bindTooltip",
+                f"{line.dep} → {line.dest} · {_flights(line.flights)}",
+                {"sticky": True},
+            )
             self._on_click(halo, self._route_event, i)
             core = self.leaflet.generic_layer(
                 name="polyline",
-                args=[line.path, {
-                    "color": _colour(t), "weight": CORE_WEIGHT, "opacity": _mix(*CORE_OPACITY, t),
-                    "interactive": False,
-                }],
+                args=[
+                    line.path,
+                    {
+                        "color": _colour(t),
+                        "weight": CORE_WEIGHT,
+                        "opacity": _mix(*CORE_OPACITY, t),
+                        "interactive": False,
+                    },
+                ],
             )
             self._layers += [halo, core]
         airports = {}
@@ -239,7 +293,15 @@ class OverviewMap:
         for icao, latlng in airports.items():
             dot = self.leaflet.generic_layer(
                 name="circleMarker",
-                args=[latlng, {"radius": 3, "color": AIRPORT_COLOUR, "weight": 1, "fillOpacity": 1}],
+                args=[
+                    latlng,
+                    {
+                        "radius": 3,
+                        "color": AIRPORT_COLOUR,
+                        "weight": 1,
+                        "fillOpacity": 1,
+                    },
+                ],
             )
             label = self._name(icao)
             if icao in local:
@@ -260,25 +322,38 @@ class OverviewMap:
             latlngs = [(p.lat, p.lon) for p in track]
             line_layer = self.leaflet.generic_layer(
                 name="polyline",
-                args=[latlngs, {
-                    "color": TRACK_COLOURS[n % len(TRACK_COLOURS)], "weight": TRACK_WEIGHT, "interactive": False,
-                }],
+                args=[
+                    latlngs,
+                    {
+                        "color": TRACK_COLOURS[n % len(TRACK_COLOURS)],
+                        "weight": TRACK_WEIGHT,
+                        "interactive": False,
+                    },
+                ],
             )
             # An invisible wider line, easier to hover and click than the track
             target = self.leaflet.generic_layer(
-                name="polyline", args=[latlngs, {"weight": TRACK_TARGET_WEIGHT, "opacity": 0}],
+                name="polyline",
+                args=[latlngs, {"weight": TRACK_TARGET_WEIGHT, "opacity": 0}],
             )
             label = " · ".join(filter(None, [flight.date, flight.flight_no]))
             if flight.diverted_to and flight.diverted_to != flight.arr:
                 label += f" · diverted from {flight.arr}"
-            target.run_method("bindTooltip", f"{label or f'Flight {flight.id}'} · click to open", {"sticky": True})
+            target.run_method(
+                "bindTooltip",
+                f"{label or f'Flight {flight.id}'} · click to open",
+                {"sticky": True},
+            )
             self._on_click(target, self._flight_event, flight.id)
             self._layers += [line_layer, target]
             points += latlngs
         if not points:
-            self._layers.append(self.leaflet.generic_layer(
-                name="polyline", args=[line.path, {"color": ECAM_CYAN, "dashArray": "6 6"}],
-            ))
+            self._layers.append(
+                self.leaflet.generic_layer(
+                    name="polyline",
+                    args=[line.path, {"color": ECAM_CYAN, "dashArray": "6 6"}],
+                )
+            )
             points = line.path
         return points
 

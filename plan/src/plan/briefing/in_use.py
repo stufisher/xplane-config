@@ -5,7 +5,9 @@ from ..core.fms import FMSPlan
 from ..core.plan import Plan
 from ..core.types import MetarLookup
 from ..core.weather import metar_wind
-from ..planner.generate import DepartureChange, Generator, RunwayChange
+from ..planner.generate import DepartureChange
+from ..planner.generate import Generator
+from ..planner.generate import RunwayChange
 from ..route.divert import DivertTarget
 from ..ui.text import route_fields
 
@@ -89,5 +91,9 @@ class RouteInUse:
         """DepartureChange the departure wind now favours, None when the
         departure runway suits it"""
         return self._generator.departure_change(
-            plan.ADEP, plan.DEPRWY, plan.SID, plan.SIDTRANS, metar_wind(self._metar(plan.ADEP))
+            plan.ADEP,
+            plan.DEPRWY,
+            plan.SID,
+            plan.SIDTRANS,
+            metar_wind(self._metar(plan.ADEP)),
         )

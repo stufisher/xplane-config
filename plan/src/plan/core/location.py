@@ -2,14 +2,20 @@
 mock placed by PLAN_OFFLINE_AT: gate (default) at the departure, or descent
 on the route before the arrival"""
 
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .geo import nm, true_bearing
-from .units import M_TO_FT, MS_TO_KT
-from ..touchdown.drefs import BANK_DREF, HEADING_DREF, ONGROUND_DREF, PITCH_DREF
-from .types import DrefLookup, LatLon
+from ..touchdown.drefs import BANK_DREF
+from ..touchdown.drefs import HEADING_DREF
+from ..touchdown.drefs import ONGROUND_DREF
+from ..touchdown.drefs import PITCH_DREF
+from .geo import nm
+from .geo import true_bearing
+from .types import DrefLookup
+from .types import LatLon
+from .units import M_TO_FT
+from .units import MS_TO_KT
 
 if TYPE_CHECKING:
     from .fms import Waypoint
@@ -88,7 +94,9 @@ class Location:
         )
 
     @classmethod
-    def current(cls, value: DrefLookup, waypoints: "list[Waypoint]", offline: bool) -> "Location":
+    def current(
+        cls, value: DrefLookup, waypoints: "list[Waypoint]", offline: bool
+    ) -> "Location":
         """From the sim's datarefs, read with value(key), or offline the mock
         on waypoints, the current plan's"""
         if not offline:
@@ -140,7 +148,9 @@ def _toward(a: LatLon, b: LatLon, fraction: float) -> LatLon:
     return (a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction)
 
 
-def position(points: list[LatLon], departure_ft: float = 0, arrival_ft: float = 0) -> Position:
+def position(
+    points: list[LatLon], departure_ft: float = 0, arrival_ft: float = 0
+) -> Position:
     """The mock aircraft on a route of (lat, lon) points, at the departure's
     elevation on the ground or on a 3° profile above the arrival's"""
     if not points:
@@ -157,7 +167,11 @@ def position(points: list[LatLon], departure_ft: float = 0, arrival_ft: float = 
         if leg >= remaining:
             spot = _toward(end, start, remaining / leg)
             return Position(
-                *spot, true_bearing(start, end), arrival_ft + DESCENT_FT, DESCENT_KT, False
+                *spot,
+                true_bearing(start, end),
+                arrival_ft + DESCENT_FT,
+                DESCENT_KT,
+                False,
             )
         remaining -= leg
     # Route shorter than DESCENT_NM: start of the route, scaled height

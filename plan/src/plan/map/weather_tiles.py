@@ -1,16 +1,24 @@
 """Transparent map tiles of the forecast weather."""
 
-from dataclasses import dataclass
-from datetime import datetime
 import io
 import math
-from typing import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Iterable
+from typing import Sequence
 
-from fastapi import Response
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from fastapi import Response
+from PIL import Image
+from PIL import ImageDraw
+from PIL import ImageFont
 
-from ..core.forecast import CB_FROM, MODERATE_TURB, SEVERE_TURB, Forecast, Storms, Turbulence
+from ..core.forecast import CB_FROM
+from ..core.forecast import MODERATE_TURB
+from ..core.forecast import SEVERE_TURB
+from ..core.forecast import Forecast
+from ..core.forecast import Storms
+from ..core.forecast import Turbulence
 from ..core.grib import Winds
 from ..core.units import MS_TO_KT
 
@@ -122,9 +130,13 @@ class WindMap:
         self.version = f"wind_{winds.version}_FL{level:03d}"
         self._u, self._v = winds.level(level * 100)
 
-    def sample(self, lats: np.ndarray, lons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def sample(
+        self, lats: np.ndarray, lons: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
         """(u, v) in kt at every lat, as rows, and lon, as columns"""
-        return self._u.sample(lats, lons) * MS_TO_KT, self._v.sample(lats, lons) * MS_TO_KT
+        return self._u.sample(lats, lons) * MS_TO_KT, self._v.sample(
+            lats, lons
+        ) * MS_TO_KT
 
     def draw(self, z: int, x: int, y: int) -> Image.Image:
         image = coloured(np.hypot(*self.sample(*tile_positions(z, x, y))), WIND_COLOURS)
@@ -175,7 +187,9 @@ class CloudMap:
 WeatherMap = PrecipMap | WindMap | TurbulenceMap | CloudMap
 
 
-def tile_positions(z: int, x: int, y: int, margin: int = 0, size: int = TILE_SIZE * SCALE):
+def tile_positions(
+    z: int, x: int, y: int, margin: int = 0, size: int = TILE_SIZE * SCALE
+):
     """(lats of size rows, lons of size columns) evenly across a Web Mercator
     tile, by default its image pixels, with margin more on every side"""
     pixels = (np.arange(-margin, size + margin) + 0.5) / size
@@ -186,7 +200,9 @@ def tile_positions(z: int, x: int, y: int, margin: int = 0, size: int = TILE_SIZ
 
 def coloured(values: np.ndarray, colours: Colours) -> Image.Image:
     """Image of the values in the colour of the highest limit each reaches"""
-    table = np.array([(0, 0, 0, 0)] + [colour for _, *colour in colours], dtype=np.uint8)
+    table = np.array(
+        [(0, 0, 0, 0)] + [colour for _, *colour in colours], dtype=np.uint8
+    )
     return Image.fromarray(table[np.digitize(values, [limit for limit, *_ in colours])])
 
 
@@ -211,7 +227,10 @@ def draw_storms(image: Image.Image, storms: Storms, z: int, x: int, y: int):
         return
     areas = np.array(coloured(cover[m:-m, m:-m], CB_COLOURS))
     enclosed = (
-        inside[: -2 * m, m:-m] & inside[2 * m :, m:-m] & inside[m:-m, : -2 * m] & inside[m:-m, 2 * m :]
+        inside[: -2 * m, m:-m]
+        & inside[2 * m :, m:-m]
+        & inside[m:-m, : -2 * m]
+        & inside[m:-m, 2 * m :]
     )
     here = inside[m:-m, m:-m]
     areas[here & ~enclosed] = CB_OUTLINE
@@ -224,7 +243,9 @@ def draw_tops(image: Image.Image, storms: Storms, z: int, x: int, y: int):
     world = TILE_SIZE * 2**z
     reach_x, reach_y = LABEL_REACH
     for lat, lon, level in storms.labels(z):
-        down = (1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * world - y * TILE_SIZE
+        down = (
+            1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi
+        ) / 2 * world - y * TILE_SIZE
         if not -reach_y < down < TILE_SIZE + reach_y:
             continue
         # From the tile's left edge, whichever way round the world is nearer
@@ -280,13 +301,20 @@ def draw_barbs(image: Image.Image, wind: WindMap, z: int, x: int, y: int):
             east, north = u[row, column], v[row, column]
             speed = math.hypot(east, north)
             if speed < 2.5:
-                circle = [(right - 3) * pixel, (down - 3) * pixel, (right + 3) * pixel, (down + 3) * pixel]
+                circle = [
+                    (right - 3) * pixel,
+                    (down - 3) * pixel,
+                    (right + 3) * pixel,
+                    (down + 3) * pixel,
+                ]
                 draw.ellipse(circle, outline=255, width=pixel)
                 continue
             angle = math.atan2(-east, -north)
             cos, sin = math.cos(angle), math.sin(angle)
 
-            def place(points: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+            def place(
+                points: Iterable[tuple[float, float]],
+            ) -> list[tuple[float, float]]:
                 return [
                     (
                         (right + a * side * cos - b * sin) * pixel,
@@ -332,7 +360,11 @@ class WeatherTiles:
 
     def tile(self, version: str, z: int, x: int, y: int) -> Response:
         weather = self._maps.get(version)
-        if weather is None or not 0 <= z <= MAX_ZOOM or not (0 <= x < 2**z and 0 <= y < 2**z):
+        if (
+            weather is None
+            or not 0 <= z <= MAX_ZOOM
+            or not (0 <= x < 2**z and 0 <= y < 2**z)
+        ):
             return Response(status_code=404)
         png = io.BytesIO()
         weather.draw(z, x, y).save(png, "PNG", compress_level=3)

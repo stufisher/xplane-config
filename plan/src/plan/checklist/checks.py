@@ -1,19 +1,30 @@
 from dataclasses import dataclass
-from typing import Callable, Sequence
+from typing import Callable
+from typing import Sequence
 
 from metar.Metar import Metar
 
-from ..core.cifp import Leg, with_transition
-from ..core.fms import FMSPlan, Procedure
-from ..core.location import ALTITUDE_DREF, HEADING_DREF, LAT_DREF, LON_DREF
+from ..core.cifp import Leg
+from ..core.cifp import with_transition
+from ..core.fms import FMSPlan
+from ..core.fms import Procedure
+from ..core.location import ALTITUDE_DREF
+from ..core.location import HEADING_DREF
+from ..core.location import LAT_DREF
+from ..core.location import LON_DREF
 from ..core.plan import Plan
 from ..core.types import ArrivalLookup
-from ..core.weather import icing_reason, metar_qnh, metar_temp
-from ..fuel.drefs import AFT_CARGO_SUB, FWD_CARGO_SUB, PAX_SUB
+from ..core.weather import icing_reason
+from ..core.weather import metar_qnh
+from ..core.weather import metar_temp
 from ..fuel.dialog import FUEL_TOLERANCE_KG
+from ..fuel.drefs import AFT_CARGO_SUB
+from ..fuel.drefs import FWD_CARGO_SUB
+from ..fuel.drefs import PAX_SUB
 from ..fuel.model import FuelPlan
 from ..planner.generate import Generator
-from ..planner.generate_view import PlannedLanding, planned_landing
+from ..planner.generate_view import PlannedLanding
+from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
 from ..takeoff.to import FlexVSpeeds
 from ..touchdown.drefs import ONGROUND_DREF
@@ -181,7 +192,11 @@ def check_landing_flaps(conf: str, lever: float | None) -> Check:
     """The flap lever against the landing CONF: 3 with the GPWS LDG FLAP 3
     switch on, else FULL"""
     landing_lever = 3 if conf == "3" else 4
-    sim_part = "lever -" if lever is None else f"lever {'FULL' if int(lever) == 4 else int(lever)}"
+    sim_part = (
+        "lever -"
+        if lever is None
+        else f"lever {'FULL' if int(lever) == 4 else int(lever)}"
+    )
     text = f"Landing CONF {conf} (LDG FLAP 3 {'on' if conf == '3' else 'off'}) · {sim_part}"
     if lever is None:
         return Check(text, None)
@@ -200,7 +215,9 @@ def check_initial_alt(sid: Procedure | None, fcu_ft: float | None) -> Check:
     kind, where, ft = initial
     if kind == "@":
         text = f"{sid.name} {where} {ft}ft · {fcu_part}"
-        return Check(text, None if fcu_ft is None else abs(fcu_ft - ft) <= ALT_TOLERANCE_FT)
+        return Check(
+            text, None if fcu_ft is None else abs(fcu_ft - ft) <= ALT_TOLERANCE_FT
+        )
     text = f"{sid.name} {where} at or above {ft}ft · {fcu_part}"
     return Check(text, None if fcu_ft is None else fcu_ft >= ft)
 
@@ -246,7 +263,11 @@ def approach_flaps(
     if lever is None:
         return Check(f"Flaps - · {ias_part}", None)
     label, kt = (
-        ("Green dot", green_dot) if lever == 0 else ("S speed", s) if lever == 1 else ("F speed", f)
+        ("Green dot", green_dot)
+        if lever == 0
+        else ("S speed", s)
+        if lever == 1
+        else ("F speed", f)
     )
     flaps = "FULL" if lever == 4 else str(lever)
     if not kt:
@@ -264,7 +285,9 @@ def check_qnh(
     if std:
         baro_part = "EFIS STD"
     else:
-        baro_part = "EFIS -" if baro_inhg is None else f"EFIS {baro_inhg * INHG_TO_HPA:.0f}"
+        baro_part = (
+            "EFIS -" if baro_inhg is None else f"EFIS {baro_inhg * INHG_TO_HPA:.0f}"
+        )
     if metar is None:
         return Check(f"No METAR · {baro_part}", None)
     if qnh is None:
@@ -275,10 +298,14 @@ def check_qnh(
     if baro_inhg is None or std is None:
         return Check(text, None)
     # Compared as shown, in whole hPa
-    return Check(text, abs(round(baro_inhg * INHG_TO_HPA) - round(qnh)) <= QNH_TOLERANCE_HPA)
+    return Check(
+        text, abs(round(baro_inhg * INHG_TO_HPA) - round(qnh)) <= QNH_TOLERANCE_HPA
+    )
 
 
-def takeoff_speeds(takeoff: FlexVSpeeds | None, sent: FlexVSpeeds | None, name: str) -> Check:
+def takeoff_speeds(
+    takeoff: FlexVSpeeds | None, sent: FlexVSpeeds | None, name: str
+) -> Check:
     """The takeoff calc's speeds. "speeds" shows them all against the calc last
     sent to the MCDU, as what the MCDU holds isn't read back; "vr" shows only
     VR, for reference"""
@@ -301,7 +328,9 @@ def takeoff_speeds(takeoff: FlexVSpeeds | None, sent: FlexVSpeeds | None, name: 
     return Check(f"{text} · sent to MCDU", True)
 
 
-def check_departure(runway: str | None, sid: str | None, on_runway: str | None) -> Check:
+def check_departure(
+    runway: str | None, sid: str | None, on_runway: str | None
+) -> Check:
     """The planned departure runway and SID, against the runway the aircraft
     is lined up on; grey until it's on one"""
     if not runway:
@@ -339,7 +368,9 @@ def lined_up_runway(plan: Plan, generator: Generator | None) -> str | None:
     return found[0].name if found else None
 
 
-def airport_here(plan: Plan, generator: Generator | None) -> tuple[str, str | None] | None:
+def airport_here(
+    plan: Plan, generator: Generator | None
+) -> tuple[str, str | None] | None:
     """(ICAO, runway 27L or None) of the airport nearest the aircraft on the
     ground and the runway there it is on and heading along; None in the air
     or until the sim sends its position"""
@@ -380,7 +411,10 @@ def thrust_detent(lever: float | None, detents: dict[str, float | None]) -> str 
     until the sim sends it"""
     if lever is None:
         return None
-    positions = {**{name: r for name, r in detents.items() if r is not None}, "TOGA": 1.0}
+    positions = {
+        **{name: r for name, r in detents.items() if r is not None},
+        "TOGA": 1.0,
+    }
     name, ratio = min(positions.items(), key=lambda p: abs(p[1] - lever))
     return name if abs(ratio - lever) <= DETENT_TOLERANCE else f"{lever:.2f}"
 
@@ -412,7 +446,9 @@ def sim_autobrake(plan: Plan) -> str | None:
     values = {mode: plan.dref_value(d) for mode, d in AUTOBRAKE_DREFS.items()}
     if any(v is None for v in values.values()):
         return None
-    return next((mode for mode in reversed(AUTOBRAKE_ORDER[1:]) if values[mode] >= 1), "")
+    return next(
+        (mode for mode in reversed(AUTOBRAKE_ORDER[1:]) if values[mode] >= 1), ""
+    )
 
 
 def check_autobrake(planned: PlannedLanding | None, sim: str | None) -> Check:
@@ -426,7 +462,9 @@ def check_autobrake(planned: PlannedLanding | None, sim: str | None) -> Check:
     if not brake.mode:
         text = f"Planned SHORT: {brake.needed_ft:,.0f}ft needed of {length:,}ft · {sim_part}"
         return Check(text, False, alert=True)
-    text = f"Planned {brake.mode} ({brake.needed_ft:,.0f}ft of {length:,}ft) · {sim_part}"
+    text = (
+        f"Planned {brake.mode} ({brake.needed_ft:,.0f}ft of {length:,}ft) · {sim_part}"
+    )
     if sim is None:
         return Check(text, None)
     if sim == brake.mode:
@@ -500,7 +538,9 @@ def eng_anti_ice(plan: Plan) -> bool | None:
     return all(values)
 
 
-def plan_needs(name: str, plan: Plan, arrival: ArrivalLookup | None = None) -> bool | None:
+def plan_needs(
+    name: str, plan: Plan, arrival: ArrivalLookup | None = None
+) -> bool | None:
     """Whether the plan needs an item with a "plan" when condition, None
     when unknown; arrival gives the arrival in use"""
     if name == "ls_approach":
@@ -539,7 +579,9 @@ def plan_check(
         )
     if name == "trim":
         takeoff = plan.takeoff
-        return check_trim(takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF))
+        return check_trim(
+            takeoff.trim if takeoff else None, plan.dref_value(PITCH_TRIM_DREF)
+        )
     if name == "departure":
         route = in_use()
         return check_departure(
@@ -560,13 +602,16 @@ def plan_check(
     if name == "arrival":
         return arrival_text(in_use())
     if name == "landing_flaps":
-        return check_landing_flaps(plan.landing_conf, flap_detent(plan.dref_value(FLAP_LEVER_DREF)))
+        return check_landing_flaps(
+            plan.landing_conf, flap_detent(plan.dref_value(FLAP_LEVER_DREF))
+        )
     if name in ("speeds", "vr"):
         return takeoff_speeds(plan.takeoff, plan.takeoff_sent, name)
     if name == "flaps":
         takeoff = plan.takeoff
         return check_flaps(
-            takeoff.flaps if takeoff else None, flap_detent(plan.dref_value(FLAP_LEVER_DREF))
+            takeoff.flaps if takeoff else None,
+            flap_detent(plan.dref_value(FLAP_LEVER_DREF)),
         )
     if name == "initial_alt":
         route = in_use()
@@ -574,7 +619,11 @@ def plan_check(
         return check_initial_alt(sid, plan.dref_value(FCU_ALT_DREF))
     if name in ("departure_qnh", "arrival_qnh"):
         route = in_use() if name == "arrival_qnh" else plan.current
-        icao = None if not route else (route.ADEP if name == "departure_qnh" else route.ADES)
+        icao = (
+            None
+            if not route
+            else (route.ADEP if name == "departure_qnh" else route.ADES)
+        )
         metar = plan.weather.metar(icao) if icao else None
         std = plan.dref_value(BARO_STD_DREF)
         return check_qnh(
@@ -584,7 +633,9 @@ def plan_check(
             std_ok=name == "arrival_qnh",
         )
     if name == "autobrake":
-        return check_autobrake(arrival_landing(plan, generator, in_use()), sim_autobrake(plan))
+        return check_autobrake(
+            arrival_landing(plan, generator, in_use()), sim_autobrake(plan)
+        )
     if name == "approach_flaps":
         return approach_flaps(
             flap_detent(plan.dref_value(FLAP_LEVER_DREF)),
@@ -600,7 +651,11 @@ def plan_check(
         )
     if name in ("departure_icing", "arrival_icing"):
         route = in_use() if name == "arrival_icing" else plan.current
-        icao = None if not route else (route.ADEP if name == "departure_icing" else route.ADES)
+        icao = (
+            None
+            if not route
+            else (route.ADEP if name == "departure_icing" else route.ADES)
+        )
         metar = plan.weather.metar(icao) if icao else None
         return check_anti_ice(metar, eng_anti_ice(plan))
     return None

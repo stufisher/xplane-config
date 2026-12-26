@@ -1,16 +1,24 @@
-from dataclasses import dataclass, field, fields, replace
 import io
 import logging
 import mmap
 import os
 import re
-from typing import Iterator, Optional
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import fields
+from dataclasses import replace
+from typing import Iterator
+from typing import Optional
 
 from airports.airport_data import get_airport_by_icao
 from nicegui import run
 
 from .apt import APT
-from .cifp import PROCEDURE_KINDS, Leg, leg_from_row, read_rows, runway_from_row
+from .cifp import PROCEDURE_KINDS
+from .cifp import Leg
+from .cifp import leg_from_row
+from .cifp import read_rows
+from .cifp import runway_from_row
 from .places import Places
 from .types import AirportRecord
 from .units import M_TO_FT
@@ -199,7 +207,11 @@ PLAN_KEYS = {field.name for field in fields(FMSPlan)}
 
 
 def find_rows(
-    path: str, ident: bytes, ident_column: int, min_columns: int, columns: tuple[int, ...]
+    path: str,
+    ident: bytes,
+    ident_column: int,
+    min_columns: int,
+    columns: tuple[int, ...],
 ) -> list[list[str]]:
     """Return the chosen columns of every row holding ident in ident_column.
 
@@ -207,9 +219,10 @@ def find_rows(
     than decoded line by line.
     """
     rows = []
-    with open(path, "rb") as dat_file, mmap.mmap(
-        dat_file.fileno(), 0, access=mmap.ACCESS_READ
-    ) as dat:
+    with (
+        open(path, "rb") as dat_file,
+        mmap.mmap(dat_file.fileno(), 0, access=mmap.ACCESS_READ) as dat,
+    ):
         pos = dat.find(ident)
         while pos != -1:
             line_start = dat.rfind(b"\n", 0, pos) + 1
@@ -548,7 +561,9 @@ def latlon_to_fms(lat: float, lon: float) -> str:
 
 
 class FMS:
-    def __init__(self, apt: APT, paths: XPlanePaths = XPlanePaths(), places: Places | None = None):
+    def __init__(
+        self, apt: APT, paths: XPlanePaths = XPlanePaths(), places: Places | None = None
+    ):
         self._apt = apt
         self._places = places or Places()
         self._cifp = CIFP(paths)
@@ -652,7 +667,9 @@ class FMS:
         if fields.keys() & {"DEPRWY", "SID", "SIDTRANS"}:
             reset.update(sid_proc=None, DEPRWY_LENGTH=None)
         if fields.keys() & {"DESRWY", "STAR", "STARTRANS", "APP", "APPTRANS"}:
-            reset.update(star_proc=None, app_proc=None, visual_threshold=None, DESRWY_LENGTH=None)
+            reset.update(
+                star_proc=None, app_proc=None, visual_threshold=None, DESRWY_LENGTH=None
+            )
         variant = replace(plan, **fields, **reset)
         await variant.load_procedures(self._cifp, self._apt)
         return variant

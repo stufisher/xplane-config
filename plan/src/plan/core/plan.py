@@ -1,27 +1,39 @@
 import asyncio
-from datetime import date, datetime, time, timedelta, timezone
 import logging
+from datetime import date
+from datetime import datetime
+from datetime import time
+from datetime import timedelta
+from datetime import timezone
 from typing import Callable
 
 from nicegui import background_tasks
 
-from .apt import APT
-from .fms import FMS, FMSPlan, Waypoint, airport_position
+from ..fuel import drefs as fuel_drefs
+from ..fuel.loading import Loading
+from ..ground import drefs as ground_drefs
+from ..ground.services import GroundServices
+from ..takeoff.to import CG_DREF
+from ..takeoff.to import WEIGHT_DREF
+from ..takeoff.to import FlexVSpeeds
+from ..takeoff.to import TOCalculator
+from ..touchdown import drefs as touchdown_drefs
+from ..touchdown import replay_drefs
+from ..touchdown.replay import LandingRecorder
+from ..touchdown.replay import LandingRecording
+from ..touchdown.touchdown import Touchdown
+from ..touchdown.touchdown import TouchdownMonitor
 from . import location
+from .apt import APT
+from .fms import FMS
+from .fms import FMSPlan
+from .fms import Waypoint
+from .fms import airport_position
 from .location import Location
 from .rest import REST
 from .udp import UDP
 from .weather import WeatherSource
 from .xplane import XPlanePaths
-from ..fuel import drefs as fuel_drefs
-from ..fuel.loading import Loading
-from ..ground import drefs as ground_drefs
-from ..ground.services import GroundServices
-from ..takeoff.to import CG_DREF, WEIGHT_DREF, FlexVSpeeds, TOCalculator
-from ..touchdown import drefs as touchdown_drefs
-from ..touchdown import replay_drefs
-from ..touchdown.replay import LandingRecorder, LandingRecording
-from ..touchdown.touchdown import Touchdown, TouchdownMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +60,6 @@ SUBSCRIPTIONS = [
     GREEN_DOT_DREF,
     FLAP_LEVER_DREF,
 ]
-
 
 
 class Plan:
@@ -116,7 +127,9 @@ class Plan:
                     self._update_location()
         if touchdown_drefs.TRIGGERS.intersection(drefs):
             self._check_touchdown()
-        if touchdown_drefs.TRIGGERS.intersection(drefs) or replay_drefs.TRIGGERS.intersection(drefs):
+        if touchdown_drefs.TRIGGERS.intersection(
+            drefs
+        ) or replay_drefs.TRIGGERS.intersection(drefs):
             self._record_landing()
         self.loading.on_drefs_changed(drefs)
 
@@ -154,22 +167,27 @@ class Plan:
         magnetic variation"""
         value = self._drefs.get_dref_value
         wind = value(touchdown_drefs.WIND_DIR_DREF)
-        psi, mag_psi = value(touchdown_drefs.HEADING_DREF), value(location.MAG_HEADING_DREF)
+        psi, mag_psi = (
+            value(touchdown_drefs.HEADING_DREF),
+            value(location.MAG_HEADING_DREF),
+        )
         if None in (wind, psi, mag_psi):
             return None
         return (wind + psi - mag_psi) % 360
 
     async def _init(self):
         await self._rest._init()
-        self._drefs.set_subscribed_drefs(self._merged(
-            SUBSCRIPTIONS
-            + location.SUBSCRIPTIONS
-            + fuel_drefs.SUBSCRIPTIONS
-            + ground_drefs.SUBSCRIPTIONS
-            + touchdown_drefs.SUBSCRIPTIONS
-            + replay_drefs.SUBSCRIPTIONS
-            + self._extra_drefs
-        ))
+        self._drefs.set_subscribed_drefs(
+            self._merged(
+                SUBSCRIPTIONS
+                + location.SUBSCRIPTIONS
+                + fuel_drefs.SUBSCRIPTIONS
+                + ground_drefs.SUBSCRIPTIONS
+                + touchdown_drefs.SUBSCRIPTIONS
+                + replay_drefs.SUBSCRIPTIONS
+                + self._extra_drefs
+            )
+        )
         background_tasks.create(self._drefs.socket_client())
 
     def _merged(self, keys: list[str]) -> list[str]:
@@ -301,7 +319,7 @@ class Plan:
         logger.info(f"MCDU: Setting departure runway {dep_runway}")
         row_id = await self._rest.find_row_in_display(dep_runway)
         if row_id is not None:
-            await self._rest.press_button(f"{row_id+1}L")
+            await self._rest.press_button(f"{row_id + 1}L")
         else:
             logger.warning(f"Could not set departure runway `{dep_runway}`")
 
@@ -311,15 +329,12 @@ class Plan:
         logger.info(f"MCDU: Setting departure SID {sid}")
         row_id = await self._rest.find_row_in_display(sid)
         if row_id is not None:
-            await self._rest.press_button(f"{row_id+1}L")
+            await self._rest.press_button(f"{row_id + 1}L")
         else:
             logger.warning(f"Could not set departure SID `{sid}`")
 
         # The first TRANS entry, at 2R, is NO TRANS
-        if not (
-            plan.SIDTRANS
-            and await self._select_transition(plan.SIDTRANS, "SID")
-        ):
+        if not (plan.SIDTRANS and await self._select_transition(plan.SIDTRANS, "SID")):
             await self._rest.press_button("2R")
         await self._rest.press_button("6R")
 
@@ -340,7 +355,7 @@ class Plan:
                 app = prefixes[app[0]] + app[1:]
             row_id = await self._rest.find_row_in_display(app)
             if row_id is not None:
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
             else:
                 # Try dashed variant
                 if (
@@ -350,7 +365,7 @@ class Plan:
                     logger.info(f"MCDU: Trying dashed variant of APP `{app}`")
                     row_id = await self._rest.find_row_in_display(app, direction="DOWN")
                     if row_id is not None:
-                        await self._rest.press_button(f"{row_id+1}L")
+                        await self._rest.press_button(f"{row_id + 1}L")
                     else:
                         logger.warning(f"Could not set departure APP `{app}`")
                 else:
@@ -362,7 +377,7 @@ class Plan:
                 logger.info(f"MCDU: Setting arrival STAR {star}")
                 row_id = await self._rest.find_row_in_display(star)
                 if row_id is not None:
-                    await self._rest.press_button(f"{row_id+1}L")
+                    await self._rest.press_button(f"{row_id + 1}L")
                 else:
                     logger.warning(f"Could not set departure STAR `{star}`")
             else:
@@ -372,11 +387,11 @@ class Plan:
         elif des_runway:
             logger.info(f"MCDU: No procedures, setting dest runway {des_runway}")
             if row_id is not None:
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
             # Set no STAR
             row_id = await self._rest.find_row_in_display("NO STAR")
             if row_id is not None:
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
 
         else:
             logger.warning("MCDU: No Desintation")
@@ -395,7 +410,7 @@ class Plan:
             if manual_id is None:
                 logger.info("MCDU: Removing discontinuity")
                 await self._rest.press_button("CLR")
-                await self._rest.press_button(f"{row_id+1}L")
+                await self._rest.press_button(f"{row_id + 1}L")
                 await self._rest.press_button("6R")
             else:
                 logger.info("Not removing discontinuity, part of manual")
@@ -407,7 +422,7 @@ class Plan:
         if row_id is None:
             logger.warning(f"Could not set {kind} transition `{transition}`")
             return False
-        await self._rest.press_button(f"{row_id+1}R")
+        await self._rest.press_button(f"{row_id + 1}R")
         return True
 
     async def calc_takeoff(

@@ -2,9 +2,11 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ..core.location import GROUNDSPEED_DREF
-from ..core.units import M_TO_FT, MS_TO_KT
+from ..core.units import M_TO_FT
+from ..core.units import MS_TO_KT
 from ..ground.drefs import PUSHBACK_SUB
-from ..touchdown.drefs import AGL_DREF, ONGROUND_DREF
+from ..touchdown.drefs import AGL_DREF
+from ..touchdown.drefs import ONGROUND_DREF
 
 # Flight phases in order, the checklists' phase: values
 PHASES = [
@@ -126,7 +128,11 @@ def sim_phase(current: str, s: Sample) -> str:
     elif landed_or_landing:
         if s.groundspeed_kt >= ROLL_KT:
             target = "landing"
-        elif now >= _index("after_landing") and s.park_brake and s.groundspeed_kt < STOPPED_KT:
+        elif (
+            now >= _index("after_landing")
+            and s.park_brake
+            and s.groundspeed_kt < STOPPED_KT
+        ):
             target = "parking"
         else:
             target = "after_landing"

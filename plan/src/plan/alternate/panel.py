@@ -1,18 +1,21 @@
 import time
 from typing import Callable
 
-from nicegui import run, ui
+from nicegui import run
+from nicegui import ui
 
 from ..core.fms import Waypoint
 from ..core.grib import Winds
 from ..core.plan import Plan
 from ..core.types import MetarLookup
 from ..fuel.model import alternate_fl
-from ..planner.enroute import enroute_wind, route_points
+from ..planner.enroute import enroute_wind
+from ..planner.enroute import route_points
 from ..planner.generate import Generator
 from ..route.divert import Divert
 from ..ui.style import OVERRIDE_COLOUR
-from .model import Alternate, alternates
+from .model import Alternate
+from .model import alternates
 
 # The alternates are found again this often, for weather changes, s
 ALTERNATES_REFRESH_S = 300
@@ -51,9 +54,7 @@ class AlternatePanel:
     def build(self):
         # A click picks another alternate
         self._line = (
-            ui.label("-")
-            .classes("cursor-pointer underline")
-            .on("click", self.show)
+            ui.label("-").classes("cursor-pointer underline").on("click", self.show)
         )
         with self._line:
             self._tip = ui.tooltip("").style(
@@ -87,8 +88,16 @@ class AlternatePanel:
             return 0.0
         altitude = alternate_fl(altn.distance_nm) * 100
         path = [
-            Waypoint(1, self._plan.current.ADES, dest["latitude"], dest["longitude"], altitude=altitude),
-            Waypoint(1, altn.icao, there["latitude"], there["longitude"], altitude=altitude),
+            Waypoint(
+                1,
+                self._plan.current.ADES,
+                dest["latitude"],
+                dest["longitude"],
+                altitude=altitude,
+            ),
+            Waypoint(
+                1, altn.icao, there["latitude"], there["longitude"], altitude=altitude
+            ),
         ]
         wind = enroute_wind(route_points(path, step=5), winds)
         return wind.component if wind else 0.0
@@ -164,11 +173,14 @@ class AlternatePanel:
             dialog.close()
             changed()
 
-        with ui.dialog() as dialog, ui.card().classes("text-sm").style("min-width: 420px"):
+        with (
+            ui.dialog() as dialog,
+            ui.card().classes("text-sm").style("min-width: 420px"),
+        ):
             ui.label(f"Alternate for {plan.ADES}").classes("text-h6")
-            choice = ui.select(options, value=current.icao if current else None).classes(
-                "w-full"
-            )
+            choice = ui.select(
+                options, value=current.icao if current else None
+            ).classes("w-full")
             ui.label(
                 "Airline airports 20 nm or more away, with a runway that stops the "
                 "aircraft at MLW in their weather"

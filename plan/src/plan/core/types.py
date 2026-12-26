@@ -1,6 +1,8 @@
 """Shapes shared across the app, named so that signatures say what they hold"""
 
-from typing import TYPE_CHECKING, Callable, TypedDict
+from typing import TYPE_CHECKING
+from typing import Callable
+from typing import TypedDict
 
 from metar.Metar import Metar
 

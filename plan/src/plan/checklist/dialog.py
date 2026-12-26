@@ -1,15 +1,26 @@
 from typing import Callable
 
-from nicegui import app, ui
+from nicegui import app
+from nicegui import ui
 
 from ..core.plan import Plan
 from ..core.types import ArrivalLookup
 from ..fuel.model import FuelPlan
 from ..planner.generate import Generator
-from ..ui.style import ECAM_CYAN, NOTE_COLOUR
-from . import checks, phase
-from .checks import Check, lined_up_runway, plan_check, plan_needs
-from .model import AuditItem, ChecklistState, Item, dref_key, load, subscriptions
+from ..ui.style import ECAM_CYAN
+from ..ui.style import NOTE_COLOUR
+from . import checks
+from . import phase
+from .checks import Check
+from .checks import lined_up_runway
+from .checks import plan_check
+from .checks import plan_needs
+from .model import AuditItem
+from .model import ChecklistState
+from .model import Item
+from .model import dref_key
+from .model import load
+from .model import subscriptions
 
 TICKED = "#4caf50"
 # Where the docked choice is kept between page loads
@@ -54,7 +65,9 @@ class ChecklistDialog:
         self._arrival = arrival
         self._state = ChecklistState(load())
         plan.add_subscriptions(
-            subscriptions(self._state.checklists) + checks.SUBSCRIPTIONS + phase.SUBSCRIPTIONS
+            subscriptions(self._state.checklists)
+            + checks.SUBSCRIPTIONS
+            + phase.SUBSCRIPTIONS
         )
         # The open popup, so the button doesn't stack a second one, and the
         # shown checklist's redraw
@@ -84,7 +97,9 @@ class ChecklistDialog:
         return self._plan.dref_value(dref_key(dref))
 
     def _check(self, name: str | None):
-        return plan_check(name, self._plan, self._generator, self._fuel_plan, self._arrival)
+        return plan_check(
+            name, self._plan, self._generator, self._fuel_plan, self._arrival
+        )
 
     def _plan_ok(self, item: Item) -> bool | None:
         """Whether the item's plan value matches the sim, None when unknown"""
@@ -104,7 +119,9 @@ class ChecklistDialog:
             current = phase.sim_phase(current, sample)
         # On a departure runway before the takeoff roll is line-up, finished
         # taxi checklist or not
-        if current in phase.LINEUP_FROM and lined_up_runway(self._plan, self._generator):
+        if current in phase.LINEUP_FROM and lined_up_runway(
+            self._plan, self._generator
+        ):
             current = "lineup"
         # Past each phase whose checklists are done or skipped
         while current in phase.DONE_BY_CHECKLIST and all(
@@ -117,7 +134,9 @@ class ChecklistDialog:
             # The lists of the phases moved past are sensed once more, as the
             # sim can jump several phases, like loading the app in cruise, and
             # what's still set then, like the radar, ticks
-            passed = phase.PHASES[phase.PHASES.index(state.phase) : phase.PHASES.index(current)]
+            passed = phase.PHASES[
+                phase.PHASES.index(state.phase) : phase.PHASES.index(current)
+            ]
             sensed |= {c for p in passed for c in state.of_phase(p)}
             # One phase on, an unfinished list on screen stays until it's done;
             # a jump of several phases, like loading the app mid-flight, turns
@@ -241,7 +260,9 @@ class ChecklistDialog:
             redraw, update_checks = self._build(docked=False)
         # Value turns False however it closes: the close button, the checklist
         # button, or the browser
-        dialog.on_value_change(lambda e: None if e.value else self._popup_closed(dialog))
+        dialog.on_value_change(
+            lambda e: None if e.value else self._popup_closed(dialog)
+        )
         self._dialog = dialog
         self._redraw = redraw
         self.update()
@@ -278,7 +299,9 @@ class ChecklistDialog:
             )
             previous.set_enabled(state.selected > 0)
             following.set_enabled(state.selected < len(checklists) - 1)
-            progress.set_value(state.done(state.selected) / len(checklists[state.selected].items))
+            progress.set_value(
+                state.done(state.selected) / len(checklists[state.selected].items)
+            )
             phases.refresh()
             items.refresh()
             update_checks()
@@ -356,16 +379,26 @@ class ChecklistDialog:
                 kind += " flash"
             with (
                 ui.row()
-                .classes(f"w-full items-center no-wrap gap-3 cursor-pointer py-2 px-1 {kind}")
+                .classes(
+                    f"w-full items-center no-wrap gap-3 cursor-pointer py-2 px-1 {kind}"
+                )
                 .on("click", lambda _, i=i: toggle(index, i))
             ):
-                icon = "check_box" if ticked else "remove" if skipped else "check_box_outline_blank"
+                icon = (
+                    "check_box"
+                    if ticked
+                    else "remove"
+                    if skipped
+                    else "check_box_outline_blank"
+                )
                 ui.icon(icon)
                 with ui.column().classes("gap-0 grow"):
                     with ui.row().classes("w-full no-wrap gap-0"):
                         ui.label(item.item).classes("font-bold")
                         ui.element("div").classes("leader")
-                        ui.label("NOT REQUIRED" if skipped else item.result).classes("result")
+                        ui.label("NOT REQUIRED" if skipped else item.result).classes(
+                            "result"
+                        )
                         if sensed:
                             ui.icon("sensors", size="xs").classes(
                                 "self-center q-ml-xs"
@@ -393,7 +426,9 @@ class ChecklistDialog:
             ).props("flat dense color=grey-5").tooltip(
                 "Undock into a popup" if docked else "Dock under the map"
             )
-            ui.button(icon="close", on_click=self.close).props("flat dense color=grey-5")
+            ui.button(icon="close", on_click=self.close).props(
+                "flat dense color=grey-5"
+            )
         with ui.column().classes("w-full gap-0"):
             phases()
         # Previous and next step through the checklists in flight order;
@@ -402,11 +437,15 @@ class ChecklistDialog:
             previous = ui.button(
                 icon="chevron_left", on_click=lambda: go(state.selected - 1)
             ).props("flat dense color=grey-5")
-            picker = ui.select(
-                {index: page_label(index) for index in range(len(checklists))},
-                value=state.selected,
-                on_change=lambda e: go(e.value),
-            ).props("dense outlined").classes("grow")
+            picker = (
+                ui.select(
+                    {index: page_label(index) for index in range(len(checklists))},
+                    value=state.selected,
+                    on_change=lambda e: go(e.value),
+                )
+                .props("dense outlined")
+                .classes("grow")
+            )
             following = ui.button(
                 icon="chevron_right", on_click=lambda: go(state.selected + 1)
             ).props("flat dense color=grey-5")
@@ -415,8 +454,10 @@ class ChecklistDialog:
             show_value=False,
             size="3px",
         ).props("color=green track-color=grey-9 instant-feedback")
-        with ui.column().classes("w-full gap-0 no-wrap").style(
-            "flex: 1 1 0; min-height: 0; overflow-y: auto"
+        with (
+            ui.column()
+            .classes("w-full gap-0 no-wrap")
+            .style("flex: 1 1 0; min-height: 0; overflow-y: auto")
         ):
             items()
         ui.timer(1, lambda: (self.update(), update_checks()))

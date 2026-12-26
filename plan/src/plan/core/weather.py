@@ -1,23 +1,29 @@
 import csv
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from functools import lru_cache
 import gzip
 import io
-from itertools import islice
 import logging
 import math
 import os
 import re
 import time
-from typing import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime
+from datetime import timedelta
+from datetime import timezone
+from functools import lru_cache
+from itertools import islice
+from typing import Callable
+from typing import Sequence
 
 import httpx
 from metar import Metar
 
-from .forecast import LiveFields, LiveForecast, SimForecast
-from .grib import LiveWinds, Winds
+from .forecast import LiveFields
+from .forecast import LiveForecast
+from .forecast import SimForecast
+from .grib import LiveWinds
+from .grib import Winds
 from .xplane import XPlanePaths
 
 logger = logging.getLogger(__name__)
@@ -109,7 +115,11 @@ class Weather:
             # Some stations send reports with missing groups the parser rejects
             logger.debug(f"Could not parse weather for {airport}")
             return None
-        if self._file_time and metar.time and self._file_time - metar.time > MAX_METAR_AGE:
+        if (
+            self._file_time
+            and metar.time
+            and self._file_time - metar.time > MAX_METAR_AGE
+        ):
             logger.debug(f"Ignoring {airport} report from {metar.time:%d %H:%M}Z")
             return None
         return metar
@@ -182,7 +192,6 @@ class LiveWeather:
 
 # Precipitation that leaves a runway wet or worse
 WET_PRECIP = ("RA", "DZ", "SN", "SG", "PL", "GR", "GS", "UP")
-
 
 
 class WeatherSource:
@@ -311,7 +320,9 @@ def icing_reason(metar: Metar.Metar | None) -> str:
         if descriptor == "VC":
             continue
         if precip or obscuration in ("FG", "BR"):
-            moisture.append(f"{intensity or ''}{descriptor or ''}{precip or ''}{obscuration or ''}")
+            moisture.append(
+                f"{intensity or ''}{descriptor or ''}{precip or ''}{obscuration or ''}"
+            )
     if metar.vis and metar.vis.value("M") < ICING_VISIBILITY_M:
         moisture.append(f"visibility {metar.vis.value('M'):.0f}m")
     if not moisture:
@@ -380,7 +391,9 @@ def wind_components(wind: Wind | None, heading_true: float) -> tuple[float, floa
     return speed * math.cos(relative), speed * math.sin(relative)
 
 
-def crosswind(wind_dir: float | None, wind_kt: float, runway_headings: Sequence[float]) -> float:
+def crosswind(
+    wind_dir: float | None, wind_kt: float, runway_headings: Sequence[float]
+) -> float:
     """Smallest crosswind over the runways' true headings; variable wind
     counts in full"""
     if not runway_headings:

@@ -1,4 +1,6 @@
-from typing import TYPE_CHECKING, Callable, Awaitable
+from typing import TYPE_CHECKING
+from typing import Awaitable
+from typing import Callable
 
 from nicegui import ui
 
@@ -8,17 +10,17 @@ from ..core.plan import Plan
 from ..core.types import MetarLookup
 from ..core.weather import metar_wind
 from ..planner.generate import Generator
-from ..planner.generate_view import (
-    BRAKE_COLOURS,
-    CHANGE_COLOUR,
-    approach_colour,
-    approach_tip,
-    landing_text,
-    wind_tip,
-)
+from ..planner.generate_view import BRAKE_COLOURS
+from ..planner.generate_view import CHANGE_COLOUR
+from ..planner.generate_view import approach_colour
+from ..planner.generate_view import approach_tip
+from ..planner.generate_view import landing_text
+from ..planner.generate_view import wind_tip
 from ..route.divert import DivertTarget
-from ..ui.style import DIVERT_COLOUR, OVERRIDE_COLOUR
-from ..ui.text import arrival_fields, plan_detail
+from ..ui.style import DIVERT_COLOUR
+from ..ui.style import OVERRIDE_COLOUR
+from ..ui.text import arrival_fields
+from ..ui.text import plan_detail
 
 if TYPE_CHECKING:
     from .in_use import RouteInUse
@@ -74,21 +76,24 @@ class RouteLines:
         self._arr_changed_tip = None
 
     def build(self):
-        with ui.column().classes("flex-1 min-w-0 gap-0").style(
-            "font-size: 0.85rem;"
-        ):
+        with ui.column().classes("flex-1 min-w-0 gap-0").style("font-size: 0.85rem;"):
             # Bold marks the labels with a hover tooltip
             with ui.row().classes("w-full gap-x-1 gap-y-0"):
                 # A click opens the departure airport's chart
                 self._dep_link = (
                     ui.label("DEP")
                     .classes("cursor-pointer underline")
-                    .on("click", lambda: self._open_airport(self._in_use.arrival(), "ADEP"))
+                    .on(
+                        "click",
+                        lambda: self._open_airport(self._in_use.arrival(), "ADEP"),
+                    )
                 )
-                here = ui.button(icon="my_location", on_click=self._on_depart_here).props(
-                    "flat round dense size=xs"
+                here = ui.button(
+                    icon="my_location", on_click=self._on_depart_here
+                ).props("flat round dense size=xs")
+                here.tooltip(
+                    "Local flight from the airport and runway the aircraft is on"
                 )
-                here.tooltip("Local flight from the airport and runway the aircraft is on")
                 # Red when the wind favours another runway; a
                 # click shows the takeoff and lets another
                 # runway and SID be chosen
@@ -106,9 +111,7 @@ class RouteLines:
                 # A click opens the SID's chart
                 self._sid = ui.label("").on("click", lambda: self._on_procedure("SID"))
                 # Marks a departure changed in the takeoff popup
-                self._dep_changed = ui.label("↻").style(
-                    f"color: {OVERRIDE_COLOUR}"
-                )
+                self._dep_changed = ui.label("↻").style(f"color: {OVERRIDE_COLOUR}")
                 with self._dep_changed:
                     self._dep_changed_tip = ui.tooltip("").style(
                         "white-space: pre-line; font-size: 0.85rem"
@@ -120,7 +123,10 @@ class RouteLines:
                 self._arr_link = (
                     ui.label("ARR")
                     .classes("cursor-pointer underline")
-                    .on("click", lambda: self._open_airport(self._in_use.shown(), "ADES"))
+                    .on(
+                        "click",
+                        lambda: self._open_airport(self._in_use.shown(), "ADES"),
+                    )
                 )
                 # The STAR, a click opening its chart, or the diversion airport
                 self._arr = ui.label("").on("click", lambda: self._on_procedure("STAR"))
@@ -153,9 +159,7 @@ class RouteLines:
                     )
                 self._arr_end = ui.label("")
                 # Marks an arrival changed in the landing popup
-                self._arr_changed = ui.label("↻").style(
-                    f"color: {OVERRIDE_COLOUR}"
-                )
+                self._arr_changed = ui.label("↻").style(f"color: {OVERRIDE_COLOUR}")
                 with self._arr_changed:
                     self._arr_changed_tip = ui.tooltip("").style(
                         "white-space: pre-line; font-size: 0.85rem"
@@ -221,9 +225,7 @@ class RouteLines:
         self._arr_dot.set_visibility(True)
         self._app.set_text(f"{app} {approach.kind}" if plan.APP else approach.kind)
         self._app.style(f"color: {approach_colour(approach.tier)}")
-        self._app_tip.set_text(
-            approach_tip(self._generator, plan.ADES, wind)
-        )
+        self._app_tip.set_text(approach_tip(self._generator, plan.ADES, wind))
         self._des_rwy.set_text(des_rwy)
         self._arr_end.set_text(arr_end)
         if self._in_use.runway_change(plan):
@@ -232,7 +234,9 @@ class RouteLines:
             self._des_rwy.style("color: inherit").classes(remove="font-bold")
         self._update_brake(plan)
         planned = self._plan.current
-        changed = not self._divert_target() and arrival_fields(plan) != arrival_fields(planned)
+        changed = not self._divert_target() and arrival_fields(plan) != arrival_fields(
+            planned
+        )
         self._arr_changed.set_visibility(changed)
         if changed:
             _, (star, app, rwy, _) = plan_detail(planned)

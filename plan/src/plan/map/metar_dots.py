@@ -8,7 +8,10 @@ from fastapi import Response
 from metar.Metar import Metar
 
 from ..core.types import LatLon
-from .weather_tiles import CACHE_HEADERS, CB_COLOURS, RAIN_COLOURS, SNOW_COLOURS
+from .weather_tiles import CACHE_HEADERS
+from .weather_tiles import CB_COLOURS
+from .weather_tiles import RAIN_COLOURS
+from .weather_tiles import SNOW_COLOURS
 
 DOTS_ROUTE = "/weather/metars/{version}.json"
 
@@ -66,7 +69,12 @@ class MetarDots:
         """The address of the dots for [((lat, lon), parsed METAR)], which
         changes with them"""
         dots = [
-            [round(lat, 4), round(lon, 4), dot_kind(metar), metar.code.removeprefix("METAR ")]
+            [
+                round(lat, 4),
+                round(lon, 4),
+                dot_kind(metar),
+                metar.code.removeprefix("METAR "),
+            ]
             for (lat, lon), metar in reports
         ]
         self._body = json.dumps(dots).encode()
@@ -76,4 +84,6 @@ class MetarDots:
     def dots(self, version: str) -> Response:
         if version != self._version:
             return Response(status_code=404)
-        return Response(self._body, media_type="application/json", headers=CACHE_HEADERS)
+        return Response(
+            self._body, media_type="application/json", headers=CACHE_HEADERS
+        )

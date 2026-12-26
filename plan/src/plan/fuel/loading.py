@@ -7,10 +7,14 @@ from typing import Callable
 from ..core.feature import BaseFeature
 from ..core.rest import REST
 from ..core.udp import UDP
-from ..takeoff.to import CG_DREF, WEIGHT_DREF
+from ..takeoff.to import CG_DREF
+from ..takeoff.to import WEIGHT_DREF
 from . import drefs as fuel_drefs
 from .mac import MacLength
-from .model import Tank, layout, moved_cg, tanks_from_sim
+from .model import Tank
+from .model import layout
+from .model import moved_cg
+from .model import tanks_from_sim
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +129,9 @@ class Loading(BaseFeature):
                 return None
             xs = await self._rest.get_dataref(fuel_drefs.TANK_X_DREF)
             zs = await self._rest.get_dataref(fuel_drefs.TANK_Z_DREF)
-            self._tanks = tanks_from_sim(capacity, ratios, xs or [], int(count), zs or [])
+            self._tanks = tanks_from_sim(
+                capacity, ratios, xs or [], int(count), zs or []
+            )
             self._tanks_key = layout_key
         contents = [c or 0 for c in value(fuel_drefs.TOLISS_TANK_DREFS)]
         return self._tanks, contents
@@ -144,7 +150,9 @@ class Loading(BaseFeature):
         )
         return tuple(values)
 
-    async def set_payload(self, count: int, distrib: float, fwd: float, aft: float) -> bool:
+    async def set_payload(
+        self, count: int, distrib: float, fwd: float, aft: float
+    ) -> bool:
         """Board count passengers spread by distrib and load fwd and aft
         cargo; only on the ground"""
         if not self._on_ground():
@@ -153,7 +161,9 @@ class Loading(BaseFeature):
         await self._write_payload(count, distrib, fwd, aft)
         return True
 
-    async def _write_payload(self, count: float, distrib: float, fwd: float, aft: float):
+    async def _write_payload(
+        self, count: float, distrib: float, fwd: float, aft: float
+    ):
         """Write the payload, then have ToLiss apply it to its weight and CG"""
         for dref, value in (
             (fuel_drefs.PAX_DREF, count),
@@ -229,7 +239,9 @@ class OfflineLoading(Loading, offline=True):
     def zfwcg_mac(self) -> float:
         return OFFLINE_ZFWCG_MAC
 
-    def cg_preview(self, contents: list[float], wanted: dict[int, float]) -> float | None:
+    def cg_preview(
+        self, contents: list[float], wanted: dict[int, float]
+    ) -> float | None:
         moved = moved_cg(OFFLINE_WEIGHT_KG, 0.0, self._tanks, contents, wanted)
         return None if moved is None else OFFLINE_CG_MAC + moved[0] / OFFLINE_M_PER_PCT
 
@@ -239,7 +251,9 @@ class OfflineLoading(Loading, offline=True):
     async def payload(self) -> tuple[float, float, float, float]:
         return self._payload
 
-    async def _write_payload(self, count: float, distrib: float, fwd: float, aft: float):
+    async def _write_payload(
+        self, count: float, distrib: float, fwd: float, aft: float
+    ):
         self._payload = (count, distrib, fwd, aft)
 
     async def _write_fuel(self, contents: dict[int, float]):

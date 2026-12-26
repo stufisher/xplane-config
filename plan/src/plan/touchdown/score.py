@@ -1,9 +1,14 @@
 from html import escape
 
 from ..approach.gate import Gate
-from ..approach.view import approach_detail_html, approach_part
-from ..ui.style import BETTER_COLOUR, WORSE_COLOUR, coloured
-from .touchdown import Touchdown, compare, share_grade
+from ..approach.view import approach_detail_html
+from ..approach.view import approach_part
+from ..ui.style import BETTER_COLOUR
+from ..ui.style import WORSE_COLOUR
+from ..ui.style import coloured
+from .touchdown import Touchdown
+from .touchdown import compare
+from .touchdown import share_grade
 
 
 def _change_arrow(change: tuple[int, int] | None) -> str:
@@ -11,7 +16,9 @@ def _change_arrow(change: tuple[int, int] | None) -> str:
     if not change or not change[0]:
         return ""
     direction, quality = change
-    colour = BETTER_COLOUR if quality > 0 else WORSE_COLOUR if quality < 0 else "inherit"
+    colour = (
+        BETTER_COLOUR if quality > 0 else WORSE_COLOUR if quality < 0 else "inherit"
+    )
     return f' <span style="color: {colour}">{"▲" if direction > 0 else "▼"}</span>'
 
 
@@ -30,7 +37,10 @@ def landing_detail_html(
         "Nose lowering": lambda t: round(abs(t.nose_rate), 1),
     }
     keys = {
-        "Touchdown rate": "vs", "Peak G": "g", "Touchdown point": "point", "Centreline": "centre",
+        "Touchdown rate": "vs",
+        "Peak G": "g",
+        "Touchdown point": "point",
+        "Centreline": "centre",
         "Crab": "crab",
     }
     values = {
@@ -72,7 +82,9 @@ def landing_detail_html(
                 wind = "headwind" if touchdown.headwind > 0 else "tailwind"
                 gs += f", {abs(touchdown.headwind):.0f} kt {wind}"
             gs += ")"
-        rows.append(f"<tr><td {cell}>Groundspeed</td><td {cell}>{gs}</td><td {cell}></td></tr>")
+        rows.append(
+            f"<tr><td {cell}>Groundspeed</td><td {cell}>{gs}</td><td {cell}></td></tr>"
+        )
     score_change = changes.get("score")
     head = (
         f'<div style="font-size: 1.6em; font-weight: bold">'
@@ -109,8 +121,10 @@ def landing_html(
         return _change_arrow(changes.get(key))
 
     parts = [
-        coloured(f"<b>{touchdown.score}/100</b>", touchdown.score_grade) + arrow("score"),
-        coloured(f"{touchdown.vs_fpm:.0f} fpm {touchdown.grade}", touchdown.vs_grade) + arrow("vs"),
+        coloured(f"<b>{touchdown.score}/100</b>", touchdown.score_grade)
+        + arrow("score"),
+        coloured(f"{touchdown.vs_fpm:.0f} fpm {touchdown.grade}", touchdown.vs_grade)
+        + arrow("vs"),
         coloured(f"{touchdown.g:.2f} g", touchdown.g_grade) + arrow("g"),
     ]
     if touchdown.bounces:

@@ -69,14 +69,18 @@ def _flaps(gate: Gate) -> Check:
     position = round(gate.flap_lever * 4)
     name = FLAP_NAMES.get(position, str(position))
     expected = 3 if planned == "3" else 4
-    return Check("Flaps", f"{name} (planned {planned})", position == expected, f"flaps {name}")
+    return Check(
+        "Flaps", f"{name} (planned {planned})", position == expected, f"flaps {name}"
+    )
 
 
 def _gear(gate: Gate) -> Check:
     if gate.gear_down is None:
         return Check("Gear", "-", None)
     down = gate.gear_down and gate.gear_lever_down is not False
-    return Check("Gear", "down and locked" if down else "not down", down, "gear not down")
+    return Check(
+        "Gear", "down and locked" if down else "not down", down, "gear not down"
+    )
 
 
 def _speed(gate: Gate) -> Check:
@@ -107,7 +111,9 @@ def _bank(gate: Gate) -> Check:
 def _deviation(name: str, short: str, dots: float | None, limit: float) -> Check:
     if dots is None:
         return Check(name, "-", None)
-    return Check(name, f"{dots:+.2f} dot", abs(dots) <= limit, f"{short} {abs(dots):.2f} dot")
+    return Check(
+        name, f"{dots:+.2f} dot", abs(dots) <= limit, f"{short} {abs(dots):.2f} dot"
+    )
 
 
 def checks(gate: Gate) -> list[Check]:

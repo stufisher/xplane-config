@@ -1,14 +1,20 @@
-from typing import Awaitable, Callable
+from typing import Awaitable
+from typing import Callable
 
 from nicegui import ui
 
 from ..core.cifp import with_transition
 from ..core.fms import FMSPlan
 from ..core.plan import Plan
-from ..core.types import ArrivalLookup, MetarLookup
+from ..core.types import ArrivalLookup
+from ..core.types import MetarLookup
 from ..core.weather import metar_wind
-from ..planner.generate import Generator, RunwayChange
-from ..planner.generate_view import CHANGE_COLOUR, approach_text, planned_landing, runway_change_text
+from ..planner.generate import Generator
+from ..planner.generate import RunwayChange
+from ..planner.generate_view import CHANGE_COLOUR
+from ..planner.generate_view import approach_text
+from ..planner.generate_view import planned_landing
+from ..planner.generate_view import runway_change_text
 from ..takeoff.airframe import a20n
 from ..touchdown.touchdown import Touchdown
 from ..ui.text import arrival_fields
@@ -64,12 +70,17 @@ class LandingDialog:
 
         def approach_options(rwy: str) -> dict[str | None, str]:
             return {
-                name: approach_text(name, cls) for name, cls in runways.get(rwy, []) if name
+                name: approach_text(name, cls)
+                for name, cls in runways.get(rwy, [])
+                if name
             } or {None: "Visual"}
 
         def star_options(rwy: str) -> dict[str, str]:
             """STARs to rwy, with the planned one kept and "" for none"""
-            keys = [with_transition(n, t) for n, t in self._generator.star_choices(plan.ADES, rwy)]
+            keys = [
+                with_transition(n, t)
+                for n, t in self._generator.star_choices(plan.ADES, rwy)
+            ]
             current = with_transition(plan.STAR, plan.STARTRANS)
             if rwy == plan.DESRWY and current and current not in keys:
                 keys.insert(0, current)
@@ -97,9 +108,14 @@ class LandingDialog:
             if change:
                 ui.label(
                     runway_change_text(
-                        self._generator, plan, change, metar_wind(self._metar(plan.ADES))
+                        self._generator,
+                        plan,
+                        change,
+                        metar_wind(self._metar(plan.ADES)),
                     )
-                ).classes("text-xs").style(f"white-space: pre-line; color: {CHANGE_COLOUR}")
+                ).classes("text-xs").style(
+                    f"white-space: pre-line; color: {CHANGE_COLOUR}"
+                )
             with ui.row().classes("w-full items-center no-wrap"):
                 runway_select = ui.select(
                     {rwy: rwy for rwy in runways} or {plan.DESRWY: plan.DESRWY},
@@ -118,7 +134,11 @@ class LandingDialog:
                 )
             stars = star_options(plan.DESRWY)
             star_select = (
-                ui.select(stars, value=with_transition(plan.STAR, plan.STARTRANS), label="STAR")
+                ui.select(
+                    stars,
+                    value=with_transition(plan.STAR, plan.STARTRANS),
+                    label="STAR",
+                )
                 .props("dense")
                 .style("min-width: 180px")
             )
@@ -150,7 +170,9 @@ class LandingDialog:
                     ldg_svg.set_visibility(False)
                     return
                 ldg_flap_3 = self._plan.landing_conf == "3"
-                ldg_svg.set_content(landing_svg(planned, ldg_flap_3, self._last_touchdown()))
+                ldg_svg.set_content(
+                    landing_svg(planned, ldg_flap_3, self._last_touchdown())
+                )
                 ldg_svg.set_visibility(True)
                 ldg_missing.set_visibility(False)
 
@@ -168,7 +190,9 @@ class LandingDialog:
                 options = approach_options(change.runway)
                 approach_select.set_options(
                     options,
-                    value=change.approach if change.approach in options else next(iter(options)),
+                    value=change.approach
+                    if change.approach in options
+                    else next(iter(options)),
                 )
 
             runway_select.on_value_change(runway_picked)
@@ -186,14 +210,19 @@ class LandingDialog:
                     ui.button(
                         "Use",
                         on_click=lambda: self._use_arrival(
-                            runway_select.value, approach_select.value, star_select.value
+                            runway_select.value,
+                            approach_select.value,
+                            star_select.value,
                         ),
                     ).props("dense")
                     reset = ui.button(
-                        "Reset to plan", on_click=lambda: self._use_arrival(None, None, None)
+                        "Reset to plan",
+                        on_click=lambda: self._use_arrival(None, None, None),
                     )
                     reset.props("flat dense")
-                    reset.set_enabled(arrival_fields(plan) != arrival_fields(self._plan.current))
+                    reset.set_enabled(
+                        arrival_fields(plan) != arrival_fields(self._plan.current)
+                    )
                 ui.button("Close", on_click=self._dialog.close).props("flat dense")
             draw()
         self._dialog.open()

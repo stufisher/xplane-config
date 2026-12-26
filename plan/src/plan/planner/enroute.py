@@ -1,18 +1,27 @@
 """Weather along a plan's route: winds aloft and hazards reported nearby."""
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Sequence
 
 import numpy as np
 
-from ..core.fms import FMSPlan, Waypoint
-from ..core.forecast import CB_FROM, MODERATE_TURB, SEVERE_TURB, Storms, Turbulence
-from ..core.geo import nm, true_bearing
+from ..core.fms import FMSPlan
+from ..core.fms import Waypoint
+from ..core.forecast import CB_FROM
+from ..core.forecast import MODERATE_TURB
+from ..core.forecast import SEVERE_TURB
+from ..core.forecast import Storms
+from ..core.forecast import Turbulence
+from ..core.geo import nm
+from ..core.geo import true_bearing
 from ..core.grib import Winds
-from ..core.types import LatLon, MetarLookup
-from ..core.weather import ICON_GAP, Challenge, challenge
+from ..core.types import LatLon
+from ..core.types import MetarLookup
+from ..core.weather import ICON_GAP
+from ..core.weather import Challenge
+from ..core.weather import challenge
 from .generate import GRADIENT
 
 # Spacing of the points the route is sampled at, nm
@@ -63,7 +72,9 @@ def path_waypoints(plan: FMSPlan) -> list[SimpleNamespace]:
     des_elev = plan.waypoints[-1].altitude or 0 if plan.waypoints else 0
     along = [0.0]
     for a, b in zip(path, path[1:]):
-        along.append(along[-1] + nm((a.latitude, a.longitude), (b.latitude, b.longitude)))
+        along.append(
+            along[-1] + nm((a.latitude, a.longitude), (b.latitude, b.longitude))
+        )
     total = along[-1]
     return [
         SimpleNamespace(
@@ -73,7 +84,9 @@ def path_waypoints(plan: FMSPlan) -> list[SimpleNamespace]:
             segment=segment,
             altitude=planned.get(w.name)
             if w.name in planned
-            else min(cruise, dep_elev + d * GRADIENT, des_elev + (total - d) * GRADIENT),
+            else min(
+                cruise, dep_elev + d * GRADIENT, des_elev + (total - d) * GRADIENT
+            ),
         )
         for w, segment, d in zip(path, segments, along)
     ]
@@ -168,7 +181,11 @@ def route_wind(plan: FMSPlan, winds: Winds) -> list[RouteWindPiece]:
         ends = [(p.lat, p.lon) for p in points[1:]] + [(b.latitude, b.longitude)]
         for p, end in zip(points, ends):
             wind = winds.wind(p.lat, p.lon, p.altitude)
-            pieces.append(RouteWindPiece((p.lat, p.lon), end, tailwind(*wind, p.track), p.altitude))
+            pieces.append(
+                RouteWindPiece(
+                    (p.lat, p.lon), end, tailwind(*wind, p.track), p.altitude
+                )
+            )
     return pieces
 
 
@@ -268,7 +285,9 @@ class EnrouteStorm:
         return f"CB FL{self.level:03d}{'' if self.reached else ' below'}"
 
 
-def enroute_storms(points: list[RoutePoint], storms: Storms | None) -> list[EnrouteStorm]:
+def enroute_storms(
+    points: list[RoutePoint], storms: Storms | None
+) -> list[EnrouteStorm]:
     """Areas of forecast CB on the route, in route order"""
     if not points or not storms:
         return []
@@ -314,7 +333,9 @@ class EnrouteTurbulence:
 
     @property
     def text(self) -> str:
-        return f"{'severe' if self.severe else 'moderate'} turbulence FL{self.level:03d}"
+        return (
+            f"{'severe' if self.severe else 'moderate'} turbulence FL{self.level:03d}"
+        )
 
 
 def turbulence_altitudes(points: list[RoutePoint]) -> list[float | None]:

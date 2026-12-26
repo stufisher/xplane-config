@@ -141,7 +141,9 @@ def _speed_marks(takeoff: FlexVSpeeds, length_px: float) -> list[str]:
     35ft; an estimate, as the calculation gives only the speeds and total"""
     if not takeoff.v2 or not takeoff.requiredRunway or not takeoff.availRunway:
         return []
-    headwind, _ = wind_components((takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading)
+    headwind, _ = wind_components(
+        (takeoff.windHeading, takeoff.windKts), takeoff.runwayHeading
+    )
     v2_ground = max(takeoff.v2 - headwind, 1)
     roll_ft = takeoff.requiredRunway * LIFTOFF_SHARE
     out = []
@@ -155,7 +157,9 @@ def _speed_marks(takeoff: FlexVSpeeds, length_px: float) -> list[str]:
             f'<line x1="{RWY_LEFT + 2}" y1="{y:.1f}" x2="{RWY_LEFT + RWY_WIDTH - 2}" '
             f'y2="{y:.1f}" stroke="{SPEED_MARK}" stroke-width="1.5" stroke-dasharray="4 3"/>'
         )
-        out.append(_text(RWY_LEFT + 4, y - 3, f"{name} {speed}", 10, SPEED_MARK, weight="bold"))
+        out.append(
+            _text(RWY_LEFT + 4, y - 3, f"{name} {speed}", 10, SPEED_MARK, weight="bold")
+        )
     return out
 
 
@@ -196,7 +200,11 @@ def _summary(takeoff: FlexVSpeeds) -> str:
         (f"{'Headwind' if headwind >= 0 else 'Tailwind'} {abs(headwind):.0f} kt", INK),
         (
             f"Crosswind {abs(crosswind):.0f} kt"
-            + (f" from {'right' if crosswind > 0 else 'left'}" if round(crosswind) else ""),
+            + (
+                f" from {'right' if crosswind > 0 else 'left'}"
+                if round(crosswind)
+                else ""
+            ),
             INK,
         ),
     ]

@@ -1,34 +1,43 @@
 import os
 import threading
-from typing import Callable, TYPE_CHECKING
+from typing import TYPE_CHECKING
+from typing import Callable
 
-from nicegui import events, run, ui
+from nicegui import events
+from nicegui import run
+from nicegui import ui
 
 from ..core import paths
 from ..core.fms import FMSPlan
-from ..core.types import ArrivalLookup, MetarLookup
+from ..core.types import ArrivalLookup
+from ..core.types import MetarLookup
 from ..core.weather import metar_wind
 from ..core.xplane import XPlanePaths
-from ..planner.generate import Generator, reciprocal_runway
-from ..route.divert import Divert, runway_ends
+from ..planner.generate import Generator
+from ..planner.generate import reciprocal_runway
+from ..route.divert import Divert
+from ..route.divert import runway_ends
 from .airport_diagram import read_diagram
-from .airport_view import AIRCRAFT_ID, airport_svg, projection as airport_projection
-from .chart import approach_label, approach_names, chart_airports, read_approach, traffic_patterns
-from .procedure import procedures_for, read_procedure
-from .procedure_view import (
-    procedure_briefing_html,
-    procedure_plan_svg,
-    procedure_svg,
-    procedure_text_html,
-)
-from .chart_view import (
-    briefing_html,
-    chart_svg,
-    key_html,
-    plan_svg,
-    profile_svg,
-    profile_tables_html,
-)
+from .airport_view import AIRCRAFT_ID
+from .airport_view import airport_svg
+from .airport_view import projection as airport_projection
+from .chart import approach_label
+from .chart import approach_names
+from .chart import chart_airports
+from .chart import read_approach
+from .chart import traffic_patterns
+from .chart_view import briefing_html
+from .chart_view import chart_svg
+from .chart_view import key_html
+from .chart_view import plan_svg
+from .chart_view import profile_svg
+from .chart_view import profile_tables_html
+from .procedure import procedures_for
+from .procedure import read_procedure
+from .procedure_view import procedure_briefing_html
+from .procedure_view import procedure_plan_svg
+from .procedure_view import procedure_svg
+from .procedure_view import procedure_text_html
 from .vfr import read_vfr
 from .vfr_view import vfr_svg
 
@@ -133,13 +142,19 @@ class ChartPanel:
             self._card = (
                 ui.card()
                 .classes("gap-1 no-wrap")
-                .style("max-width: 95vw; max-height: calc(100vh - 48px); overflow: hidden")
+                .style(
+                    "max-width: 95vw; max-height: calc(100vh - 48px); overflow: hidden"
+                )
             )
 
     def update_aircraft(self):
         """Place the aircraft on the airport chart at its position and
         heading, hidden when the sim gives no position"""
-        if not self._aircraft or not self._plan or not (self._dialog and self._dialog.value):
+        if (
+            not self._aircraft
+            or not self._plan
+            or not (self._dialog and self._dialog.value)
+        ):
             return
         host, project = self._aircraft
         if project is None or host.is_deleted:
@@ -152,7 +167,7 @@ class ChartPanel:
             x, y = project((loc.latitude, loc.longitude))
             script = (
                 f'(() => {{ const g = document.querySelector("#{host.html_id} #{AIRCRAFT_ID}");'
-                f' if (!g) return;'
+                f" if (!g) return;"
                 f' g.setAttribute("transform", "translate({x:.1f} {y:.1f}) rotate({loc.psi or 0:.0f})");'
                 f' g.setAttribute("visibility", "visible"); }})()'
             )
@@ -166,10 +181,16 @@ class ChartPanel:
         matches = {}
         if needle:
             icao_first = sorted(
-                (icao for icao, label in self._airports.items() if needle in label.upper()),
+                (
+                    icao
+                    for icao, label in self._airports.items()
+                    if needle in label.upper()
+                ),
                 key=lambda icao: not icao.startswith(needle),
             )
-            matches = {icao: self._airports[icao] for icao in icao_first[:AIRPORT_MATCHES]}
+            matches = {
+                icao: self._airports[icao] for icao in icao_first[:AIRPORT_MATCHES]
+            }
         if current in self._airports:
             matches.setdefault(current, self._airports[current])
         return matches
@@ -186,7 +207,12 @@ class ChartPanel:
         await self._load_airports()
         self._card.clear()
         start = self._fill(
-            self._card, plan, plan.ADES if plan else None, plan.APP if plan else None, choose, self._dialog.close
+            self._card,
+            plan,
+            plan.ADES if plan else None,
+            plan.APP if plan else None,
+            choose,
+            self._dialog.close,
         )
         self._dialog.open()
         await start()
@@ -195,7 +221,9 @@ class ChartPanel:
         """Airport chart of icao, any other chart or airport pickable"""
         await self._load_airports()
         self._card.clear()
-        start = self._fill(self._card, None, icao, None, True, self._dialog.close, kind="Airport")
+        start = self._fill(
+            self._card, None, icao, None, True, self._dialog.close, kind="Airport"
+        )
         self._dialog.open()
         await start()
 
@@ -208,7 +236,9 @@ class ChartPanel:
         await self._load_airports()
         self._card.clear()
         icao, approach = (plan.ADEP, None) if which == "SID" else (plan.ADES, plan.APP)
-        start = self._fill(self._card, plan, icao, approach, True, self._dialog.close, kind=which)
+        start = self._fill(
+            self._card, plan, icao, approach, True, self._dialog.close, kind=which
+        )
         self._dialog.open()
         await start()
 
@@ -229,8 +259,17 @@ class ChartPanel:
         chart picked, the last three None when the kind has none"""
         await self._load_airports()
         start = self._fill(
-            container, None, icao, approach, True, None, wrap=True, kind=kind,
-            start_runway=runway, start_procedure=procedure, shown=shown,
+            container,
+            None,
+            icao,
+            approach,
+            True,
+            None,
+            wrap=True,
+            kind=kind,
+            start_runway=runway,
+            start_procedure=procedure,
+            shown=shown,
         )
         await start()
 
@@ -238,7 +277,9 @@ class ChartPanel:
         if self._airports is None:
             root = self._paths.root
             if root not in _airports:
-                _airports[root] = await run.io_bound(chart_airports, self._paths, self._generator.airports)
+                _airports[root] = await run.io_bound(
+                    chart_airports, self._paths, self._generator.airports
+                )
             self._airports = _airports[root]
 
     def _fill(
@@ -295,9 +336,7 @@ class ChartPanel:
                 here_button = ui.button(icon="my_location").props("flat round dense")
                 here_button.tooltip("Airport chart of the airport nearest the aircraft")
                 kind = (
-                    ui.select(
-                        list(CHART_KINDS), value=start_kind, label="Chart"
-                    )
+                    ui.select(list(CHART_KINDS), value=start_kind, label="Chart")
                     .props("dense")
                     .classes("shrink-0")
                     .style("width: 110px")
@@ -305,15 +344,21 @@ class ChartPanel:
                 # Fixed-width slots, so the header keeps its layout whichever
                 # controls the chart type shows
                 with ui.element("div").classes("shrink-0").style("width: 220px"):
-                    approach_select = ui.select({}, label="Approach").props("dense").classes("w-full")
+                    approach_select = (
+                        ui.select({}, label="Approach").props("dense").classes("w-full")
+                    )
                     # SIDs or STARs serving the runway picked
                     procedure_select = (
-                        ui.select({}, label="Procedure").props("dense").classes("w-full")
+                        ui.select({}, label="Procedure")
+                        .props("dense")
+                        .classes("w-full")
                     )
                 with ui.element("div").classes("shrink-0").style("width: 90px"):
                     # The runway whose circuit the VFR chart shows, or whose
                     # SIDs or STARs are offered
-                    runway_select = ui.select({}, label="Runway").props("dense").classes("w-full")
+                    runway_select = (
+                        ui.select({}, label="Runway").props("dense").classes("w-full")
+                    )
                 with ui.element("div").classes("shrink-0").style("width: 80px"):
                     # Split gives the chart's text as HTML around its images,
                     # readable on small screens
@@ -335,7 +380,9 @@ class ChartPanel:
                 cached_icon.tooltip("Saved drawing")
                 cached_icon.set_visibility(False)
                 redraw_button = ui.button("Redraw").props("flat dense")
-                redraw_button.tooltip("Clear this chart's saved drawing and draw it again")
+                redraw_button.tooltip(
+                    "Clear this chart's saved drawing and draw it again"
+                )
                 if close:
                     ui.button("Close", on_click=close).props("flat dense")
 
@@ -370,12 +417,24 @@ class ChartPanel:
             if icao:
                 image.clear()
                 with image:
-                    with ui.row().classes("items-center").style("width: 760px; height: 200px"):
+                    with (
+                        ui.row()
+                        .classes("items-center")
+                        .style("width: 760px; height: 200px")
+                    ):
                         ui.spinner(size="lg")
-                        what = "VFR" if vfr else "airport" if diagram else (procedure if which else approach) or ""
+                        what = (
+                            "VFR"
+                            if vfr
+                            else "airport"
+                            if diagram
+                            else (procedure if which else approach) or ""
+                        )
                         ui.label(f"Drawing {icao} {what} chart...")
             if diagram:
-                chart = await run.io_bound(self._airport_diagram, icao) if icao else None
+                chart = (
+                    await run.io_bound(self._airport_diagram, icao) if icao else None
+                )
             elif which:
                 chart = (
                     await run.io_bound(
@@ -392,13 +451,21 @@ class ChartPanel:
             elif vfr:
                 chart = (
                     await run.io_bound(
-                        read_vfr, self._paths, self._generator, icao, runway_select.value
+                        read_vfr,
+                        self._paths,
+                        self._generator,
+                        icao,
+                        runway_select.value,
                     )
                     if icao
                     else None
                 )
             else:
-                chart = await self.approach_chart(icao, approach) if icao and approach else None
+                chart = (
+                    await self.approach_chart(icao, approach)
+                    if icao and approach
+                    else None
+                )
             # Airspace, reporting points and relief tiles are read or
             # downloaded, so off the UI thread
             paths = []
@@ -407,12 +474,21 @@ class ChartPanel:
                 cached = False
             elif diagram:
                 paths = [_cache_path("airport", icao)]
-                svg, cached = await run.io_bound(_cached_svg, paths[0], lambda: airport_svg(chart))
+                svg, cached = await run.io_bound(
+                    _cached_svg, paths[0], lambda: airport_svg(chart)
+                )
             elif which:
                 name = f"{which.lower()}-plan" if split else which.lower()
                 build = procedure_plan_svg if split else procedure_svg
                 paths = [
-                    _cache_path(name, icao, procedure, runway_select.value, chart.transition, True)
+                    _cache_path(
+                        name,
+                        icao,
+                        procedure,
+                        runway_select.value,
+                        chart.transition,
+                        True,
+                    )
                 ]
                 svg, cached = await run.io_bound(
                     _cached_svg, paths[0], lambda: build(chart, True)
@@ -455,10 +531,16 @@ class ChartPanel:
                     if vfr or diagram:
                         missing = icao
                     elif which:
-                        missing = f"{procedure} at {icao}" if procedure else f"{which} at {icao}"
+                        missing = (
+                            f"{procedure} at {icao}"
+                            if procedure
+                            else f"{which} at {icao}"
+                        )
                     else:
                         missing = f"{approach} at {icao}"
-                    ui.label(f"No {missing} in the sim's navdata").classes("chart-message")
+                    ui.label(f"No {missing} in the sim's navdata").classes(
+                        "chart-message"
+                    )
                     return
                 if split:
                     # Images scale to the width and the column scrolls, so
@@ -475,7 +557,9 @@ class ChartPanel:
                             return
                         ui.html(briefing_html(chart, not choose), sanitize=False)
                         ui.html(plan_image, sanitize=False).classes("chart-split-image")
-                        ui.html(profile_image, sanitize=False).classes("chart-split-image")
+                        ui.html(profile_image, sanitize=False).classes(
+                            "chart-split-image"
+                        )
                         ui.html(profile_tables_html(chart), sanitize=False).classes(
                             "flex flex-col gap-1"
                         )
@@ -487,9 +571,7 @@ class ChartPanel:
                 host.tooltip("Scroll to zoom, drag to pan, double-click to reset")
                 ui.run_javascript(f"panZoom('{host.html_id}')")
                 # The airport chart shows the aircraft, moved once a second
-                self._aircraft = (
-                    (host, airport_projection(chart)) if diagram else None
-                )
+                self._aircraft = (host, airport_projection(chart)) if diagram else None
                 self.update_aircraft()
 
         def runways_for(icao: str | None):
@@ -501,7 +583,9 @@ class ChartPanel:
             if start is None and names:
                 # From the CIFP alone, without loading the whole navdata
                 metar = self._metar(icao) if self._metar else None
-                favoured, _, _ = self._generator.planned_approach(icao, metar_wind(metar))
+                favoured, _, _ = self._generator.planned_approach(
+                    icao, metar_wind(metar)
+                )
                 start = favoured.removeprefix("RW") if favoured else names[0]
                 start = start if start in names else names[0]
             return {name: name for name in names}, start
@@ -519,7 +603,11 @@ class ChartPanel:
                 return None, None, None
             runway, name, transition = found
             runway = runway.removeprefix("RW") if runway else None
-            return runway, name, transition if procedure is None or procedure == name else None
+            return (
+                runway,
+                name,
+                transition if procedure is None or procedure == name else None,
+            )
 
         async def procedures_changed() -> bool:
             """Offer the airport's SIDs or STARs serving the runway, starting
@@ -532,7 +620,10 @@ class ChartPanel:
             )
             options = {name: name for name in names}
             wanted = planned(which, icao)[1]
-            if (icao, which) == (start_airport, start_kind) and start_runway in (None, runway_select.value):
+            if (icao, which) == (start_airport, start_kind) and start_runway in (
+                None,
+                runway_select.value,
+            ):
                 wanted = start_procedure or wanted
             value = wanted if wanted in options else next(iter(options), None)
             changed = value != procedure_select.value
@@ -553,13 +644,17 @@ class ChartPanel:
             if not await procedures_changed():
                 await draw()
 
-        async def airport_picked(wanted: str | None = None, wanted_runway: str | None = None):
+        async def airport_picked(
+            wanted: str | None = None, wanted_runway: str | None = None
+        ):
             icao = airport_select.value
             runways, start = await run.io_bound(runways_for, icao)
             runway = wanted_runway or planned(kind.value, icao)[0]
             start = runway if runway in runways else start
             runway_select.set_options(runways, value=start)
-            names = await run.io_bound(approach_names, self._paths, icao) if icao else []
+            names = (
+                await run.io_bound(approach_names, self._paths, icao) if icao else []
+            )
             options = {name: approach_label(name) for name in names}
             value = wanted if wanted in options else next(iter(options), None)
             changed = value != approach_select.value
@@ -616,7 +711,12 @@ class ChartPanel:
         return found
 
     def _procedure_chart(
-        self, icao: str, which: str, name: str, runway: str | None, transition: str | None
+        self,
+        icao: str,
+        which: str,
+        name: str,
+        runway: str | None,
+        transition: str | None,
     ):
         """ProcedureChart for icao's SID or STAR with runway (27) and
         transition highlighted, None when the navdata lacks it"""
@@ -632,7 +732,9 @@ class ChartPanel:
 
     async def approach_chart(self, icao: str, approach: str):
         """ApproachChart for icao's approach, None when the navdata lacks it"""
-        ends = {end.name: (end.lat, end.lon) for end in runway_ends(self._generator, icao)}
+        ends = {
+            end.name: (end.lat, end.lon) for end in runway_ends(self._generator, icao)
+        }
 
         def build():
             # File scans for every fix, so off the UI thread

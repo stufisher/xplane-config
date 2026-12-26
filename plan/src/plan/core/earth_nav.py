@@ -8,7 +8,16 @@ from typing import Iterator
 # without, and a DME is paired (12) or alone (13)
 NAV_TYPES = {"2": "NDB", "3": "VOR", "4": "ILS", "5": "LOC", "12": "DME", "13": "DME"}
 # Words ending a navaid's name that give its type
-NAME_SUFFIXES = ("VOR/DME", "VORTAC", "VOR", "NDB", "DME", "DME-ILS", "TACAN", "NDB/DME")
+NAME_SUFFIXES = (
+    "VOR/DME",
+    "VORTAC",
+    "VOR",
+    "NDB",
+    "DME",
+    "DME-ILS",
+    "TACAN",
+    "NDB/DME",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +115,10 @@ def read_ils(path: str) -> dict[str, dict[str, Ils]]:
                     category=category,
                 )
             else:
-                glideslopes[key] = (int(value // 1000) / 100, (float(p[1]), float(p[2])))
+                glideslopes[key] = (
+                    int(value // 1000) / 100,
+                    (float(p[1]), float(p[2])),
+                )
     except OSError:
         return {}
     ils = {}

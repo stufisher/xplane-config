@@ -7,7 +7,6 @@ from typing import Callable
 
 from .apt import APT
 
-
 logger = logging.getLogger(__name__)
 
 XPLANE_UDP_PORT = 49000

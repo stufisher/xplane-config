@@ -2,18 +2,26 @@
 
 import logging
 
-from ..core.geo import nm
-from ..core.location import ELEVATION_DREF, LAT_DREF, LON_DREF
-from ..core.plan import FLAP_LEVER_DREF, VLS_DREF, Plan
-from ..core.units import M_TO_FT
 from ..checklist.checks import IAS_DREF
+from ..core.geo import nm
+from ..core.location import ELEVATION_DREF
+from ..core.location import LAT_DREF
+from ..core.location import LON_DREF
+from ..core.plan import FLAP_LEVER_DREF
+from ..core.plan import VLS_DREF
+from ..core.plan import Plan
 from ..core.types import ArrivalLookup
+from ..core.units import M_TO_FT
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
-from ..touchdown.drefs import AGL_DREF, BANK_DREF, VS_DREF
+from ..touchdown.drefs import AGL_DREF
+from ..touchdown.drefs import BANK_DREF
+from ..touchdown.drefs import VS_DREF
 from . import drefs
-from .gate import GATES_FT, Gate, stable
+from .gate import GATES_FT
+from .gate import Gate
+from .gate import stable
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +75,11 @@ class ApproachMonitor:
         runway = _runway(arrival.DESRWY)
         end = ends.get(runway) or next(iter(ends.values()))
         lat, lon = self._value(LAT_DREF), self._value(LON_DREF)
-        if lat is None or lon is None or nm((lat, lon), (end.lat, end.lon)) > GATE_RANGE_NM:
+        if (
+            lat is None
+            or lon is None
+            or nm((lat, lon), (end.lat, end.lon)) > GATE_RANGE_NM
+        ):
             return None
         return arrival.ADES, runway, arrival.APP, end.elevation
 
@@ -97,14 +109,21 @@ class ApproachMonitor:
         return None
 
     def _record(
-        self, gate_ft: int, icao: str, runway: str | None, approach: str | None, height: float
+        self,
+        gate_ft: int,
+        icao: str,
+        runway: str | None,
+        approach: str | None,
+        height: float,
     ) -> Gate:
         value = self._value
         agl = value(AGL_DREF)
         gear = [value(d) for d in drefs.GEAR_IND_DREFS]
         lever = value(drefs.GEAR_LEVER_DREF)
         vls = value(VLS_DREF) or None
-        ils = bool(approach and approach.startswith("I")) and bool(value(drefs.GS_RECEIVED_DREF))
+        ils = bool(approach and approach.startswith("I")) and bool(
+            value(drefs.GS_RECEIVED_DREF)
+        )
         gate = Gate(
             approach=self.approach,
             gate_ft=gate_ft,
@@ -119,7 +138,9 @@ class ApproachMonitor:
             vls_kt=vls,
             vs_fpm=value(VS_DREF),
             flap_lever=value(FLAP_LEVER_DREF),
-            gear_down=None if None in gear else all(g == GEAR_DOWN_LOCKED for g in gear),
+            gear_down=None
+            if None in gear
+            else all(g == GEAR_DOWN_LOCKED for g in gear),
             gear_lever_down=None if lever is None else lever != 0,
             bank_deg=value(BANK_DREF),
             gs_dev_dots=value(drefs.GS_DEV_DREF) if ils else None,

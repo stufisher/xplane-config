@@ -1,9 +1,11 @@
-from dataclasses import dataclass
-from decimal import Decimal, ROUND_HALF_UP
 import math
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP
+from decimal import Decimal
 from types import SimpleNamespace
 
-from .airframe import a20n, Airframe
+from .airframe import Airframe
+from .airframe import a20n
 
 BARO_SEA = 1013
 
@@ -317,7 +319,9 @@ class FlexMath:
 
     # https://stackoverflow.com/a/14163874
     @staticmethod
-    def growth(known_y: list[int], known_x: list[int], new_x: list[int], use_const: bool = True):
+    def growth(
+        known_y: list[int], known_x: list[int], new_x: list[int], use_const: bool = True
+    ):
         tbeta: float
         talpha: float
 

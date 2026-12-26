@@ -2,8 +2,12 @@
 
 from typing import Iterable
 
-from .model import Tank, tank_names
-from ..takeoff.view import INK, MUTED, SURFACE, _text
+from ..takeoff.view import INK
+from ..takeoff.view import MUTED
+from ..takeoff.view import SURFACE
+from ..takeoff.view import _text
+from .model import Tank
+from .model import tank_names
 
 # Drawn to scale from the A320's published size: 37.57 m long, 35.8 m span
 # with sharklets, 3.95 m fuselage, 12.45 m tailplane. The wing planform,
@@ -60,14 +64,18 @@ def _points(points: Iterable[tuple[float, float]]) -> str:
 def _le(x: float) -> float:
     """Wing leading edge, m aft of the nose, at x m from the centreline"""
     x = abs(x)
-    return ROOT_LE_M + (TIP_LE_M - ROOT_LE_M) * (x - BODY_HALF_M) / (HALF_SPAN_M - BODY_HALF_M)
+    return ROOT_LE_M + (TIP_LE_M - ROOT_LE_M) * (x - BODY_HALF_M) / (
+        HALF_SPAN_M - BODY_HALF_M
+    )
 
 
 def _te(x: float) -> float:
     x = abs(x)
     if x <= KINK_X_M:
         return ROOT_TE_M
-    return ROOT_TE_M + (TIP_TE_M - ROOT_TE_M) * (x - KINK_X_M) / (HALF_SPAN_M - KINK_X_M)
+    return ROOT_TE_M + (TIP_TE_M - ROOT_TE_M) * (x - KINK_X_M) / (
+        HALF_SPAN_M - KINK_X_M
+    )
 
 
 def _spars(x: float) -> tuple[float, float]:
@@ -121,7 +129,7 @@ def _aircraft() -> str:
         parts.append(
             f'<rect x="{x:.1f}" y="{y:.1f}" width="{2 * ENGINE_HALF_M * SCALE:.1f}" '
             f'height="{(ENGINE_BACK_M - ENGINE_FRONT_M) * SCALE:.1f}" rx="{ENGINE_HALF_M * SCALE * 0.6:.1f}" '
-            f'{style}/>'
+            f"{style}/>"
         )
     return "".join(parts)
 
@@ -144,15 +152,24 @@ def _tank(x0: float, x1: float, share: float) -> str:
         if share > 0
         else ""
     )
-    return fill + f'<polygon points="{_points(outline)}" fill="none" stroke="{MUTED}" stroke-width="1"/>'
+    return (
+        fill
+        + f'<polygon points="{_points(outline)}" fill="none" stroke="{MUTED}" stroke-width="1"/>'
+    )
 
 
 def _labels(x: float, y: float, kg: float, capacity: float, share: float) -> str:
     """Fill % over kg / capacity, centred on x, y m"""
     px, py = _px(x, y)
-    return _text(px, py - 2, f"{share * 100:.0f}%", 12, anchor="middle", weight="bold") + _text(
+    return _text(
+        px, py - 2, f"{share * 100:.0f}%", 12, anchor="middle", weight="bold"
+    ) + _text(
         # Readings are rounded, so a full tank can read just over capacity
-        px, py + 12, f"{min(kg, capacity):,.0f}/{capacity:,.0f}", 10, anchor="middle"
+        px,
+        py + 12,
+        f"{min(kg, capacity):,.0f}/{capacity:,.0f}",
+        10,
+        anchor="middle",
     )
 
 
@@ -162,7 +179,9 @@ def _wing_spans(count: int) -> list[tuple[float, float]]:
     if count == 2:
         return [(BODY_HALF_M, INNER_END_M), (INNER_END_M, OUTER_END_M)]
     step = (OUTER_END_M - BODY_HALF_M) / max(count, 1)
-    return [(BODY_HALF_M + step * i, BODY_HALF_M + step * (i + 1)) for i in range(count)]
+    return [
+        (BODY_HALF_M + step * i, BODY_HALF_M + step * (i + 1)) for i in range(count)
+    ]
 
 
 def tanks_svg(tanks: list[Tank], contents: list[float]) -> str:
@@ -173,7 +192,9 @@ def tanks_svg(tanks: list[Tank], contents: list[float]) -> str:
     labels = []
     names = tank_names(tanks)
     for side_name, side in (("L", -1), ("R", 1)):
-        on_side = sorted((t for t in tanks if t.side == side_name), key=lambda t: abs(t.x))
+        on_side = sorted(
+            (t for t in tanks if t.side == side_name), key=lambda t: abs(t.x)
+        )
         for t, (x0, x1) in zip(on_side, _wing_spans(len(on_side))):
             kg, share = _share(t, contents)
             parts.append(_tank(side * x0, side * x1, share))
@@ -188,7 +209,9 @@ def tanks_svg(tanks: list[Tank], contents: list[float]) -> str:
         kg, share = _share(t, contents)
         inset = BODY_HALF_M - 0.2
         parts.append(_tank(-inset, inset, share))
-        labels.append(_labels(0, sum(_spars(BODY_HALF_M)) / 2, kg, t.capacity_kg, share))
+        labels.append(
+            _labels(0, sum(_spars(BODY_HALF_M)) / 2, kg, t.capacity_kg, share)
+        )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {CROP_TOP} {WIDTH} {HEIGHT}" '
         f'width="{WIDTH}" height="{HEIGHT}" role="img"><title>Fuel tanks</title>'

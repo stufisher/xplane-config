@@ -29,7 +29,9 @@ def true_bearing(a: LatLon, b: LatLon) -> float:
     """Initial great circle bearing from a to b"""
     la1, lo1, la2, lo2 = map(math.radians, (*a, *b))
     y = math.sin(lo2 - lo1) * math.cos(la2)
-    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(lo2 - lo1)
+    x = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(
+        lo2 - lo1
+    )
     return math.degrees(math.atan2(y, x)) % 360
 
 
@@ -39,8 +41,11 @@ def point_at(p: LatLon, bearing: float, distance: float) -> LatLon:
     d = distance / EARTH_RADIUS_NM
     b = math.radians(bearing)
     la1, lo1 = math.radians(p[0]), math.radians(p[1])
-    la2 = math.asin(math.sin(la1) * math.cos(d) + math.cos(la1) * math.sin(d) * math.cos(b))
+    la2 = math.asin(
+        math.sin(la1) * math.cos(d) + math.cos(la1) * math.sin(d) * math.cos(b)
+    )
     lo2 = lo1 + math.atan2(
-        math.sin(b) * math.sin(d) * math.cos(la1), math.cos(d) - math.sin(la1) * math.sin(la2)
+        math.sin(b) * math.sin(d) * math.cos(la1),
+        math.cos(d) - math.sin(la1) * math.sin(la2),
     )
     return math.degrees(la2), math.degrees(lo2)

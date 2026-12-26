@@ -6,14 +6,12 @@ import logging
 from ..core.feature import BaseFeature
 from ..core.rest import REST
 from ..core.udp import UDP
-from .drefs import (
-    CHOCKS_DREF,
-    CHOCKS_SUB,
-    EXT_POWER_SUB,
-    EXT_POWER_TOGGLE_CMD,
-    GROUND_COMMANDS,
-    PUSHBACK_SUB,
-)
+from .drefs import CHOCKS_DREF
+from .drefs import CHOCKS_SUB
+from .drefs import EXT_POWER_SUB
+from .drefs import EXT_POWER_TOGGLE_CMD
+from .drefs import GROUND_COMMANDS
+from .drefs import PUSHBACK_SUB
 
 logger = logging.getLogger(__name__)
 

@@ -5,36 +5,49 @@ cycle as the sim, so every procedure and fix a plan names exists there.
 """
 
 import argparse
-from collections import Counter, defaultdict
-from dataclasses import dataclass
 import heapq
 import math
 import os
 import re
 import threading
-from typing import Iterable, Iterator, Sequence
+from collections import Counter
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Iterable
+from typing import Iterator
+from typing import Sequence
 
 from airports.airport_data import airports as AIRPORTS
 
-from ..core.apt import (
-    HeadingLength,
-    Runway,
-    SimAirport,
-    airport_positions,
-    heading_and_length,
-    opposite_end,
-    parse_airport_data,
-)
-from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row, with_transition
-from ..core.earth_nav import read_ils, read_navaids
+from ..core.apt import HeadingLength
+from ..core.apt import Runway
+from ..core.apt import SimAirport
+from ..core.apt import airport_positions
+from ..core.apt import heading_and_length
+from ..core.apt import opposite_end
+from ..core.apt import parse_airport_data
+from ..core.cifp import APPROACH_TYPES
+from ..core.cifp import leg_from_row
+from ..core.cifp import read_rows
+from ..core.cifp import runway_from_row
+from ..core.cifp import with_transition
+from ..core.earth_nav import read_ils
+from ..core.earth_nav import read_navaids
 from ..core.fms import runway_matches
-from ..core.geo import nm, point_at, true_bearing
+from ..core.geo import nm
+from ..core.geo import point_at
+from ..core.geo import true_bearing
 from ..core.paths import CACHE_DIR
-from ..core.places import Places, download_missing
-from ..core.types import AirportRecord, GraphNode, LatLon
+from ..core.places import Places
+from ..core.places import download_missing
+from ..core.types import AirportRecord
+from ..core.types import GraphNode
+from ..core.types import LatLon
 from ..core.units import M_TO_FT
-from ..core.weather import Wind, wind_components
-from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
+from ..core.weather import Wind
+from ..core.weather import wind_components
+from ..core.xplane import DEFAULT_XPLANE_DIR
+from ..core.xplane import XPlanePaths
 
 # Transition name -> the fixes of its legs, "" or "ALL" for the common part
 Transitions = dict[str, list[GraphNode]]
@@ -90,7 +103,9 @@ class ApproachClass:
         return APPROACH_SCORES[self.tier]
 
 
-def classify_approach(name: str | None, ils_categories: dict[str, str]) -> ApproachClass:
+def classify_approach(
+    name: str | None, ils_categories: dict[str, str]
+) -> ApproachClass:
     """Tier of an approach from its CIFP name; ils_categories maps runway
     (26, 09L) to the ILS category, "I", "II" or "III"."""
     if not name:
@@ -102,7 +117,9 @@ def classify_approach(name: str | None, ils_categories: dict[str, str]) -> Appro
     letter, runway = match.groups()
     if letter == "I":
         category = ils_categories.get(runway, "I")
-        return ApproachClass(1 if category in ("II", "III") else 2, f"ILS CAT {category}")
+        return ApproachClass(
+            1 if category in ("II", "III") else 2, f"ILS CAT {category}"
+        )
     if letter == "J":
         return ApproachClass(2, "GLS")
     kind = APPROACH_TYPES.get(letter, letter)
@@ -123,9 +140,14 @@ def surface_name(code: int) -> str:
         return "asphalt"
     if code == 2 or 50 <= code <= 57:
         return "concrete"
-    return {3: "grass", 4: "dirt", 5: "gravel", 12: "lakebed", 13: "water", 14: "snow"}.get(
-        code
-    )
+    return {
+        3: "grass",
+        4: "dirt",
+        5: "gravel",
+        12: "lakebed",
+        13: "water",
+        14: "snow",
+    }.get(code)
 
 
 def angle_diff(a: float, b: float) -> float:
@@ -136,7 +158,15 @@ def runway_score(length_ft: float | None) -> int:
     """Difficulty added by a short longest runway, 0 when long or unknown"""
     if not length_ft:
         return 0
-    return 3 if length_ft < 5000 else 2 if length_ft < 6000 else 1 if length_ft < 7000 else 0
+    return (
+        3
+        if length_ft < 5000
+        else 2
+        if length_ft < 6000
+        else 1
+        if length_ft < 7000
+        else 0
+    )
 
 
 def block_minutes(distance: float) -> float:
@@ -252,7 +282,9 @@ class NavDB:
 class Airport:
     """Position from airports-py, runways and procedures from its CIFP file."""
 
-    def __init__(self, icao: str, info: AirportRecord, nav: NavDB | None, cifp_dir: str):
+    def __init__(
+        self, icao: str, info: AirportRecord, nav: NavDB | None, cifp_dir: str
+    ):
         self.icao = icao
         self.lat = float(info["latitude"])
         self.lon = float(info["longitude"])
@@ -337,7 +369,9 @@ class Airport:
             if split is None:
                 continue
             rw_legs, common, enroute = split
-            base = rw_legs + [leg for leg in common if not rw_legs or leg != rw_legs[-1]]
+            base = rw_legs + [
+                leg for leg in common if not rw_legs or leg != rw_legs[-1]
+            ]
             if not base and not enroute:
                 continue
             if base or not enroute:
@@ -521,7 +555,9 @@ class Generator:
         """IATA code from OpenFlights alone, '' when it has none"""
         return self._places.lookup(icao).iata or ""
 
-    def _pool(self, scheduled_only: bool, small: bool = False, major: bool = False) -> list[str]:
+    def _pool(
+        self, scheduled_only: bool, small: bool = False, major: bool = False
+    ) -> list[str]:
         if small:
             pool = self._small_candidates if scheduled_only else self._small_plannable
         else:
@@ -602,7 +638,8 @@ class Generator:
         """Runway (26, 09L) -> ILS category, leaving out an IGS or LDA"""
         found = read_ils(self._paths.earth_nav).get(icao, {})
         return {
-            runway: ils.category for runway, ils in found.items()
+            runway: ils.category
+            for runway, ils in found.items()
             if ils.category in ("I", "II", "III")
         }
 
@@ -614,7 +651,9 @@ class Generator:
         navdata, read once per airport"""
         if icao not in self._cifp_airports:
             info = self._airports.get(icao)
-            self._cifp_airports[icao] = Airport(icao, info, None, self._paths.cifp) if info else None
+            self._cifp_airports[icao] = (
+                Airport(icao, info, None, self._paths.cifp) if info else None
+            )
         return self._cifp_airports[icao]
 
     def field_elevation(self, icao: str) -> int:
@@ -626,7 +665,9 @@ class Generator:
         info = self._airports.get(icao, {})
         return int(float(info.get("elevation_ft") or 0))
 
-    def runway_approaches(self, icao: str) -> dict[str, list[tuple[str | None, ApproachClass]]]:
+    def runway_approaches(
+        self, icao: str
+    ) -> dict[str, list[tuple[str | None, ApproachClass]]]:
         """Runway -> [(name, class)] of every approach to it, preferred first;
         a single Visual entry when it has none"""
         apt = self._procedures(icao)
@@ -670,7 +711,9 @@ class Generator:
                 self._apt_runways[icao] = {}
         return self._apt_runways[icao]
 
-    def _heading_and_length(self, icao: str, runway: str | None) -> HeadingLength | None:
+    def _heading_and_length(
+        self, icao: str, runway: str | None
+    ) -> HeadingLength | None:
         """HeadingLength of runway (RW27 or 27) in the sim's apt.dat, None when
         unknown"""
         ends = self._runway_ends(icao)
@@ -788,7 +831,9 @@ class Generator:
             tailwind=tail,
         )
 
-    def sid_choices(self, icao: str, runway: str | None) -> list[tuple[str, str | None]]:
+    def sid_choices(
+        self, icao: str, runway: str | None
+    ) -> list[tuple[str, str | None]]:
         """(SID, transition) pairs from runway, transition None for the SID
         on its own"""
         apt = self._procedures(icao)
@@ -833,7 +878,9 @@ class Generator:
         new_sid, new_trans = self.sid_for(icao, best, sid, sid_trans)
         return DepartureChange(best, new_sid, new_trans, tail)
 
-    def star_choices(self, icao: str, runway: str | None) -> list[tuple[str, str | None]]:
+    def star_choices(
+        self, icao: str, runway: str | None
+    ) -> list[tuple[str, str | None]]:
         """(STAR, transition) pairs serving runway, transition None for the
         STAR on its own"""
         apt = self._procedures(icao)
@@ -874,7 +921,10 @@ class Generator:
         on_route = {name: i for i, name in enumerate(route)}
         chosen = (
             next((o for o in options if o[0] == star and o[3] == star_trans), None)
-            or next((o for o in options if planned_entry and entry(o) == planned_entry), None)
+            or next(
+                (o for o in options if planned_entry and entry(o) == planned_entry),
+                None,
+            )
             or max(
                 (o for o in options if entry(o) in on_route),
                 key=lambda o: on_route[entry(o)],
@@ -887,10 +937,14 @@ class Generator:
         """Approach names to runway, most preferred (ILS, then RNAV) first."""
         return [name for _, name, _ in self.airport(icao).approaches(runway)]
 
-    def default_runway(self, icao: str, arrival: bool, wind: Wind | None = None) -> str | None:
+    def default_runway(
+        self, icao: str, arrival: bool, wind: Wind | None = None
+    ) -> str | None:
         return self._pick_runway(self.airport(icao), arrival, wind)
 
-    def _pick_runway(self, apt: Airport, arrival: bool, wind: Wind | None = None) -> str | None:
+    def _pick_runway(
+        self, apt: Airport, arrival: bool, wind: Wind | None = None
+    ) -> str | None:
         """Into a real wind first, then the runway used most, then prevailing wind.
 
         wind is (direction degrees, speed kt), or None when unknown.
@@ -907,8 +961,10 @@ class Generator:
         if wind and wind[0] is not None and wind[1] >= MIN_WIND_KT:
             return min(
                 apt.runways,
-                key=lambda rw: angle_diff(self.runway_heading(apt.icao, rw), wind[0])
-                + procedures_penalty(rw),
+                key=lambda rw: (
+                    angle_diff(self.runway_heading(apt.icao, rw), wind[0])
+                    + procedures_penalty(rw)
+                ),
             )
         used = [
             (n, rw)
@@ -919,8 +975,10 @@ class Generator:
             return max(used)[1]
         return min(
             apt.runways,
-            key=lambda rw: angle_diff(self.runway_heading(apt.icao, rw), PREVAILING_WIND)
-            + procedures_penalty(rw),
+            key=lambda rw: (
+                angle_diff(self.runway_heading(apt.icao, rw), PREVAILING_WIND)
+                + procedures_penalty(rw)
+            ),
         )
 
     def plan(
@@ -1006,7 +1064,9 @@ class Generator:
             nav.pos.setdefault(entry, des.fix_pos(legs[0]))
             end = legs[-1]
             # A STAR that ends where an approach transition starts joins up cleanly
-            link = 0 if end[0] in app_entries else 10 + nm(des.fix_pos(end), des_threshold)
+            link = (
+                0 if end[0] in app_entries else 10 + nm(des.fix_pos(end), des_threshold)
+            )
             cost = des.path_length(legs) + link + (TRANSITION_COST if opt[3] else 0)
             if entry not in finish or cost < finish[entry][0]:
                 finish[entry] = (cost, opt)
@@ -1209,7 +1269,9 @@ class Generator:
         lines.append(f"1 {dep.icao} ADEP {dep.elev:.6f} {dep.lat:.6f} {dep.lon:.6f}")
         for i, (ident, kind, via, p) in enumerate(enroute):
             d = along[offset + i]
-            alt = min(cruise, dep.elev + d * GRADIENT, des.elev + (total - d) * GRADIENT)
+            alt = min(
+                cruise, dep.elev + d * GRADIENT, des.elev + (total - d) * GRADIENT
+            )
             lines.append(f"{kind} {ident} {via} {alt:.6f} {p[0]:.6f} {p[1]:.6f}")
         lines.append(f"1 {des.icao} ADES {des.elev:.6f} {des.lat:.6f} {des.lon:.6f}")
 
@@ -1321,9 +1383,7 @@ def main():
     # Checked up front so an existing plan does not cost a route search
     if generator.plan_exists(adep, ades):
         parser.exit(1, f"{generator.plan_path(adep, ades)} already exists\n")
-    plan = generator.plan(
-        adep, ades, args.dep_rwy, args.des_rwy, args.cruise, args.app
-    )
+    plan = generator.plan(adep, ades, args.dep_rwy, args.des_rwy, args.cruise, args.app)
     print(plan.summary)
     print(f"Saved {generator.write(plan)}")
 

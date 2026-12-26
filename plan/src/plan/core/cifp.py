@@ -2,8 +2,8 @@
 APPCH) as legs with their fixes, paths, courses, distances and altitude and
 speed constraints."""
 
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from typing import Iterator
 
 PROCEDURE_KINDS = ("SID", "STAR", "APPCH")
@@ -21,9 +21,21 @@ FIX_ROLES = {
 
 # Approach types by the first letter of the approach's name
 APPROACH_TYPES = {
-    "I": "ILS", "J": "GLS", "R": "RNAV", "H": "RNP AR", "P": "GPS",
-    "L": "LOC", "B": "LOC BC", "G": "IGS", "X": "LDA", "U": "SDF",
-    "D": "VOR/DME", "S": "VOR", "V": "VOR", "N": "NDB", "Q": "NDB/DME",
+    "I": "ILS",
+    "J": "GLS",
+    "R": "RNAV",
+    "H": "RNP AR",
+    "P": "GPS",
+    "L": "LOC",
+    "B": "LOC BC",
+    "G": "IGS",
+    "X": "LDA",
+    "U": "SDF",
+    "D": "VOR/DME",
+    "S": "VOR",
+    "V": "VOR",
+    "N": "NDB",
+    "Q": "NDB/DME",
     "T": "TACAN",
 }
 # Those a chart title names in full
@@ -164,7 +176,9 @@ def leg_from_row(p: list[str]) -> Leg:
     is_time = distance.startswith("T")
     angle = p[28].strip()
     theta = p[18].strip()
-    kind, alt1, alt2, gs = altitude_constraint(p[22], parse_int(p[23]), parse_int(p[24]))
+    kind, alt1, alt2, gs = altitude_constraint(
+        p[22], parse_int(p[23]), parse_int(p[24])
+    )
     return Leg(
         route=p[1].strip(),
         transition=p[3].strip(),
@@ -177,9 +191,13 @@ def leg_from_row(p: list[str]) -> Leg:
         turn=p[9].strip(),
         navaid=p[13].strip(),
         navaid_region=p[14].strip(),
-        dme=int(p[19]) / 10 if p[19].strip().isdigit() and int(p[19]) and p[13].strip() else None,
+        dme=int(p[19]) / 10
+        if p[19].strip().isdigit() and int(p[19]) and p[13].strip()
+        else None,
         course=int(course[:4]) / 10 if course[:4].isdigit() else None,
-        distance=int(distance.lstrip("T")) / 10 if distance.lstrip("T").isdigit() else None,
+        distance=int(distance.lstrip("T")) / 10
+        if distance.lstrip("T").isdigit()
+        else None,
         distance_is_time=is_time,
         alt_kind=kind,
         alt1=alt1,

@@ -1,56 +1,71 @@
 import argparse
 import asyncio
-import base64
-from datetime import timedelta
 import logging
 import os
-from pathlib import Path
 import uuid
 import webbrowser
+from datetime import timedelta
+from pathlib import Path
 
-from nicegui import Client, background_tasks, ui, app, run
+from nicegui import Client
+from nicegui import app
+from nicegui import background_tasks
+from nicegui import run
+from nicegui import ui
 
-from ..core.plan import Plan
-from ..core.apt import APT
-from ..core.fms import LOCAL_PREFIX
-from ..core.forecast import Storms, Turbulence
-from ..core.weather import metar_wind
-from ..checklist.checks import airport_here
-from ..checklist.phase import AP_PHASE_APPROACH, AP_PHASE_DESCENT, AP_PHASE_DREF
+from ..alternate.panel import AlternatePanel
 from ..briefing.in_use import RouteInUse
 from ..briefing.lines import RouteLines
 from ..briefing.weather import WeatherBoxes
-from ..alternate.panel import AlternatePanel
-from ..planner.generate import Generator, block_minutes
-from ..route.divert import Divert, speeds
-from ..route.divert_view import DivertDialog
-from ..route.progress import RouteProgress
-from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
-from ..planner.enroute import path_waypoints, route_points, turbulence_altitudes
-from ..planner.generate_view import PlannerDialog, hours_minutes
+from ..checklist.checks import airport_here
+from ..checklist.dialog import ChecklistDialog
+from ..checklist.phase import AP_PHASE_APPROACH
+from ..checklist.phase import AP_PHASE_DESCENT
+from ..checklist.phase import AP_PHASE_DREF
+from ..core.apt import APT
+from ..core.fms import LOCAL_PREFIX
+from ..core.forecast import Storms
+from ..core.forecast import Turbulence
 from ..core.places import download_missing
-from ..map.metar_dots import DOTS_ROUTE, MetarDots
+from ..core.plan import Plan
+from ..core.weather import metar_wind
+from ..core.xplane import DEFAULT_XPLANE_DIR
+from ..core.xplane import XPlanePaths
+from ..fuel.panel import FuelPanel
+from ..landing.dialog import LandingDialog
+from ..log.dialog import FlightLogDialog
+from ..log.recorder import FlightRecorder
+from ..map.metar_dots import DOTS_ROUTE
+from ..map.metar_dots import MetarDots
 from ..map.route_wind import RouteWind
 from ..map.view import MapView
 from ..map.weather_layer import WeatherLayer
-from ..map.weather_tiles import TILE_ROUTE, WeatherTiles
+from ..map.weather_tiles import TILE_ROUTE
+from ..map.weather_tiles import WeatherTiles
+from ..planner.enroute import path_waypoints
+from ..planner.enroute import route_points
+from ..planner.enroute import turbulence_altitudes
+from ..planner.generate import Generator
+from ..planner.generate import block_minutes
+from ..planner.generate_view import PlannerDialog
+from ..planner.generate_view import hours_minutes
+from ..route.divert import Divert
+from ..route.divert import speeds
+from ..route.divert_view import DivertDialog
+from ..route.progress import RouteProgress
+from ..route.tracker import DivertTracker
 from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
-from ..landing.dialog import LandingDialog
 from ..touchdown.popup import LandingScore
-from ..touchdown.replays import Replays, replay_frame
-from ..fuel.panel import FuelPanel
-from ..checklist.dialog import ChecklistDialog
-from ..log.dialog import FlightLogDialog
-from ..log.recorder import FlightRecorder
-from ..core.xplane import DEFAULT_XPLANE_DIR, XPlanePaths
 from ..touchdown.replay import LandingRecording
+from ..touchdown.replays import Replays
+from ..touchdown.replays import replay_frame
 from ..touchdown.touchdown import Touchdown
-from .layout import Controls, build_page
+from .layout import Controls
+from .layout import build_page
 from .review import run as run_review
 from .widgets import disable
-
 
 # Chrome app window size that fits the whole UI
 DEFAULT_WINDOW_SIZE = "956x652"
@@ -69,9 +84,6 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 httpx_logger = logging.getLogger("httpx")
 httpx_logger.setLevel(logging.WARNING)
-
-
-
 
 
 class UI:
@@ -138,7 +150,12 @@ class UI:
         )
         # Charts popup
         self._charts = ChartPanel(
-            self._plan, paths, self._generator, self._divert, self._plan.weather.metar, self._in_use.shown
+            self._plan,
+            paths,
+            self._generator,
+            self._divert,
+            self._plan.weather.metar,
+            self._in_use.shown,
         )
         # The last landing, its line and score popup
         self._landing_score = LandingScore(
@@ -246,7 +263,11 @@ class UI:
             self._in_use.shown,
             lambda: self._tracker.target[0] if self._tracker.target else None,
             inputs=self._flight_inputs,
-            alternate=lambda: self._alternate.alternate().icao if self._alternate.alternate() else None,
+            alternate=lambda: (
+                self._alternate.alternate().icao
+                if self._alternate.alternate()
+                else None
+            ),
             planned_route=lambda: self._fuel.route,
             checklist_audit=self._checklist.audit,
             departed_elsewhere=self._departed_elsewhere,
@@ -290,8 +311,10 @@ class UI:
             return
         # Made on the page, not in the popup it's opened from: the touchdown
         # popup closes itself and deletes what's inside it
-        with ui.context.client.layout, ui.dialog().props("maximized") as dialog, ui.card().classes(
-            "p-0 gap-0 w-full h-full no-wrap"
+        with (
+            ui.context.client.layout,
+            ui.dialog().props("maximized") as dialog,
+            ui.card().classes("p-0 gap-0 w-full h-full no-wrap"),
         ):
             with ui.row().classes("w-full items-center px-3 py-1"):
                 ui.label("Landing replay").classes("text-h6 flex-1")
@@ -380,7 +403,10 @@ class UI:
     def _map_level(self) -> int | None:
         """Flight level for the map's wind and turbulence: the cruise level, or
         in the descent the aircraft's to the nearest MAP_STEP_FL"""
-        descending = self._plan.dref_value(AP_PHASE_DREF) in (AP_PHASE_DESCENT, AP_PHASE_APPROACH)
+        descending = self._plan.dref_value(AP_PHASE_DREF) in (
+            AP_PHASE_DESCENT,
+            AP_PHASE_APPROACH,
+        )
         if descending and not self._plan.on_ground:
             steps = round(self._plan.location.altitude_ft / 100 / MAP_STEP_FL)
             return max(1, steps) * MAP_STEP_FL
@@ -389,7 +415,10 @@ class UI:
     def _metar_reports(self):
         """[((lat, lon), METAR)] of every airport with a current report; slow,
         so it runs off the UI thread"""
-        reports = ((at, self._plan.weather.metar(icao)) for icao, at in self.metar_stations().items())
+        reports = (
+            (at, self._plan.weather.metar(icao))
+            for icao, at in self.metar_stations().items()
+        )
         return [(at, metar) for at, metar in reports if metar]
 
     async def open_planner(self):
@@ -478,7 +507,9 @@ class UI:
                 cruise_alt=self._controls.cruise_alt.value,
                 cost=self._controls.cost_index.value,
                 plan=self._in_use.arrival(),
-                alternate=self._alternate.alternate().icao if self._alternate.alternate() else None,
+                alternate=self._alternate.alternate().icao
+                if self._alternate.alternate()
+                else None,
             )
             await self._takeoff.update_mcdu_perf()
             await self._plan.mcdu_fpln()
@@ -488,7 +519,11 @@ class UI:
         none), on the map too; runway None resets to the plan's own"""
         planned = self._plan.current
         if runway is None:
-            fields = {"DEPRWY": planned.DEPRWY, "SID": planned.SID, "SIDTRANS": planned.SIDTRANS}
+            fields = {
+                "DEPRWY": planned.DEPRWY,
+                "SID": planned.SID,
+                "SIDTRANS": planned.SIDTRANS,
+            }
         else:
             name, _, trans = (sid or "").partition(".")
             fields = {"DEPRWY": runway, "SID": name or None, "SIDTRANS": trans or None}
@@ -498,7 +533,9 @@ class UI:
         self._map.draw_route()
         await self._takeoff.show()
 
-    async def _use_arrival(self, runway: str | None, approach: str | None, star: str | None):
+    async def _use_arrival(
+        self, runway: str | None, approach: str | None, star: str | None
+    ):
         """Show the arrival with runway, approach and star (NAME or
         NAME.TRANS, "" for none), on the map too; runway None resets to the
         plan's own arrival"""
@@ -578,7 +615,9 @@ class UI:
         it's on, else the one the wind favours"""
         here = airport_here(self._plan, self._generator)
         if not here:
-            ui.notify("The aircraft needs to be on the ground at an airport", type="warning")
+            ui.notify(
+                "The aircraft needs to be on the ground at an airport", type="warning"
+            )
             return
         icao, on_runway = here
         if on_runway:
@@ -591,7 +630,9 @@ class UI:
 
     def _departed_elsewhere(self, icao: str, runway: str):
         """The flight log saw a takeoff roll away from the plan's departure"""
-        background_tasks.create(self._use_local_plan(icao, f"RW{runway}", new_flight=False))
+        background_tasks.create(
+            self._use_local_plan(icao, f"RW{runway}", new_flight=False)
+        )
 
     async def _use_local_plan(self, icao: str, runway: str | None, new_flight: bool):
         """Make a local flight current; new_flight starts the checklist and
@@ -629,7 +670,11 @@ class UI:
         if isinstance(select.options, dict) and any(
             k.startswith(LOCAL_PREFIX) for k in select.options
         ):
-            opts = {k: v for k, v in select.options.items() if not k.startswith(LOCAL_PREFIX)}
+            opts = {
+                k: v
+                for k, v in select.options.items()
+                if not k.startswith(LOCAL_PREFIX)
+            }
             select.set_options(opts, value=value)
 
     async def move_aircraft_to_runway(self):
@@ -736,14 +781,22 @@ def main(reload: bool = False, show: bool = True):
     args = parser.parse_args()
     if args.review:
         sim_options = [
-            option for option, dest in (
-                ("--host", "host"), ("--rest", "rest"), ("--rest-port", "rest_port"), ("--offline", "offline")
+            option
+            for option, dest in (
+                ("--host", "host"),
+                ("--rest", "rest"),
+                ("--rest-port", "rest_port"),
+                ("--offline", "offline"),
             )
             if getattr(args, dest) != parser.get_default(dest)
         ]
         if sim_options:
-            parser.error(f"--review has no sim connection, so {', '.join(sim_options)} can't be used with it")
-        run_review(XPlanePaths(os.path.expanduser(args.xplane_dir)), args.listen, args.port)
+            parser.error(
+                f"--review has no sim connection, so {', '.join(sim_options)} can't be used with it"
+            )
+        run_review(
+            XPlanePaths(os.path.expanduser(args.xplane_dir)), args.listen, args.port
+        )
         return
     download_missing()
     ui_inst = UI(

@@ -7,10 +7,13 @@ from dataclasses import dataclass
 from metar.Metar import Metar
 
 from ..core.types import MetarLookup
-from ..route.divert import Divert, landing
-from ..takeoff.airframe import a20n
-from ..core.weather import is_wet, metar_temp, metar_wind
+from ..core.weather import is_wet
+from ..core.weather import metar_temp
+from ..core.weather import metar_wind
 from ..planner.generate import Generator
+from ..route.divert import Divert
+from ..route.divert import landing
+from ..takeoff.airframe import a20n
 
 # Closer than this an alternate needs no alternate fuel in FlyByWire's
 # prediction, so nothing nearer is offered, nm
@@ -46,7 +49,9 @@ class Alternate:
         return f"{self.icao} {names} · {self.distance_nm:.0f} nm"
 
 
-def _best_runway(divert: Divert, icao: str, metar: Metar | None) -> tuple[str, str] | None:
+def _best_runway(
+    divert: Divert, icao: str, metar: Metar | None
+) -> tuple[str, str] | None:
     """(runway, autobrake) for the runway needing the least braking at MLW
     in the METAR's wind, None when none stops the aircraft"""
     wind, wet, oat = metar_wind(metar), is_wet(metar), metar_temp(metar)
@@ -62,7 +67,11 @@ def _best_runway(divert: Divert, icao: str, metar: Metar | None) -> tuple[str, s
 
 
 def alternates(
-    divert: Divert, generator: Generator, destination: str, metar: MetarLookup, count: int = CHOICES
+    divert: Divert,
+    generator: Generator,
+    destination: str,
+    metar: MetarLookup,
+    count: int = CHOICES,
 ) -> list[Alternate]:
     """Suitable alternates for destination, nearest first; metar(icao) gives
     each airport's METAR"""

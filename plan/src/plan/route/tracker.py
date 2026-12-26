@@ -1,38 +1,42 @@
 import logging
 from types import EllipsisType
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
+from typing import Callable
 
-from nicegui import background_tasks, run, ui
+from nicegui import background_tasks
+from nicegui import run
+from nicegui import ui
 
 from ..core.geo import nm
 from ..core.grib import Winds
 from ..core.plan import Plan
 from ..core.terrain import Ground
 from ..core.types import MetarLookup
-from ..core.units import M_TO_FT, MS_TO_KT, NM_TO_FT
+from ..core.units import M_TO_FT
+from ..core.units import MS_TO_KT
+from ..core.units import NM_TO_FT
 from ..core.weather import metar_wind
-from ..map.route_map import ICON_DIAMOND, TOOLTIP_OPTIONS
+from ..map.route_map import ICON_DIAMOND
+from ..map.route_map import TOOLTIP_OPTIONS
 from ..planner.generate import Generator
 from ..takeoff.airframe import a20n
 from ..ui.style import DIVERT_COLOUR
 from ..ui.text import track_text
-from .divert import (
-    ON_PATH_FT,
-    TERRAIN_AREA_NM,
-    WELL_OFF_PATH_FT,
-    Divert,
-    direct_floor,
-    glide_check,
-    next_phase,
-    plan_route,
-    published_final_nm,
-    speeds,
-    vectors,
-    via_passed,
-    DivertTarget,
-    RunwayEnd,
-    Vectors,
-)
+from .divert import ON_PATH_FT
+from .divert import TERRAIN_AREA_NM
+from .divert import WELL_OFF_PATH_FT
+from .divert import Divert
+from .divert import DivertTarget
+from .divert import RunwayEnd
+from .divert import Vectors
+from .divert import direct_floor
+from .divert import glide_check
+from .divert import next_phase
+from .divert import plan_route
+from .divert import published_final_nm
+from .divert import speeds
+from .divert import vectors
+from .divert import via_passed
 from .divert_view import ils_text
 
 if TYPE_CHECKING:
@@ -98,16 +102,16 @@ class DivertTracker:
     def build(self):
         # Vectors to a diversion runway, shown while diverting
         with ui.row().classes("w-full items-start no-wrap") as self._box:
-            with ui.column().classes("flex-1 min-w-0 gap-0").style(
-                f"font-size: 0.85rem; color: {DIVERT_COLOUR}"
+            with (
+                ui.column()
+                .classes("flex-1 min-w-0 gap-0")
+                .style(f"font-size: 0.85rem; color: {DIVERT_COLOUR}")
             ):
                 self._title = ui.label("")
                 # Legs in their own colour, apart from the orange
                 # title
                 # One bullet per leg still to fly
-                self._legs = ui.label("").style(
-                    "white-space: pre-line; color: #ffc107"
-                )
+                self._legs = ui.label("").style("white-space: pre-line; color: #ffc107")
                 # Height against the glide path, shown on final
                 self._path = ui.label("")
             ui.button(icon="close", on_click=self.clear).props(
@@ -116,7 +120,11 @@ class DivertTracker:
         self._box.set_visibility(False)
 
     def start(
-        self, icao: str, label: str, runway: RunwayEnd, approach: str | None | EllipsisType = ...
+        self,
+        icao: str,
+        label: str,
+        runway: RunwayEnd,
+        approach: str | None | EllipsisType = ...,
     ):
         """Divert to runway at icao; approach defaults to the runway's
         preferred one"""
@@ -234,10 +242,10 @@ class DivertTracker:
             self._route = plan_route(
                 loc.latitude, loc.longitude, runway, min_final_nm=self._min_final
             )
-        self._phase = next_phase(
-            self._route, loc.latitude, loc.longitude, self._phase
-        )
-        if not self._via_passed and via_passed(self._route, loc.latitude, loc.longitude):
+        self._phase = next_phase(self._route, loc.latitude, loc.longitude, self._phase)
+        if not self._via_passed and via_passed(
+            self._route, loc.latitude, loc.longitude
+        ):
             self._via_passed = True
             # Worked out again from here without the descent leg's start
             self._floor = None
@@ -307,9 +315,7 @@ class DivertTracker:
                 )
             else:
                 to = f"{trk(direct.heading_mag)} {direct.distance:.0f}nm"
-            parts.append(
-                f"{to}, to {v.intercept_alt_ft}ft{descent}{decel}{minimum}"
-            )
+            parts.append(f"{to}, to {v.intercept_alt_ft}ft{descent}{decel}{minimum}")
         if not intercept.done:
             parts.append(
                 f"JOIN {trk(intercept.heading_mag)} {intercept.distance:.0f}nm at "
@@ -329,8 +335,7 @@ class DivertTracker:
             f"({v.glide_angle:.1f}°) VAPP {s.vapp:.0f} "
             f"(VLS {s.vls:.0f}{'' if s.vls_from_aircraft else '*'} "
             f"CONF {'F' if s.conf == 'FULL' else s.conf}, "
-            f"{s.weight_kg / 1000:.1f}t{mlw})"
-            + steer
+            f"{s.weight_kg / 1000:.1f}t{mlw})" + steer
         )
         self._title.set_text(
             f"{label} {runway.name} · {runway.length_ft}ft"

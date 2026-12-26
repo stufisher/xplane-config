@@ -32,15 +32,23 @@ def wind_text(metar: Metar, units: str = "KT") -> str:
     if metar.wind_speed.value() == 0.0:
         return "calm"
     speed = metar.wind_speed.string(units)
-    text = f"{_degrees(metar.wind_dir)} at {speed}" if metar.wind_dir else f"variable at {speed}"
+    text = (
+        f"{_degrees(metar.wind_dir)} at {speed}"
+        if metar.wind_dir
+        else f"variable at {speed}"
+    )
     if metar.wind_gust:
         text += f", gusting to {metar.wind_gust.string(units)}"
     if metar.wind_dir_from and metar.wind_dir_to:
-        text += f", varying {_degrees(metar.wind_dir_from)}-{_degrees(metar.wind_dir_to)}"
+        text += (
+            f", varying {_degrees(metar.wind_dir_from)}-{_degrees(metar.wind_dir_to)}"
+        )
     return text
 
 
-def plan_detail(plan: FMSPlan) -> tuple[tuple[str, str, str], tuple[str, str, str, str]]:
+def plan_detail(
+    plan: FMSPlan,
+) -> tuple[tuple[str, str, str], tuple[str, str, str, str]]:
     """Departure line as label, runway and SID, and arrival line as STAR,
     approach, runway and end, so each can carry a link or tooltip; each in the
     order it is flown, a transition as NAME.TRANS"""
@@ -55,7 +63,9 @@ def plan_detail(plan: FMSPlan) -> tuple[tuple[str, str, str], tuple[str, str, st
     return dep, arr
 
 
-def wind_heading(track_mag: float, wind: Wind | None, variation: float, airspeed_kt: float | None):
+def wind_heading(
+    track_mag: float, wind: Wind | None, variation: float, airspeed_kt: float | None
+):
     """Heading to hold a magnetic track in a (direction true, speed kt) wind,
     None without a wind or speed"""
     if not wind or wind[0] is None or not airspeed_kt or airspeed_kt < 50:
@@ -65,7 +75,9 @@ def wind_heading(track_mag: float, wind: Wind | None, variation: float, airspeed
     return (track_mag + math.degrees(math.asin(max(-1.0, min(1.0, ratio))))) % 360
 
 
-def track_text(track_mag: float, wind: Wind | None, variation: float, airspeed_kt: float | None):
+def track_text(
+    track_mag: float, wind: Wind | None, variation: float, airspeed_kt: float | None
+):
     """e.g. "TRK 136° (H 129°)": the track to fly in TRK mode, and the
     heading for it in HDG mode"""
     heading = wind_heading(track_mag, wind, variation, airspeed_kt)

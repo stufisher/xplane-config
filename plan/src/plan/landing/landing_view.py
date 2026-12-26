@@ -3,23 +3,23 @@
 from html import escape
 
 from ..core.weather import wind_components
-from ..planner.generate_view import BRAKE_COLOURS, PlannedLanding
-from ..touchdown.touchdown import TDZ_FT, Touchdown
-from ..takeoff.view import (
-    INK,
-    MUTED,
-    RWY_CENTER,
-    RWY_LEFT,
-    RWY_TOP,
-    RWY_WIDTH,
-    SOCK_REACH,
-    WIDTH,
-    WIND_X,
-    WIND_Y,
-    _text,
-    _windsock,
-    runway_drawing,
-)
+from ..planner.generate_view import BRAKE_COLOURS
+from ..planner.generate_view import PlannedLanding
+from ..takeoff.view import INK
+from ..takeoff.view import MUTED
+from ..takeoff.view import RWY_CENTER
+from ..takeoff.view import RWY_LEFT
+from ..takeoff.view import RWY_TOP
+from ..takeoff.view import RWY_WIDTH
+from ..takeoff.view import SOCK_REACH
+from ..takeoff.view import WIDTH
+from ..takeoff.view import WIND_X
+from ..takeoff.view import WIND_Y
+from ..takeoff.view import _text
+from ..takeoff.view import _windsock
+from ..takeoff.view import runway_drawing
+from ..touchdown.touchdown import TDZ_FT
+from ..touchdown.touchdown import Touchdown
 
 CRITICAL = BRAKE_COLOURS[""]
 # Landing grade colours: smooth, firm and hard
@@ -53,7 +53,9 @@ def _runway(planned: PlannedLanding) -> str:
         colour = BRAKE_COLOURS[mode] if fits else CRITICAL
         chosen = mode == planned.brake.mode
         # The chosen mode solid and thicker, the other dashed
-        style = 'stroke-width="4"' if chosen else 'stroke-width="2" stroke-dasharray="6 4"'
+        style = (
+            'stroke-width="4"' if chosen else 'stroke-width="2" stroke-dasharray="6 4"'
+        )
         parts.append(
             f'<line x1="{RWY_LEFT - 6}" y1="{y:.1f}" x2="{RWY_LEFT + RWY_WIDTH + 6}" '
             f'y2="{y:.1f}" stroke="{colour}" {style} stroke-linecap="round"/>'
@@ -65,7 +67,14 @@ def _runway(planned: PlannedLanding) -> str:
         last_label_y = label_y
         text = f"{mode} {needed:,.0f} ft" + ("" if fits else " beyond the end")
         parts.append(
-            _text(LABEL_X, label_y, text, 12, colour, weight="bold" if chosen else "normal")
+            _text(
+                LABEL_X,
+                label_y,
+                text,
+                12,
+                colour,
+                weight="bold" if chosen else "normal",
+            )
         )
     return "".join(parts)
 
@@ -114,7 +123,10 @@ def _wind(planned: PlannedLanding) -> str:
 def _summary(planned: PlannedLanding, ldg_flap_3: bool) -> str:
     s = planned.speeds
     lines = [
-        (f"{'Headwind' if s.headwind >= 0 else 'Tailwind'} {abs(s.headwind):.0f} kt", INK)
+        (
+            f"{'Headwind' if s.headwind >= 0 else 'Tailwind'} {abs(s.headwind):.0f} kt",
+            INK,
+        )
     ]
     if planned.wind and planned.wind[0] is not None:
         _, cross = wind_components(planned.wind, planned.runway.heading_true)

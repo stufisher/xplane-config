@@ -2,64 +2,67 @@
 with each fix's constraints beside it, the route in words with a table of
 its constraints, and a key, black on white, drawn from the sim's navdata."""
 
+import math
 from dataclasses import replace
 from html import escape
-import math
 from typing import Sequence
 
 from ..checklist.checks import sid_initial_alt
 from ..core.cifp import Leg
-from ..core.geo import flat_nm, point_at, true_bearing
-from ..core.types import Box, LatLon
-from .chart_view import (
-    FOCUS_MIN_NM,
-    FOCUS_TRANSITION_LEGS,
-    FONT,
-    INK,
-    KEY_HEIGHT,
-    MARGIN,
-    MUTED,
-    PAPER,
-    Point,
-    REFERENCED_NAVAID_NM,
-    STRIP_ROW,
-    WIDTH,
-    _Html,
-    _Projection,
-    _altitude,
-    _arrow,
-    _box,
-    _briefing_boxes,
-    _cell,
-    _clip_segment,
-    _curve,
-    _edge_point,
-    _entry_label,
-    _fix_label,
-    _fix_lines,
-    _hold_corners,
-    _holds,
-    _inside,
-    _key,
-    _level,
-    _line,
-    _navaid_fix,
-    _north_and_scale,
-    _overlaps,
-    _relief,
-    _svg,
-    _symbol,
-    _table,
-    _text,
-    _transition,
-)
-from .procedure import (
-    ProcedureChart,
-    position_texts,
-    route_texts,
-    speed_words,
-)
-from .procedure_path import CLIMB_PATHS, DME_PATHS, OPEN_LEG_NM, ProcedureRoute, procedure_routes
+from ..core.geo import flat_nm
+from ..core.geo import point_at
+from ..core.geo import true_bearing
+from ..core.types import Box
+from ..core.types import LatLon
+from .chart_view import FOCUS_MIN_NM
+from .chart_view import FOCUS_TRANSITION_LEGS
+from .chart_view import FONT
+from .chart_view import INK
+from .chart_view import KEY_HEIGHT
+from .chart_view import MARGIN
+from .chart_view import MUTED
+from .chart_view import PAPER
+from .chart_view import REFERENCED_NAVAID_NM
+from .chart_view import STRIP_ROW
+from .chart_view import WIDTH
+from .chart_view import Point
+from .chart_view import _altitude
+from .chart_view import _arrow
+from .chart_view import _box
+from .chart_view import _briefing_boxes
+from .chart_view import _cell
+from .chart_view import _clip_segment
+from .chart_view import _curve
+from .chart_view import _edge_point
+from .chart_view import _entry_label
+from .chart_view import _fix_label
+from .chart_view import _fix_lines
+from .chart_view import _hold_corners
+from .chart_view import _holds
+from .chart_view import _Html
+from .chart_view import _inside
+from .chart_view import _key
+from .chart_view import _level
+from .chart_view import _line
+from .chart_view import _navaid_fix
+from .chart_view import _north_and_scale
+from .chart_view import _overlaps
+from .chart_view import _Projection
+from .chart_view import _relief
+from .chart_view import _svg
+from .chart_view import _symbol
+from .chart_view import _table
+from .chart_view import _text
+from .chart_view import _transition
+from .procedure import ProcedureChart
+from .procedure import position_texts
+from .procedure import route_texts
+from .procedure import speed_words
+from .procedure_path import CLIMB_PATHS
+from .procedure_path import DME_PATHS
+from .procedure_path import OPEN_LEG_NM
+from .procedure_path import ProcedureRoute
+from .procedure_path import procedure_routes
 
 # Plan view
 PLAN_TOP = 120
@@ -73,7 +76,9 @@ ROW_H = 18
 NOT_IN_NAVDATA = "MSA, climb gradients and chart notes"
 
 
-def _fit_points(chart: ProcedureChart, routes: Sequence[ProcedureRoute]) -> list[LatLon]:
+def _fit_points(
+    chart: ProcedureChart, routes: Sequence[ProcedureRoute]
+) -> list[LatLon]:
     """Points the plan view frames: the runways and a readable area round
     them, the runway transitions and common route, the en-route transitions'
     legs nearest the airport, holds and nearby navaids"""
@@ -88,7 +93,11 @@ def _fit_points(chart: ProcedureChart, routes: Sequence[ProcedureRoute]) -> list
         points = [p for a, b, _, _ in segments for p in (a, b)] + [p for p, _ in fixes]
         if group == "enroute":
             fix_points = [p for p, _ in fixes]
-            near = fix_points[:FOCUS_TRANSITION_LEGS] if chart.kind == "SID" else fix_points[-FOCUS_TRANSITION_LEGS:]
+            near = (
+                fix_points[:FOCUS_TRANSITION_LEGS]
+                if chart.kind == "SID"
+                else fix_points[-FOCUS_TRANSITION_LEGS:]
+            )
             points = near + [a for a, _, _, kind in segments if kind != "leg"]
         every += points
     for hold in chart.holds.values():
@@ -96,7 +105,10 @@ def _fit_points(chart: ProcedureChart, routes: Sequence[ProcedureRoute]) -> list
             continue
         every += _hold_corners(hold, chart.variation)
     for nav in chart.navaids.values():
-        if nav.kind.startswith(("VOR", "NDB")) and flat_nm(chart.centre, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM:
+        if (
+            nav.kind.startswith(("VOR", "NDB"))
+            and flat_nm(chart.centre, (nav.lat, nav.lon)) <= REFERENCED_NAVAID_NM
+        ):
             every.append((nav.lat, nav.lon))
     return every
 
@@ -139,7 +151,11 @@ def _hold_text(hold: Leg) -> str:
         parts.append(f"{hold.course:03.0f}°")
     parts.append("L" if hold.turn == "L" else "R")
     if hold.distance:
-        parts.append(f"{hold.distance:g} MIN" if hold.distance_is_time else f"{hold.distance:g} NM")
+        parts.append(
+            f"{hold.distance:g} MIN"
+            if hold.distance_is_time
+            else f"{hold.distance:g} NM"
+        )
     if hold.speed:
         parts.append(speed_words(hold).upper().replace(" KT", ""))
     return " ".join(parts)
@@ -168,8 +184,15 @@ def _label_along(
             area = (cx - half_w, cy - half_h, cx + half_w, cy + half_h)
             if not any(_overlaps(area, other) for other in taken):
                 taken.append(area)
-                return _text(mx, my + dy, label, size, "middle", fill=colour,
-                             extra=f'transform="rotate({angle:.1f} {mx:.1f} {my:.1f})"')
+                return _text(
+                    mx,
+                    my + dy,
+                    label,
+                    size,
+                    "middle",
+                    fill=colour,
+                    extra=f'transform="rotate({angle:.1f} {mx:.1f} {my:.1f})"',
+                )
     return ""
 
 
@@ -181,7 +204,13 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
     ta = chart.transition_alt
     # Fitted first with stubs at their nm length, then redrawn with stubs a
     # fixed length on screen, as stubs have no end point to fit
-    project = _Projection(_fit_points(chart, procedure_routes(chart, OPEN_LEG_NM)), left, top, right, bottom)
+    project = _Projection(
+        _fit_points(chart, procedure_routes(chart, OPEN_LEG_NM)),
+        left,
+        top,
+        right,
+        bottom,
+    )
     routes = procedure_routes(chart, STUB_PX / project.px_per_nm)
     sid = chart.kind == "SID"
     parts = []
@@ -194,14 +223,19 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
         f'height="{bottom - top}"/></clipPath><g clip-path="url(#procedure-plan)">'
     )
     # The north arrow, scale bar and runways are kept clear of labels
-    taken: list[Box] = [(right - 40, top, right, top + 64), (left, bottom - 44, left + 120, bottom)]
+    taken: list[Box] = [
+        (right - 40, top, right, top + 64),
+        (left, bottom - 44, left + 120, bottom),
+    ]
     drawn = set()
     for threshold, far_end in chart.runways.values():
         if far_end and frozenset((threshold, far_end)) not in drawn:
             drawn.add(frozenset((threshold, far_end)))
             (tx, ty), (fx, fy) = project(threshold), project(far_end)
             parts.append(_line(tx, ty, fx, fy, 5))
-            taken.append((min(tx, fx) - 3, min(ty, fy) - 3, max(tx, fx) + 3, max(ty, fy) + 3))
+            taken.append(
+                (min(tx, fx) - 3, min(ty, fy) - 3, max(tx, fx) + 3, max(ty, fy) + 3)
+            )
 
     # Lines first, highlighted over the others; their labels are placed
     # once the fixes are, clear of them
@@ -215,10 +249,18 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
     for group, name, segments, fixes, lit in sorted(routes, key=lambda r: r[4]):
         colour = INK if lit else MUTED
         width = 2.0 if lit else 1.0
-        turn = [(project(a), project(b), leg) for a, b, leg, kind in segments if kind == "turn"]
+        turn = [
+            (project(a), project(b), leg)
+            for a, b, leg, kind in segments
+            if kind == "turn"
+        ]
         if turn:
-            path = "".join(f"M {px:.1f} {py:.1f} L {x:.1f} {y:.1f} " if i == 0 else f"L {x:.1f} {y:.1f} "
-                           for i, ((px, py), (x, y), _) in enumerate(turn))
+            path = "".join(
+                f"M {px:.1f} {py:.1f} L {x:.1f} {y:.1f} "
+                if i == 0
+                else f"L {x:.1f} {y:.1f} "
+                for i, ((px, py), (x, y), _) in enumerate(turn)
+            )
             parts.append(
                 f'<path d="{path.strip()}" fill="none" stroke="{colour}" '
                 f'stroke-width="{width}" stroke-dasharray="5 3"/>'
@@ -233,37 +275,72 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
             segments_drawn.append(((px, py), (x, y)))
             if kind == "turn":
                 continue
-            curve = _curve(px, py, x, y, leg, None, project, variation) if kind == "leg" else ""
+            curve = (
+                _curve(px, py, x, y, leg, None, project, variation)
+                if kind == "leg"
+                else ""
+            )
             if curve:
                 parts.append(
                     f'<path d="M {px:.1f} {py:.1f} {curve}" fill="none" stroke="{colour}" '
                     f'stroke-width="{width}"/>'
                 )
                 continue
-            parts.append(_line(px, py, x, y, width, "5 3" if kind in ("stub", "climb", "early") else "", colour))
+            parts.append(
+                _line(
+                    px,
+                    py,
+                    x,
+                    y,
+                    width,
+                    "5 3" if kind in ("stub", "climb", "early") else "",
+                    colour,
+                )
+            )
             if kind == "stub":
-                parts.append(_arrow(px, py, x, y).replace(f'fill="{INK}"', f'fill="{colour}"'))
+                parts.append(
+                    _arrow(px, py, x, y).replace(f'fill="{INK}"', f'fill="{colour}"')
+                )
                 labels.append(((px, py), (x, y), stub_label(leg, ta), colour))
                 continue
             if kind == "climb":
-                parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>')
-                labels.append(((px, py), (x, y), stub_label(replace(leg, alt1=None)), colour))
+                parts.append(
+                    f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>'
+                )
+                labels.append(
+                    ((px, py), (x, y), stub_label(replace(leg, alt1=None)), colour)
+                )
                 if leg.alt1 is not None and _inside((x, y), box):
                     climb_ends.append(((x, y), leg))
                 continue
             if kind == "dme":
-                parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>')
+                parts.append(
+                    f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2" fill="{colour}"/>'
+                )
                 if _inside((x, y), box):
                     dme_ends.append(((x, y), leg))
                 continue
             visible = _clip_segment((px, py), (x, y), box, 30)
-            if not visible or math.hypot(visible[1][0] - visible[0][0], visible[1][1] - visible[0][1]) < 50:
+            if (
+                not visible
+                or math.hypot(
+                    visible[1][0] - visible[0][0], visible[1][1] - visible[0][1]
+                )
+                < 50
+            ):
                 continue
             # Lengths flown from the earliest turn vary with where it's made
             length = "" if kind in ("early", "joined") else f" {flat_nm(a, b):.1f}"
             if leg.path in ("CI", "VI") and leg.course is not None:
                 prefix = "HDG " if leg.path == "VI" else ""
-                labels.append((visible[0], visible[1], f"{prefix}{leg.course:03.0f}°{length}", colour))
+                labels.append(
+                    (
+                        visible[0],
+                        visible[1],
+                        f"{prefix}{leg.course:03.0f}°{length}",
+                        colour,
+                    )
+                )
                 course = None
             elif leg.path == "CF" and leg.course is not None:
                 course = leg.course
@@ -274,15 +351,23 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
             if course is not None and leg.fix_kind == "VOR":
                 # Into a VOR, as the radial flown inbound and its track
                 radial = (course + 180) % 360
-                label = f"{leg.fix} R{round(radial) % 360:03d} ({course:03.0f}°){length}"
+                label = (
+                    f"{leg.fix} R{round(radial) % 360:03d} ({course:03.0f}°){length}"
+                )
                 labels.append((visible[0], visible[1], label, colour))
             elif course is not None:
-                labels.append((visible[0], visible[1], f"{course:03.0f}°{length}", colour))
+                labels.append(
+                    (visible[0], visible[1], f"{course:03.0f}°{length}", colour)
+                )
             # Direction of flight, three quarters along the visible part
             (ax, ay), (bx, by) = visible
             mx, my = ax + (bx - ax) * 0.75, ay + (by - ay) * 0.75
-            parts.append(_arrow(ax, ay, mx, my, 5).replace(f'fill="{INK}"', f'fill="{colour}"'))
-    parts += _holds([h for h in chart.holds.values() if h is not None], project, variation)
+            parts.append(
+                _arrow(ax, ay, mx, my, 5).replace(f'fill="{INK}"', f'fill="{colour}"')
+            )
+    parts += _holds(
+        [h for h in chart.holds.values() if h is not None], project, variation
+    )
     for hold in chart.holds.values():
         if hold is not None and hold.lat is not None and hold.course is not None:
             fix, outbound_start, outbound_end, abeam = (
@@ -303,7 +388,11 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
     fixes = [(xy, leg) for xy, leg, _ in chosen.values() if _inside(xy, box)]
     for nav in chart.navaids.values():
         xy = project((nav.lat, nav.lon))
-        if nav.kind.startswith(("VOR", "NDB")) and nav.ident not in chosen and _inside(xy, box):
+        if (
+            nav.kind.startswith(("VOR", "NDB"))
+            and nav.ident not in chosen
+            and _inside(xy, box)
+        ):
             fixes.append((xy, _navaid_fix(nav)))
     taken += [(x - 8, y - 8, x + 8, y + 8) for (x, y), _ in fixes]
 
@@ -330,13 +419,24 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
             i = inside.index(True)
             ex, ey = _edge_point(projected[i - 1], projected[i], box)
         parts.append(
-            _entry_label(ex, ey, name if group == "enroute" else end_leg.fix, end_leg, box, taken,
-                         chart.navaids.get(end_leg.fix), "to" if sid else "from", ta)
+            _entry_label(
+                ex,
+                ey,
+                name if group == "enroute" else end_leg.fix,
+                end_leg,
+                box,
+                taken,
+                chart.navaids.get(end_leg.fix),
+                "to" if sid else "from",
+                ta,
+            )
         )
 
     for (x, y), leg in fixes:
         parts.append(_symbol(x, y, leg))
-        lines = _fix_lines(leg, chart.navaids, names.get(leg.fix, []), position_texts(chart, leg))
+        lines = _fix_lines(
+            leg, chart.navaids, names.get(leg.fix, []), position_texts(chart, leg)
+        )
         if leg.fix in chart.holds:
             hold = chart.holds[leg.fix]
             lines.append((_hold_text(hold) if hold else "HOLD", 8, "bold", INK))
@@ -361,7 +461,10 @@ def _plan(chart: ProcedureChart, terrain: bool = False, frame: bool = True) -> s
         lines = [(f"at {_level(leg.alt1, ta)} or later", 9, "bold", colour)]
         parts.append(_fix_label(x, y, leg, lines, taken, segments_drawn, box, ta))
     # Labels along the lines keep off the turns
-    taken += [(min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)) for (ax, ay), (bx, by) in curves]
+    taken += [
+        (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+        for (ax, ay), (bx, by) in curves
+    ]
     for a, b, label, colour in labels:
         parts.append(_label_along(a, b, label, colour, taken))
 
@@ -388,7 +491,9 @@ def _wrap(text: str, size: int, width: float) -> list[str]:
 def title_for(chart: ProcedureChart) -> str:
     """e.g. "DIN2W SID RWY 27", "BEVA1G STAR" """
     runways = [name.removeprefix("RW") for name in chart.runway_transitions]
-    return f"{chart.name} {chart.kind}" + (f" RWY {'/'.join(runways)}" if runways else "")
+    return f"{chart.name} {chart.kind}" + (
+        f" RWY {'/'.join(runways)}" if runways else ""
+    )
 
 
 def briefing(chart: ProcedureChart) -> list[tuple[str, str]]:
@@ -403,7 +508,9 @@ def briefing(chart: ProcedureChart) -> list[tuple[str, str]]:
             # Named only when reached at a fix: a climb leg's own fix is where
             # it starts
             reached = {
-                leg.fix for leg in legs if leg.alt1 == alt and leg.path not in CLIMB_PATHS
+                leg.fix
+                for leg in legs
+                if leg.alt1 == alt and leg.path not in CLIMB_PATHS
             }
             where = where if where in reached else ""
             value = f"{alt}{'+' if kind == '+' else ''} {where}".strip()
@@ -411,13 +518,19 @@ def briefing(chart: ProcedureChart) -> list[tuple[str, str]]:
             value = "-"
         cells.append(("Initial climb", value))
     cells.append(("Trans alt", _transition(chart)))
-    cells.append(("Apt elev", f"{chart.airport_elevation}" if chart.airport_elevation else "-"))
+    cells.append(
+        ("Apt elev", f"{chart.airport_elevation}" if chart.airport_elevation else "-")
+    )
     services: dict[str, list[str]] = {}
     for service, mhz, _ in chart.frequencies:
         services.setdefault(service, []).append(f"{mhz:.3f}")
     for service in ("DEP", "APP") if chart.kind == "SID" else ("APP", "DEP"):
         found = services.get(service, [])
-        value = found[0] + (f" +{len(found) - 1}" if len(found) > 1 else "") if found else "-"
+        value = (
+            found[0] + (f" +{len(found) - 1}" if len(found) > 1 else "")
+            if found
+            else "-"
+        )
         cells.append((service, value))
     return cells
 
@@ -425,7 +538,9 @@ def briefing(chart: ProcedureChart) -> list[tuple[str, str]]:
 def _selected(chart: ProcedureChart) -> str:
     """The highlighted runway and transition, e.g. "RWY 27 · DIN transition" """
     lit = [
-        f"RWY {chart.runway.removeprefix('RW')}" if chart.runway_transition(chart.runway) else "",
+        f"RWY {chart.runway.removeprefix('RW')}"
+        if chart.runway_transition(chart.runway)
+        else "",
         f"{chart.transition} transition" if chart.transition else "",
     ]
     return " · ".join(w for w in lit if w)
@@ -500,7 +615,9 @@ def _text_block(chart: ProcedureChart, top: float) -> tuple[str, float]:
         parts.append(_line(left, y, right, y, 0.5, colour=MUTED))
         parts.append(_text(columns[0], y + 13, name, 10, weight="bold"))
         parts.append(_text(columns[1], y + 13, position, 10))
-        parts.append(_altitude(columns[2], y + 13, leg, 10, "start", chart.transition_alt))
+        parts.append(
+            _altitude(columns[2], y + 13, leg, 10, "start", chart.transition_alt)
+        )
         parts.append(_text(columns[3], y + 13, speed.upper(), 10))
         y += ROW_H + (12 if leg.alt_kind == "B" else 0)
     parts.append(_box(left, table_top, right - left, y - table_top))
@@ -526,7 +643,9 @@ def procedure_svg(chart: ProcedureChart, terrain: bool = False) -> str:
 def procedure_plan_svg(chart: ProcedureChart, terrain: bool = False) -> str:
     """The plan view alone and unframed, for the split chart"""
     body = _plan(chart, terrain, frame=False)
-    return _svg(f"{chart.icao} {title_for(chart)}", PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, body)
+    return _svg(
+        f"{chart.icao} {title_for(chart)}", PLAN_TOP, PLAN_BOTTOM - PLAN_TOP, body
+    )
 
 
 def procedure_briefing_html(chart: ProcedureChart) -> str:
@@ -549,9 +668,12 @@ def _altitude_html(leg: Leg, transition_alt: int | None = None) -> _Html:
         values = [(leg.alt1, "cs-below"), (leg.alt2, "cs-above")]
     else:
         values = [(leg.alt1, marks.get(leg.alt_kind, ""))]
-    return _Html("<br>".join(
-        f'<span class="cs-alt {mark}">{_level(alt, transition_alt)}</span>' for alt, mark in values
-    ))
+    return _Html(
+        "<br>".join(
+            f'<span class="cs-alt {mark}">{_level(alt, transition_alt)}</span>'
+            for alt, mark in values
+        )
+    )
 
 
 def procedure_text_html(chart: ProcedureChart) -> str:

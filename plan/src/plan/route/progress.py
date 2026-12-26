@@ -1,29 +1,31 @@
-from typing import TYPE_CHECKING, Callable, Sequence
+from typing import TYPE_CHECKING
+from typing import Callable
+from typing import Sequence
 
 from nicegui import ui
 
 from ..core.fms import FMSPlan
-from ..core.forecast import Storms, Turbulence
+from ..core.forecast import Storms
+from ..core.forecast import Turbulence
 from ..core.grib import Winds
 from ..core.plan import Plan
-from ..core.types import LatLon, MetarLookup
+from ..core.types import LatLon
+from ..core.types import MetarLookup
 from ..core.units import MS_TO_KT
-from ..planner.enroute import (
-    EnrouteHazard,
-    EnrouteStorm,
-    EnrouteTurbulence,
-    EnrouteWind,
-    TURB_ICON,
-    enroute_hazards,
-    enroute_storms,
-    enroute_text,
-    enroute_turbulence,
-    enroute_wind,
-    path_waypoints,
-    position_along,
-    route_length,
-    route_points,
-)
+from ..planner.enroute import TURB_ICON
+from ..planner.enroute import EnrouteHazard
+from ..planner.enroute import EnrouteStorm
+from ..planner.enroute import EnrouteTurbulence
+from ..planner.enroute import EnrouteWind
+from ..planner.enroute import enroute_hazards
+from ..planner.enroute import enroute_storms
+from ..planner.enroute import enroute_text
+from ..planner.enroute import enroute_turbulence
+from ..planner.enroute import enroute_wind
+from ..planner.enroute import path_waypoints
+from ..planner.enroute import position_along
+from ..planner.enroute import route_length
+from ..planner.enroute import route_points
 from ..planner.generate import block_minutes
 from ..planner.generate_view import severity_colour
 
@@ -74,9 +76,7 @@ class RouteProgress:
             self._bar = (
                 ui.element("div")
                 .classes("flex-1 relative")
-                .style(
-                    "height: 8px; background: #555; border-radius: 4px"
-                )
+                .style("height: 8px; background: #555; border-radius: 4px")
             )
             self._arr = ui.label("").classes("text-xs")
             self._text = ui.label("").classes("text-xs")
@@ -96,7 +96,9 @@ class RouteProgress:
         points = route_points(path, step=5)
         winds = self._winds_aloft()
         wind = enroute_wind(points, winds) if winds else None
-        self._fuel.set_route((route_length(path), wind.component if wind else 0.0), points)
+        self._fuel.set_route(
+            (route_length(path), wind.component if wind else 0.0), points
+        )
         self._fuel.update()
         hazards = enroute_hazards(points, self._metar_stations(), self._metar)
         hazard = max(hazards, key=lambda h: h.challenge.score, default=None)
@@ -117,7 +119,9 @@ class RouteProgress:
         loc = self._plan.location
         position = position_along(points, loc.latitude, loc.longitude)
         if not self._diverting():
-            self.show(plan, position, route_length(path), wind, hazards, storms, turbulence)
+            self.show(
+                plan, position, route_length(path), wind, hazards, storms, turbulence
+            )
 
     def eta_text(self, minutes: float, estimate: bool = False) -> str:
         """e.g. "ETA 42 min (14:35Z)", the time from the sim's zulu clock"""
@@ -127,7 +131,9 @@ class RouteProgress:
             text += f" ({int(arrival // 3600):02d}:{int(arrival % 3600 // 60):02d}Z)"
         return text + (", block estimate" if estimate else "")
 
-    def _plan_eta(self, remaining_nm: float, on_route: bool, failed: Sequence[str] = ()) -> str:
+    def _plan_eta(
+        self, remaining_nm: float, on_route: bool, failed: Sequence[str] = ()
+    ) -> str:
         """ETA at the current ground speed once the aircraft is on the route
         and above MIN_ETA_SPEED_KT; otherwise, as on the ground or before
         joining, the planner's block time for the distance left. With failed
@@ -210,7 +216,9 @@ class RouteProgress:
             filled,
             f"{position:.0f} / {total:.0f} nm"
             if plan and position is not None
-            else f"{total:.0f} nm" if plan else "",
+            else f"{total:.0f} nm"
+            if plan
+            else "",
             markers,
             tip=(
                 self._plan_eta(

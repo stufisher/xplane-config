@@ -6,17 +6,26 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi.responses import HTMLResponse
-from nicegui import app, ui
+from nicegui import app
+from nicegui import ui
 
-from ..charts.panel import CHART_KINDS, ChartPanel
+from ..charts.panel import CHART_KINDS
+from ..charts.panel import ChartPanel
 from ..core.places import download_missing
 from ..core.xplane import XPlanePaths
-from ..log.dialog import GRADES, flight_log_page, flight_page, landings_page, named_airports
-from ..log.store import FlightStore, ListFilter
+from ..log.dialog import GRADES
+from ..log.dialog import flight_log_page
+from ..log.dialog import flight_page
+from ..log.dialog import landings_page
+from ..log.dialog import named_airports
+from ..log.store import FlightStore
+from ..log.store import ListFilter
 from ..planner.generate import Generator
 from ..route.divert import Divert
-from ..touchdown.replays import Replays, replay_frame
-from .style import ECAM_CYAN, PRIMARY_COLOUR
+from ..touchdown.replays import Replays
+from ..touchdown.replays import replay_frame
+from .style import ECAM_CYAN
+from .style import PRIMARY_COLOUR
 
 # The header's sections: (label, icon, URL)
 SECTIONS = {
@@ -48,9 +57,15 @@ def _page_setup(title: str, section: str):
     # The app's styles, which darken the map tiles
     ui.add_css(Path(__file__).parent / "style.css")
     ui.add_css(Path(__file__).parent / "review.css")
-    with ui.header().classes("review-header justify-center py-0").style(f"height: {HEADER_PX}px"):
+    with (
+        ui.header()
+        .classes("review-header justify-center py-0")
+        .style(f"height: {HEADER_PX}px")
+    ):
         # The same column as the pages' content, so the sections line up with it
-        with ui.row().classes("review-header-sections w-full max-w-5xl h-full items-center no-wrap gap-1"):
+        with ui.row().classes(
+            "review-header-sections w-full max-w-5xl h-full items-center no-wrap gap-1"
+        ):
             for key, (label, icon, url) in SECTIONS.items():
                 # Links, so a section can open in a new tab
                 ui.button(label, icon=icon).props(
@@ -73,19 +88,31 @@ def _query(find: ListFilter | None, **more: str | None) -> str:
     return f"?{urlencode(params)}" if params else ""
 
 
-def _parse_find(review: "Review", route: str | None, q: str | None, replay: bool, unstable: bool,
-                missed: bool, landing: str | None) -> ListFilter:
+def _parse_find(
+    review: "Review",
+    route: str | None,
+    q: str | None,
+    replay: bool,
+    unstable: bool,
+    missed: bool,
+    landing: str | None,
+) -> ListFilter:
     """The filter in a URL, with the airports its text names by city or IATA code"""
     parts = (route or "").upper().split("-")
     return ListFilter(
         route=(parts[0], parts[1]) if len(parts) == 2 and all(parts) else None,
-        text=q or "", icaos=named_airports(review.store, review.generator.board, q or ""),
-        replay=replay, unstable=unstable, missed=missed,
+        text=q or "",
+        icaos=named_airports(review.store, review.generator.board, q or ""),
+        replay=replay,
+        unstable=unstable,
+        missed=missed,
         grade=landing if landing in GRADES else None,
     )
 
 
-def _open_flight(flight_id: int, find: ListFilter | None = None, tab: str | None = None):
+def _open_flight(
+    flight_id: int, find: ListFilter | None = None, tab: str | None = None
+):
     """The flight's page, on tab when given; its link back to the log and
     its earlier and later flights follow find"""
     ui.navigate.to(f"/flight/{flight_id}{_query(find, tab=tab)}")
@@ -93,14 +120,26 @@ def _open_flight(flight_id: int, find: ListFilter | None = None, tab: str | None
 
 def _open_replay(flight_id: int, at: float | None = None):
     """The replay page, starting at the time at in it when given"""
-    ui.navigate.to(f"/flight/{flight_id}/replay" + (f"?at={at:.2f}" if at is not None else ""))
+    ui.navigate.to(
+        f"/flight/{flight_id}/replay" + (f"?at={at:.2f}" if at is not None else "")
+    )
 
 
-def _charts_url(icao: str | None, kind: str = "Approach", approach: str | None = None,
-                runway: str | None = None, procedure: str | None = None) -> str:
+def _charts_url(
+    icao: str | None,
+    kind: str = "Approach",
+    approach: str | None = None,
+    runway: str | None = None,
+    procedure: str | None = None,
+) -> str:
     """The charts page on a chart; an approach chart's kind is left out"""
-    params = {"icao": icao, "chart": kind if kind != "Approach" else None,
-              "approach": approach, "runway": runway, "procedure": procedure}
+    params = {
+        "icao": icao,
+        "chart": kind if kind != "Approach" else None,
+        "approach": approach,
+        "runway": runway,
+        "procedure": procedure,
+    }
     params = {key: value for key, value in params.items() if value}
     return "/charts" + (f"?{urlencode(params)}" if params else "")
 
@@ -113,21 +152,34 @@ def register(review: Review):
     """The review pages and routes"""
 
     @ui.page("/")
-    async def log_page(route: str | None = None, q: str | None = None, replay: bool = False,
-                       unstable: bool = False, missed: bool = False, landing: str | None = None):
+    async def log_page(
+        route: str | None = None,
+        q: str | None = None,
+        replay: bool = False,
+        unstable: bool = False,
+        missed: bool = False,
+        landing: str | None = None,
+    ):
         """The log, filtered as the URL gives, which follows each change to
         the filter so a reload or the way back from a flight keeps it"""
         _page_setup("Flight log", "log")
-        shown = {"find": _parse_find(review, route, q, replay, unstable, missed, landing)}
+        shown = {
+            "find": _parse_find(review, route, q, replay, unstable, missed, landing)
+        }
 
         def picked(new: ListFilter | None):
             shown["find"] = new
             ui.navigate.history.replace(f"/{_query(new)}")
 
         await flight_log_page(
-            review.store, review.generator.board, review.generator.positions,
+            review.store,
+            review.generator.board,
+            review.generator.positions,
             lambda flight_id: _open_flight(flight_id, shown["find"]),
-            _open_replay, lambda: ui.navigate.to("/landings"), shown["find"], picked,
+            _open_replay,
+            lambda: ui.navigate.to("/landings"),
+            shown["find"],
+            picked,
         )
 
     @ui.page("/landings")
@@ -136,9 +188,16 @@ def register(review: Review):
         landings_page(review.store, _open_flight, _open_replay, review.replays.review)
 
     @ui.page("/flight/{flight_id}")
-    def detail_page(flight_id: int, route: str | None = None, q: str | None = None, replay: bool = False,
-                    unstable: bool = False, missed: bool = False, landing: str | None = None,
-                    tab: str | None = None):
+    def detail_page(
+        flight_id: int,
+        route: str | None = None,
+        q: str | None = None,
+        replay: bool = False,
+        unstable: bool = False,
+        missed: bool = False,
+        landing: str | None = None,
+        tab: str | None = None,
+    ):
         """A flight, on the tab in the URL, which follows the tab picked;
         its earlier and later flights are those of the log's filter"""
         flight = review.store.flight(flight_id)
@@ -151,32 +210,62 @@ def register(review: Review):
             shown["tab"] = name
             ui.navigate.history.replace(f"/flight/{flight_id}{_query(find, tab=name)}")
 
-        _page_setup(" ".join(filter(None, [flight.flight_no, flight.dep, "→", flight.diverted_to or flight.arr])), "log")
+        _page_setup(
+            " ".join(
+                filter(
+                    None,
+                    [
+                        flight.flight_no,
+                        flight.dep,
+                        "→",
+                        flight.diverted_to or flight.arr,
+                    ],
+                )
+            ),
+            "log",
+        )
         flight_page(
-            review.store, review.generator.board, review.generator.runway_heading, flight, _open_replay, _open_charts, f"/{_query(find)}",
-            review.store.neighbours(flight_id, find), lambda other: _open_flight(other, find, shown["tab"]),
-            tab, tab_picked,
+            review.store,
+            review.generator.board,
+            review.generator.runway_heading,
+            flight,
+            _open_replay,
+            _open_charts,
+            f"/{_query(find)}",
+            review.store.neighbours(flight_id, find),
+            lambda other: _open_flight(other, find, shown["tab"]),
+            tab,
+            tab_picked,
         )
 
     @ui.page("/flight/{flight_id}/replay")
     def replay_page(flight_id: int, at: float | None = None):
         """The replay framed in a page with a way back to its flight"""
-        if review.store.flight(flight_id) is None or not review.store.has_landing(flight_id):
+        if review.store.flight(flight_id) is None or not review.store.has_landing(
+            flight_id
+        ):
             return HTMLResponse("No landing replay for this flight", status_code=404)
         label = review.replays.label(flight_id)
         _page_setup(f"Replay {label}", "log")
         # The frame fills the window below the header and the bar
-        ui.query(".nicegui-content").classes("p-0 gap-0 no-wrap").style(f"height: calc(100vh - {HEADER_PX}px)")
+        ui.query(".nicegui-content").classes("p-0 gap-0 no-wrap").style(
+            f"height: calc(100vh - {HEADER_PX}px)"
+        )
         with ui.row().classes("w-full items-center no-wrap gap-2 px-2 py-1"):
-            ui.button("Flight", icon="arrow_back", on_click=lambda: _open_flight(flight_id)).props(
-                "flat dense no-caps"
-            )
+            ui.button(
+                "Flight", icon="arrow_back", on_click=lambda: _open_flight(flight_id)
+            ).props("flat dense no-caps")
             ui.label(f"Landing replay · {label}").classes("text-subtitle2 ellipsis")
         replay_frame(flight_id, at)
 
     @ui.page("/charts")
-    async def charts_page(icao: str | None = None, chart: str | None = None, approach: str | None = None,
-                          runway: str | None = None, procedure: str | None = None):
+    async def charts_page(
+        icao: str | None = None,
+        chart: str | None = None,
+        approach: str | None = None,
+        runway: str | None = None,
+        procedure: str | None = None,
+    ):
         """Charts filling the window, on any airport and chart type, starting
         on the one in the URL, which follows each chart picked so a reload
         keeps it"""
@@ -192,8 +281,12 @@ def register(review: Review):
         # Each browser gets its own panel, as it keeps its widgets
         panel = ChartPanel(None, review.paths, review.generator, review.divert)
         await panel.fill(
-            container, icao.upper() if icao else None, approach,
-            chart if chart in CHART_KINDS else "Approach", runway, procedure,
+            container,
+            icao.upper() if icao else None,
+            approach,
+            chart if chart in CHART_KINDS else "Approach",
+            runway,
+            procedure,
             lambda *picked: ui.navigate.history.replace(_charts_url(*picked)),
         )
 

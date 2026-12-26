@@ -1,16 +1,26 @@
 import time
-from typing import Awaitable, Callable
+from typing import Awaitable
+from typing import Callable
 
-from nicegui import background_tasks, events, ui
+from nicegui import background_tasks
+from nicegui import events
+from nicegui import ui
 
 from ..charts.chart import ApproachChart
-from ..charts.chart_view import hold_paths, missed_path
-from ..core.fms import FMSPlan, Waypoint, latlon_to_fms
+from ..charts.chart_view import hold_paths
+from ..charts.chart_view import missed_path
+from ..core.fms import FMSPlan
+from ..core.fms import Waypoint
+from ..core.fms import latlon_to_fms
 from ..core.plan import Plan
 from ..core.types import ArrivalLookup
 from ..ui.widgets import ToggleButton
+from .route_map import ICON_PLANE
+from .route_map import ROTATED_MARKER_JS
+from .route_map import draw_route
+from .route_map import fit_route
+from .route_map import remove_layers
 from .weather_layer import WeatherLayer
-from .route_map import ICON_PLANE, ROTATED_MARKER_JS, draw_route, fit_route, remove_layers
 
 
 class MapView:
@@ -57,7 +67,9 @@ class MapView:
         loc = self._plan.location
 
         # The weather's button, time and scale sit over the map
-        with ui.element("div").classes("relative flex flex-col no-wrap flex-1 min-h-0 w-full"):
+        with ui.element("div").classes(
+            "relative flex flex-col no-wrap flex-1 min-h-0 w-full"
+        ):
             self.leaflet = ui.leaflet(
                 center=(
                     loc.latitude if loc.latitude is not None else 0,
@@ -76,9 +88,7 @@ class MapView:
             ),
             options={
                 "rotationOrigin": "center center",
-                "rotationAngle": (
-                    (loc.psi - 45) if loc.psi is not None else 0
-                ),
+                "rotationAngle": ((loc.psi - 45) if loc.psi is not None else 0),
             },
         )
         self._marker = aircraft_marker
@@ -103,7 +113,9 @@ class MapView:
         self._layers = draw_route(self.leaflet, segments)
         self.weather.route_wind.update()
 
-    def _missed_approach(self, plan: FMSPlan) -> tuple[list[Waypoint], list[list[Waypoint]]] | None:
+    def _missed_approach(
+        self, plan: FMSPlan
+    ) -> tuple[list[Waypoint], list[list[Waypoint]]] | None:
         """(missed approach, holds) as map waypoints for the approach, read
         from the navdata once in the background and the route drawn again
         when they arrive; None until then or without an approach"""

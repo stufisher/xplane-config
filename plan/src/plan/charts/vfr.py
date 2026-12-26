@@ -1,10 +1,10 @@
 """VFR chart data from the sim: airspace from airspaces/airspace.txt (OpenAir),
 VFR reporting points from earth_fix.dat, and nearby airports."""
 
-from dataclasses import dataclass
 import math
 import os
 import threading
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..core.earth_nav import read_navaids
@@ -89,7 +89,11 @@ def _parse_airspaces(path: str) -> list[Airspace]:
             lons = [p[1] for p in polygon]
             found.append(
                 Airspace(
-                    cls, name or "", lower or "", upper or "", list(polygon),
+                    cls,
+                    name or "",
+                    lower or "",
+                    upper or "",
+                    list(polygon),
                     (min(lats), max(lats), min(lons), max(lons)),
                 )
             )
@@ -117,7 +121,9 @@ def _parse_airspaces(path: str) -> list[Airspace]:
 def airspaces(paths: XPlanePaths, bounds: Bounds) -> list[Airspace]:
     """Airspaces overlapping bounds (lat min, lat max, lon min, lon max); the
     file is read once"""
-    path = os.path.join(paths.root, "Resources", "default data", "airspaces", "airspace.txt")
+    path = os.path.join(
+        paths.root, "Resources", "default data", "airspaces", "airspace.txt"
+    )
     with _lock:
         if path not in _airspaces:
             try:
@@ -142,7 +148,9 @@ def reporting_points(paths: XPlanePaths, bounds: Bounds) -> list[ReportingPoint]
                         if chr(int(p[5]) & 0xFF) != VFR_TYPE:
                             continue
                         points.append(
-                            ReportingPoint(p[2], " ".join(p[6:]), float(p[0]), float(p[1]))
+                            ReportingPoint(
+                                p[2], " ".join(p[6:]), float(p[0]), float(p[1])
+                            )
                         )
             except OSError:
                 pass
@@ -170,7 +178,9 @@ def magnetic_variation(paths: XPlanePaths, lat: float, lon: float) -> float | No
     return best.variation if distance <= VARIATION_RANGE_NM else None
 
 
-def nearby_airports(airports: dict[str, AirportRecord], bounds: Bounds) -> list[NearbyAirport]:
+def nearby_airports(
+    airports: dict[str, AirportRecord], bounds: Bounds
+) -> list[NearbyAirport]:
     """Land airports inside bounds from airports-py records (ICAO -> record)"""
     la0, la1, lo0, lo1 = bounds
     found = []
@@ -180,7 +190,9 @@ def nearby_airports(airports: dict[str, AirportRecord], bounds: Bounds) -> list[
         lat, lon = info.get("latitude"), info.get("longitude")
         if lat is None or lon is None or not (la0 <= lat <= la1 and lo0 <= lon <= lo1):
             continue
-        found.append(NearbyAirport(icao, info.get("airport", ""), info["type"], lat, lon))
+        found.append(
+            NearbyAirport(icao, info.get("airport", ""), info["type"], lat, lon)
+        )
     return found
 
 
@@ -205,8 +217,9 @@ def read_vfr(
     """VfrChart round icao with the circuit to runway (35L), None when
     airports-py doesn't know the airport. The circuit side is apt.dat's
     traffic pattern for the runway, else left-hand, marked assumed."""
-    from .chart import airport_details, traffic_patterns
     from ..planner.generate import reciprocal_runway
+    from .chart import airport_details
+    from .chart import traffic_patterns
     from .vfr_view import VfrChart
 
     info = generator.airports.get(icao)
@@ -214,8 +227,13 @@ def read_vfr(
         return None
     lat, lon = info["latitude"], info["longitude"]
     bounds = bounds_around(lat, lon, radius_nm * 1.2)
-    ends = {f"RW{name}": (end.lat, end.lon) for name, end in generator.runway_ends(icao).items()}
-    runways = [(name, end, ends.get(reciprocal_runway(name))) for name, end in ends.items()]
+    ends = {
+        f"RW{name}": (end.lat, end.lon)
+        for name, end in generator.runway_ends(icao).items()
+    }
+    runways = [
+        (name, end, ends.get(reciprocal_runway(name))) for name, end in ends.items()
+    ]
     frequencies, transition_alt, _ = airport_details(paths.apt, icao)
     patterns = traffic_patterns(paths.apt, icao)
     circuit = None

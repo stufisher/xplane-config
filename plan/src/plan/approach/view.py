@@ -2,8 +2,12 @@
 
 from html import escape
 
-from ..ui.style import ECAM_CYAN, PART_COLOURS
-from .gate import Gate, checks, failures, first_failure
+from ..ui.style import ECAM_CYAN
+from ..ui.style import PART_COLOURS
+from .gate import Gate
+from .gate import checks
+from .gate import failures
+from .gate import first_failure
 
 GOOD = PART_COLOURS["good"]
 FAIR = PART_COLOURS["fair"]
@@ -50,7 +54,9 @@ def _summary(gate: Gate) -> str:
     """Flaps, gear, speed and sink when stable, else the failed checks"""
     if gate.stable:
         shown = {"Flaps", "Gear", "Speed", "Sink"}
-        return ", ".join(f"{c.name} {c.value}" for c in checks(gate) if c.name in shown and c.ok)
+        return ", ".join(
+            f"{c.name} {c.value}" for c in checks(gate) if c.name in shown and c.ok
+        )
     return ", ".join(f"{c.name} {c.value}" for c in failures(gate))
 
 
@@ -82,14 +88,24 @@ def gates_html(gates: list[Gate], compact: bool = False) -> str:
         name = f"{gate.gate_ft} ft"
         if numbered:
             name = f"APPR {gate.approach} · {name}"
-        verdict = _span("<b>Stable</b>", GOOD) if gate.stable else _span("<b>Not stable</b>", FAIR)
-        where = f"{gate.height_ft:.0f} ft above {gate.airport}" if gate.height_ft is not None else ""
+        verdict = (
+            _span("<b>Stable</b>", GOOD)
+            if gate.stable
+            else _span("<b>Not stable</b>", FAIR)
+        )
+        where = (
+            f"{gate.height_ft:.0f} ft above {gate.airport}"
+            if gate.height_ft is not None
+            else ""
+        )
         rows.append(
             f"<tr><td {cell}>{name}</td><td {cell}>{verdict}</td>"
             f"<td {cell}>{escape(_short_summary(gate) if compact else _summary(gate))}</td>"
         )
         if not compact:
-            rows[-1] += f'<td style="padding: 2px 8px; color: grey">{escape(where)}</td>'
+            rows[-1] += (
+                f'<td style="padding: 2px 8px; color: grey">{escape(where)}</td>'
+            )
         rows[-1] += "</tr>"
     return f"<table>{''.join(rows)}</table>"
 

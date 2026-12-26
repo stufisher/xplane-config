@@ -1,33 +1,40 @@
-from datetime import datetime
 import json
-from typing import Callable, Iterable, Sequence
+from datetime import datetime
+from typing import Callable
+from typing import Iterable
+from typing import Sequence
 
 from metar.Metar import Metar
-from nicegui import events, run, ui
+from nicegui import events
+from nicegui import run
+from nicegui import ui
 
-from ..core.grib import HIGH_CLOUD, LOW_CLOUD, MIDDLE_CLOUD, Winds
+from ..core.grib import HIGH_CLOUD
+from ..core.grib import LOW_CLOUD
+from ..core.grib import MIDDLE_CLOUD
+from ..core.grib import Winds
 from ..core.types import LatLon
 from ..core.weather import WeatherSource
-from .metar_dots import DOT_COLOURS, MetarDots
+from .metar_dots import DOT_COLOURS
+from .metar_dots import MetarDots
 from .route_map import remove_layers
-from .route_wind import RouteWind, route_wind_scale
-from .weather_tiles import (
-    CB_COLOURS,
-    EACH_CLOUD_ALPHA,
-    MAX_ZOOM,
-    ONE_CLOUD_ALPHA,
-    RAIN_COLOURS,
-    SNOW_COLOURS,
-    TURB_COLOURS,
-    WIND_COLOURS,
-    CloudMap,
-    PrecipMap,
-    TurbulenceMap,
-    WeatherMap,
-    WeatherTiles,
-    WindMap,
-    Colours,
-)
+from .route_wind import RouteWind
+from .route_wind import route_wind_scale
+from .weather_tiles import CB_COLOURS
+from .weather_tiles import EACH_CLOUD_ALPHA
+from .weather_tiles import MAX_ZOOM
+from .weather_tiles import ONE_CLOUD_ALPHA
+from .weather_tiles import RAIN_COLOURS
+from .weather_tiles import SNOW_COLOURS
+from .weather_tiles import TURB_COLOURS
+from .weather_tiles import WIND_COLOURS
+from .weather_tiles import CloudMap
+from .weather_tiles import Colours
+from .weather_tiles import PrecipMap
+from .weather_tiles import TurbulenceMap
+from .weather_tiles import WeatherMap
+from .weather_tiles import WeatherTiles
+from .weather_tiles import WindMap
 
 OFF, PRECIP, CLOUD, WIND, TURB = "off", "precip", "cloud", "wind", "turbulence"
 LAYERS = {
@@ -72,7 +79,9 @@ HOLLOW_ZOOM = 7
 # Over the map, above Leaflet's own controls
 OVER_MAP = "position: absolute; z-index: 1000"
 # Just below the zoom buttons, lined up with them
-BUTTON_STYLE = f"{OVER_MAP}; left: 10px; top: 84px; width: 34px; height: 34px; min-height: 0"
+BUTTON_STYLE = (
+    f"{OVER_MAP}; left: 10px; top: 84px; width: 34px; height: 34px; min-height: 0"
+)
 # Black as the zoom buttons, and dark teal while a layer is on
 BUTTON_OFF, BUTTON_ON = "black", "primary"
 
@@ -90,8 +99,10 @@ class SourceRow:
 
     def __init__(self):
         with ui.element("div").classes("flex items-center gap-1"):
-            self._live = ui.label("LIVE").classes("px-1 rounded font-bold").style(
-                "background: #c62828; color: white"
+            self._live = (
+                ui.label("LIVE")
+                .classes("px-1 rounded font-bold")
+                .style("background: #c62828; color: white")
             )
             self._text = ui.label()
 
@@ -201,27 +212,44 @@ class WeatherLayer:
                 self._cloud = e.value
                 await self.update()
 
-            async def toggle_route_wind(e: events.ValueChangeEventArguments[bool | None]):
+            async def toggle_route_wind(
+                e: events.ValueChangeEventArguments[bool | None],
+            ):
                 menu.close()
                 self._route_wind_on = e.value
                 await self.update()
 
-            self._radio = ui.radio(self._offered(), value=self._choice, on_change=choose)
+            self._radio = ui.radio(
+                self._offered(), value=self._choice, on_change=choose
+            )
             self._radio.classes("pr-3")
-            level = ui.select(
-                LEVELS, value=self._level, label="Level", on_change=choose_level
-            ).props("dense").classes("mx-3 mb-2")
+            level = (
+                ui.select(
+                    LEVELS, value=self._level, label="Level", on_change=choose_level
+                )
+                .props("dense")
+                .classes("mx-3 mb-2")
+            )
             level.set_visibility(False)
-            cloud = ui.select(
-                CLOUD_LEVELS, value=self._cloud, label="Cloud", on_change=choose_cloud
-            ).props("dense").classes("mx-3 mb-2")
+            cloud = (
+                ui.select(
+                    CLOUD_LEVELS,
+                    value=self._cloud,
+                    label="Cloud",
+                    on_change=choose_cloud,
+                )
+                .props("dense")
+                .classes("mx-3 mb-2")
+            )
             cloud.set_visibility(False)
             ui.separator()
             ui.checkbox("Route wind", on_change=toggle_route_wind).classes("pr-3")
 
     def _offered(self) -> dict[str, str]:
         """The layers to choose from; turbulence has no live source"""
-        return {k: name for k, name in LAYERS.items() if k != TURB or not self._weather.live}
+        return {
+            k: name for k, name in LAYERS.items() if k != TURB or not self._weather.live
+        }
 
     def _offer_layers(self):
         """Follow the live weather button, turning off a layer it takes away"""
@@ -243,9 +271,13 @@ class WeatherLayer:
         leaflet.on("init", self._draw_dots)
         self.route_wind.build(leaflet)
         self._build_button()
-        with ui.element("div").classes("left-2 bottom-6 px-2 py-1 rounded text-xs").style(
-            f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
-        ) as self._key:
+        with (
+            ui.element("div")
+            .classes("left-2 bottom-6 px-2 py-1 rounded text-xs")
+            .style(
+                f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
+            ) as self._key
+        ):
             with ui.element("div") as self._route_key:
                 self._route_source = SourceRow()
                 ui.html(route_wind_scale(), sanitize=False)
@@ -259,7 +291,10 @@ class WeatherLayer:
                         + scale_bar("CB cover, %", CB_COLOURS, 100),
                         (WIND, None): scale_bar("Wind, kt", WIND_COLOURS),
                         (TURB, None): scale_bar(
-                            "Turbulence", TURB_COLOURS, names=("moderate", "severe"), width=60
+                            "Turbulence",
+                            TURB_COLOURS,
+                            names=("moderate", "severe"),
+                            width=60,
                         ),
                         (CLOUD, ALL_CLOUD): cloud_scale(
                             "Overcast levels", range(4), 3 * EACH_CLOUD_ALPHA
@@ -295,7 +330,9 @@ class WeatherLayer:
     def _read_turbulence(self) -> tuple[TurbulenceMap | None, None]:
         """The turbulence at the level chosen, as _read_wind gives the winds"""
         turbulence = self._weather.turbulence(self._now())
-        return TurbulenceMap(turbulence, self._flight_level()) if turbulence else None, None
+        return TurbulenceMap(
+            turbulence, self._flight_level()
+        ) if turbulence else None, None
 
     def _read_cloud(self) -> tuple[CloudMap | None, None]:
         """The cloud at the levels chosen, as _read_wind gives the winds"""
@@ -378,5 +415,7 @@ class WeatherLayer:
             self._draw_dots()
 
     def _draw_dots(self):
-        args = json.dumps([self._leaflet.id, self._dots_url, DOT_COLOURS, HOLLOW_ZOOM])[1:-1]
+        args = json.dumps([self._leaflet.id, self._dots_url, DOT_COLOURS, HOLLOW_ZOOM])[
+            1:-1
+        ]
         self._leaflet.client.run_javascript(f"metarDots({args})")

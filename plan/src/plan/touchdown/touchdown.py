@@ -4,14 +4,16 @@ the score follow the Landing Performance FlyWithLua script v3.0 (itself from
 "Landing Rate for Lua" by Dan Berry), with its narrowbody profile. The
 touchdown point and centreline parts and the reweighting are my own."""
 
-from collections import deque
-from dataclasses import dataclass
 import math
 import time
+from collections import deque
+from dataclasses import dataclass
 from typing import Callable
 
-from ..core.apt import Runway, opposite_end
-from ..core.units import M_TO_FT, MS_TO_KT
+from ..core.apt import Runway
+from ..core.apt import opposite_end
+from ..core.units import M_TO_FT
+from ..core.units import MS_TO_KT
 
 # Peak g is gathered for this long after first contact, s
 PEAK_G_S = 2
@@ -144,20 +146,27 @@ class Touchdown:
             shares["Centreline"] = _centre_share(self.off_centre_ft)
         if self.crab_scored:
             shares["Crab"] = _crab_share(self.crab)
-        return [(name, share * WEIGHTS[name], WEIGHTS[name]) for name, share in shares.items()]
+        return [
+            (name, share * WEIGHTS[name], WEIGHTS[name])
+            for name, share in shares.items()
+        ]
 
     @property
     def crab_scored(self) -> bool:
         """A crab was measured and the crosswind, when known, calls for a de-crab"""
         if self.crab is None:
             return False
-        return self.wind_cross_kt is None or abs(self.wind_cross_kt) >= CRAB_MIN_CROSS_KT
+        return (
+            self.wind_cross_kt is None or abs(self.wind_cross_kt) >= CRAB_MIN_CROSS_KT
+        )
 
     @property
     def score(self) -> int:
         """Out of 100, scaled up from the parts scored when off a known runway"""
         parts = self.parts
-        total = sum(points for _, points, _ in parts) * 100 / sum(o for _, _, o in parts)
+        total = (
+            sum(points for _, points, _ in parts) * 100 / sum(o for _, _, o in parts)
+        )
         return max(0, min(100, round(total)))
 
     @property
@@ -166,7 +175,7 @@ class Touchdown:
 
     @property
     def score_grade(self) -> str:
-        """"good", "fair" or "bad" for the overall score"""
+        """ "good", "fair" or "bad" for the overall score"""
         return share_grade(self.score, 100)
 
     @property
@@ -198,7 +207,7 @@ class Touchdown:
 
     @property
     def vs_grade(self) -> str:
-        """"good", "fair" or "bad" for the rate alone"""
+        """ "good", "fair" or "bad" for the rate alone"""
         if self.vs_fpm >= HARD_FPM:
             return "bad"
         return "fair" if self.vs_fpm >= FIRM_FPM else "good"
@@ -217,7 +226,9 @@ class Touchdown:
             return None
         if self.zone != "TDZ":
             return "bad"
-        return "good" if abs(self.past_threshold_ft - AIM_FT) <= GOOD_POINT_FT else "fair"
+        return (
+            "good" if abs(self.past_threshold_ft - AIM_FT) <= GOOD_POINT_FT else "fair"
+        )
 
     @property
     def centre_grade(self) -> str | None:
@@ -253,7 +264,7 @@ class Touchdown:
 
     @property
     def zone(self) -> str | None:
-        """"short", "TDZ" or "long", None off a known runway"""
+        """ "short", "TDZ" or "long", None off a known runway"""
         if self.past_threshold_ft is None:
             return None
         if self.past_threshold_ft < 0:
@@ -270,7 +281,9 @@ class Touchdown:
         if self.bounces:
             parts.append(self.bounces_text)
         if self.runway:
-            parts.append(f"{self.icao} RW{self.runway} {self.point_text}, {self.centre_text}")
+            parts.append(
+                f"{self.icao} RW{self.runway} {self.point_text}, {self.centre_text}"
+            )
         return " · ".join(parts)
 
 
@@ -292,7 +305,9 @@ def compare(previous: "Touchdown", current: "Touchdown") -> dict[str, tuple[int,
         if closeness is None:
             quality = -direction if better_when_lower else direction
         else:
-            quality = (closeness(before) > closeness(after)) - (closeness(before) < closeness(after))
+            quality = (closeness(before) > closeness(after)) - (
+                closeness(before) < closeness(after)
+            )
         return direction, quality
 
     result = {
@@ -362,7 +377,7 @@ GOOD_SHARE, FAIR_SHARE = 0.85, 0.65
 
 
 def share_grade(points: float, out_of: float) -> str:
-    """"good", "fair" or "bad" for the share of the points scored"""
+    """ "good", "fair" or "bad" for the share of the points scored"""
     share = points / out_of
     return "good" if share >= GOOD_SHARE else "fair" if share >= FAIR_SHARE else "bad"
 
@@ -491,7 +506,9 @@ class TouchdownMonitor:
                     flare_qrad=qrad or 0.0,
                     pitch=pitch,
                     bank=bank,
-                    groundspeed_kt=groundspeed * MS_TO_KT if groundspeed is not None else None,
+                    groundspeed_kt=groundspeed * MS_TO_KT
+                    if groundspeed is not None
+                    else None,
                 )
                 _fill_crab_and_wind(self._touchdown, heading, track, wind_dir, wind_kt)
                 self._contact_time = now
@@ -559,7 +576,9 @@ def runway_at(
     return best
 
 
-def locate(touchdown: Touchdown, icao: str, ends: dict[str, Runway], track_true: float) -> bool:
+def locate(
+    touchdown: Touchdown, icao: str, ends: dict[str, Runway], track_true: float
+) -> bool:
     """Fill the runway and the distances from apt.dat runway ends (name ->
     Runway) at icao, using the end the aircraft tracked along; False when the
     touchdown was on none of them"""
@@ -574,7 +593,9 @@ def locate(touchdown: Touchdown, icao: str, ends: dict[str, Runway], track_true:
     return True
 
 
-def _offsets(end: Runway, other: Runway, lat: float, lon: float) -> tuple[float, float, float]:
+def _offsets(
+    end: Runway, other: Runway, lat: float, lon: float
+) -> tuple[float, float, float]:
     """Distance along the runway from end towards other, distance right of
     its centreline, both m, and its true heading; flat earth is fine over a
     runway's length"""

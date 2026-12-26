@@ -43,7 +43,7 @@ class Row(Element):
 class Col(Element):
     def __init__(self, gap: int = 1) -> None:
         super().__init__(tag="div")
-        self.classes(f"flex-col flex flex-1 gap-{gap*3}")
+        self.classes(f"flex-col flex flex-1 gap-{gap * 3}")
 
 
 class Card(ui.card):
@@ -69,7 +69,7 @@ class ToggleButton(ui.button):
 
     def update(self) -> None:
         with self.props.suspend_updates():
-            self.props(f'color={"secondary" if self._state else "primary"}')
+            self.props(f"color={'secondary' if self._state else 'primary'}")
         super().update()
 
 

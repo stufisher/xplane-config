@@ -1,49 +1,48 @@
 """Forecast fields from X-Plane's real weather GRIB2 files, blended by time
 between the files either side of now, as the sim does, and live ones from NOAA."""
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta
 import glob
 import logging
 import os
 import re
 import struct
 import threading
+from dataclasses import dataclass
+from datetime import datetime
+from datetime import timedelta
 from typing import Iterable
 
 import numpy as np
 
-from .grib import (
-    ABOVE_GROUND,
-    AVERAGE,
-    CB_COVER,
-    CLOUD,
-    CONVECTIVE_BASE,
-    CONVECTIVE_RATE,
-    CONVECTIVE_TOP,
-    GROUND,
-    HEIGHT,
-    HIGH_CLOUD,
-    INSTANT,
-    LOW_CLOUD,
-    MASS,
-    MIDDLE_CLOUD,
-    MOISTURE,
-    PRECIP_RATE,
-    PRESSURE,
-    TEMPERATURE,
-    THERMAL,
-    TURB_STEPS,
-    BlendedWinds,
-    CloudCover,
-    Grid,
-    LiveGfs,
-    ScalarField,
-    TurbulenceAloft,
-    WindsAloft,
-    pressure_altitude_ft,
-    read_messages,
-)
+from .grib import ABOVE_GROUND
+from .grib import AVERAGE
+from .grib import CB_COVER
+from .grib import CLOUD
+from .grib import CONVECTIVE_BASE
+from .grib import CONVECTIVE_RATE
+from .grib import CONVECTIVE_TOP
+from .grib import GROUND
+from .grib import HEIGHT
+from .grib import HIGH_CLOUD
+from .grib import INSTANT
+from .grib import LOW_CLOUD
+from .grib import MASS
+from .grib import MIDDLE_CLOUD
+from .grib import MOISTURE
+from .grib import PRECIP_RATE
+from .grib import PRESSURE
+from .grib import TEMPERATURE
+from .grib import THERMAL
+from .grib import TURB_STEPS
+from .grib import BlendedWinds
+from .grib import CloudCover
+from .grib import Grid
+from .grib import LiveGfs
+from .grib import ScalarField
+from .grib import TurbulenceAloft
+from .grib import WindsAloft
+from .grib import pressure_altitude_ft
+from .grib import read_messages
 
 logger = logging.getLogger(__name__)
 
@@ -124,13 +123,17 @@ def files_for(directory: str, kind: str, now: datetime):
     """(valid time, [(weight, path)]) of the kind's files to use at now, None
     without any"""
     files = []
-    for path in glob.glob(os.path.join(glob.escape(directory), f"GRIB-*-ZULU-{kind}.grib")):
+    for path in glob.glob(
+        os.path.join(glob.escape(directory), f"GRIB-*-ZULU-{kind}.grib")
+    ):
         match = FILE_TIME.match(os.path.basename(path))
         if match:
             files.append((datetime(*map(int, match.groups())), path))
     if not files:
         return None
-    step = now.replace(minute=now.minute // STEP_MINUTES * STEP_MINUTES, second=0, microsecond=0)
+    step = now.replace(
+        minute=now.minute // STEP_MINUTES * STEP_MINUTES, second=0, microsecond=0
+    )
     before = max((f for f in files if f[0] <= step), default=None)
     after = min((f for f in files if f[0] > step), default=None)
     if before and after and before[0] < step and after[0] - before[0] <= MAX_GAP:
@@ -180,13 +183,17 @@ class Storms:
         highest first and spaced so that they don't overlap"""
         with self._lock:
             if zoom not in self._labels:
-                self._labels[zoom] = self._spaced(LABEL_SPACING_PX * EQUATOR_NM_PER_PX / 2**zoom)
+                self._labels[zoom] = self._spaced(
+                    LABEL_SPACING_PX * EQUATOR_NM_PER_PX / 2**zoom
+                )
             return self._labels[zoom]
 
     def _spaced(self, equator_nm: float):
         lats, lons, levels = self._peaks
         lat, lon = np.radians(lats), np.radians(lons)
-        points = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1)
+        points = np.stack(
+            [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1
+        )
         # The map stretches with latitude, so a pixel is fewer nm further north
         spacing = np.maximum(LABEL_SPACING_NM, equator_nm * np.cos(lat))
         nearest = np.cos(np.minimum(np.radians(spacing / 60), np.pi))
@@ -218,7 +225,9 @@ def _peaks(
 class Turbulence:
     """Turbulence at many altitudes, between the times of the files"""
 
-    def __init__(self, valid: datetime, version: str, parts: list[tuple[float, TurbulenceAloft]]):
+    def __init__(
+        self, valid: datetime, version: str, parts: list[tuple[float, TurbulenceAloft]]
+    ):
         self.valid = valid
         self.version = version
         self.runs = sorted({levels.run for _, levels in parts})
@@ -233,7 +242,10 @@ class Turbulence:
         nearest = self.altitude(altitude_ft)
         fields = [(weight, levels.field(nearest)) for weight, levels in self._parts]
         first = fields[0][1]
-        values = sum(weight / TURB_STEPS * field.values.astype(np.float32) for weight, field in fields)
+        values = sum(
+            weight / TURB_STEPS * field.values.astype(np.float32)
+            for weight, field in fields
+        )
         return ScalarField(first.run, first.grid, values)
 
     def load(self, altitudes: Iterable[float]):
@@ -242,7 +254,9 @@ class Turbulence:
             for _, levels in self._parts:
                 levels.field(altitude)
 
-    def at(self, lats: np.ndarray, lons: np.ndarray, altitude_ft: float) -> np.ndarray | None:
+    def at(
+        self, lats: np.ndarray, lons: np.ndarray, altitude_ft: float
+    ) -> np.ndarray | None:
         """Values at each (lat, lon) pair from the level nearest the altitude,
         None unless it is loaded"""
         nearest = self.altitude(altitude_ft)
@@ -408,7 +422,8 @@ class LiveForecast(LiveGfs):
 
     def _read(self, path: str) -> LiveFields:
         messages = {
-            (m.template, m.category, m.parameter, m.level_type): m for m in read_messages(path)
+            (m.template, m.category, m.parameter, m.level_type): m
+            for m in read_messages(path)
         }
 
         def field(*key: int) -> ScalarField:
@@ -421,7 +436,9 @@ class LiveForecast(LiveGfs):
         version = "live_" + os.path.splitext(os.path.basename(path))[0]
 
         def forecast(values: ScalarField, scale: float = 1) -> Forecast:
-            return Forecast(valid, [rain.run], version, [(1.0, values)], scale, live=True)
+            return Forecast(
+                valid, [rain.run], version, [(1.0, values)], scale, live=True
+            )
 
         cover, tops = estimated_cb(
             field(AVERAGE, MOISTURE, CONVECTIVE_RATE, GROUND).values,
@@ -452,7 +469,9 @@ def estimated_cb(
     """(cover, top in feet) of CB from the average convective precipitation,
     kg/m²/s, and the convective cloud's base and top, Pa, NaN without any; both
     0 where there is no CB"""
-    cover = np.interp(np.log(np.maximum(rate, 1e-12) * 1e6), np.log(CB_RATES), CB_COVERS)
+    cover = np.interp(
+        np.log(np.maximum(rate, 1e-12) * 1e6), np.log(CB_RATES), CB_COVERS
+    )
     storm = (cover > 0) & (top < CB_TOP_PA) & (base - top > CB_DEPTH_PA)
     height = pressure_altitude_ft(np.where(storm, top, 101325) / 100)
     return np.where(storm, cover, 0).astype(np.float32), np.where(storm, height, 0)

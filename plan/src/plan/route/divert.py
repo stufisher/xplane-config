@@ -1,20 +1,28 @@
 """Diversions: airports near the aircraft, their runways, and manual vectors
 onto the final approach of the chosen runway."""
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass
+from dataclasses import field
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from ..core.apt import SimAirport, heading_and_length, opposite_end
+from ..core.apt import SimAirport
+from ..core.apt import heading_and_length
+from ..core.apt import opposite_end
 from ..core.cifp import procedure_legs
-from ..core.earth_nav import Ils, read_ils
-from ..core.geo import nm, true_bearing
-from ..core.terrain import CORRIDOR_STEP_NM, Ground
+from ..core.earth_nav import Ils
+from ..core.earth_nav import read_ils
+from ..core.geo import nm
+from ..core.geo import true_bearing
+from ..core.terrain import CORRIDOR_STEP_NM
+from ..core.terrain import Ground
 from ..core.types import LatLon
-from ..core.units import M_TO_FT, NM_TO_FT
-from ..core.weather import Wind, wind_components
+from ..core.units import M_TO_FT
+from ..core.units import NM_TO_FT
+from ..core.weather import Wind
+from ..core.weather import wind_components
 from ..planner.generate import Generator
 from ..takeoff.airframe import Airframe
 
@@ -221,13 +229,17 @@ class Brake:
 
 
 def landing_distance_m(
-    mode: str, s: Speeds, elevation_ft: float, wet: bool = False, oat_c: float | None = None
+    mode: str,
+    s: Speeds,
+    elevation_ft: float,
+    wet: bool = False,
+    oat_c: float | None = None,
 ) -> float:
     """QRH landing distance for an autobrake mode, m, without the margin; the
     field elevation stands in for pressure altitude"""
-    ref, above, below, speed, altitude, tailwind, temp, reverser = QRH_LANDING[wet][mode][
-        "3" if s.conf == "3" else "FULL"
-    ]
+    ref, above, below, speed, altitude, tailwind, temp, reverser = QRH_LANDING[wet][
+        mode
+    ]["3" if s.conf == "3" else "FULL"]
     tonnes = s.weight_kg / 1000 - QRH_WEIGHT_T
     distance = ref + (above if tonnes > 0 else -below) * tonnes + reverser * REVERSERS
     distance += max(s.vapp - s.vls, 0) / 5 * speed
@@ -244,13 +256,19 @@ def landing_distances_ft(
 ) -> dict[str, float]:
     """Autobrake mode -> QRH landing distance with the margin, ft"""
     return {
-        mode: landing_distance_m(mode, s, elevation_ft, wet, oat_c) * LANDING_MARGIN * M_TO_FT
+        mode: landing_distance_m(mode, s, elevation_ft, wet, oat_c)
+        * LANDING_MARGIN
+        * M_TO_FT
         for mode in ("LO", "MED")
     }
 
 
 def autobrake(
-    s: Speeds, elevation_ft: float, length_ft: float, wet: bool = False, oat_c: float | None = None
+    s: Speeds,
+    elevation_ft: float,
+    length_ft: float,
+    wet: bool = False,
+    oat_c: float | None = None,
 ) -> Brake:
     """Lowest autobrake whose QRH landing distance, with the margin, fits the
     runway"""
@@ -391,7 +409,12 @@ def published_final_nm(
         return None
     floors = []
     for leg in procedure_legs(cifp_dir, icao, "APPCH", approach):
-        if leg.missed or leg.route == "A" or leg.role not in ("IF", "FAF") or not leg.alt1:
+        if (
+            leg.missed
+            or leg.route == "A"
+            or leg.role not in ("IF", "FAF")
+            or not leg.alt1
+        ):
             continue
         if leg.alt_kind in ("+", "@"):
             floors.append(leg.alt1)
@@ -399,7 +422,9 @@ def published_final_nm(
             floors.append(min(leg.alt1, leg.alt2 or leg.alt1))
     if not floors:
         return None
-    needed = (max(floors) - runway.elevation_ft - THRESHOLD_HEIGHT) / glide_ft_per_nm(runway)
+    needed = (max(floors) - runway.elevation_ft - THRESHOLD_HEIGHT) / glide_ft_per_nm(
+        runway
+    )
     return min(needed, MAX_FINAL_NM)
 
 
@@ -490,14 +515,20 @@ def plan_route(
 
     finals = sorted({max(f, shortest) for f in FINAL_CHOICES_NM})
     # A published ILS's own obstacle clearance is trusted on its final
-    trusted = bool(min_final_nm and runway.aligned_ils and runway.aligned_ils.glideslope)
+    trusted = bool(
+        min_final_nm and runway.aligned_ils and runway.aligned_ils.glideslope
+    )
     glide = glide_ft_per_nm(runway)
     candidates = []
-    for order, (s_, final_nm) in enumerate((s_, f) for s_ in (side, -side) for f in finals):
+    for order, (s_, final_nm) in enumerate(
+        (s_, f) for s_ in (side, -side) for f in finals
+    ):
         route = _geometry(runway, final_nm, s_)
         alt = route.intercept_alt_ft
         _, safe = ground.corridor([route.join, route.intercept], CORRIDOR_NM)
-        safe = safe + np.where(safe > MOUNTAIN_FT, MOUNTAIN_MARGIN_FT, TERRAIN_MARGIN_FT)
+        safe = safe + np.where(
+            safe > MOUNTAIN_FT, MOUNTAIN_MARGIN_FT, TERRAIN_MARGIN_FT
+        )
         intercept_over = max(float(safe.max()) - alt, 0)
         final_over = 0.0
         if not trusted:
@@ -505,18 +536,24 @@ def plan_route(
             start = from_local(threshold, (-FINAL_CHECK_NM * ux, -FINAL_CHECK_NM * uy))
             d, high = ground.corridor([start, route.intercept], FINAL_CORRIDOR_NM)
             path = runway.elevation_ft + THRESHOLD_HEIGHT + (FINAL_CHECK_NM + d) * glide
-            final_over = max(float((high + FINAL_MARGIN_FT - path).max()), 0) if out > 0 else 0
+            final_over = (
+                max(float((high + FINAL_MARGIN_FT - path).max()), 0) if out > 0 else 0
+            )
         d, safe = safe_floor(ground, [here, route.join])
         extra = extra_nm(d, safe, d[-1], alt, DESCENT_FT_PER_NM)
         valid = not intercept_over and not final_over
-        candidates.append(((not valid, final_over, intercept_over, extra, order), route, d, safe))
+        candidates.append(
+            ((not valid, final_over, intercept_over, extra, order), route, d, safe)
+        )
     key, route, d, safe = min(candidates, key=lambda c: c[0])
     _, final_over, intercept_over, extra, _ = key
     alt = route.intercept_alt_ft
 
     if final_over:
         route.terrain = "conflict"
-        route.notes.append("final below terrain: no safe vectors, fly the published approach")
+        route.notes.append(
+            "final below terrain: no safe vectors, fly the published approach"
+        )
     elif intercept_over:
         route.terrain = "conflict"
         route.notes.append(
@@ -540,11 +577,15 @@ def plan_route(
                 route.notes.append(f"descent leg {leg_nm}nm after the ridge")
                 break
         else:
-            route.notes.append(f"ridge leaves too little room to descend, +{math.ceil(extra)}nm")
+            route.notes.append(
+                f"ridge leaves too little room to descend, +{math.ceil(extra)}nm"
+            )
     highest = float(_stair(safe)[0])
     if highest > alt and route.terrain != "conflict":
         route.terrain = "ridge"
-        route.notes.insert(0, f"ridge en route, MIN {math.ceil(highest / 100) * 100:.0f}ft")
+        route.notes.insert(
+            0, f"ridge en route, MIN {math.ceil(highest / 100) * 100:.0f}ft"
+        )
     elif not route.terrain:
         route.terrain = "ok"
     return route
@@ -668,7 +709,9 @@ def vectors(
     elif step == 1:
         # Head for the centreline ahead, closing at no more than the
         # intercept angle, from wherever the join point was passed
-        lead = max(abs(off_right) / math.tan(math.radians(INTERCEPT_ANGLE)), MIN_LEAD_NM)
+        lead = max(
+            abs(off_right) / math.tan(math.radians(INTERCEPT_ANGLE)), MIN_LEAD_NM
+        )
         aim_out = max(out - lead, 0)
         aim = centreline(aim_out)
         intercept_heading = (true_bearing(here, aim) + variation) % 360
@@ -682,7 +725,9 @@ def vectors(
             aim = centreline(max(out - FINAL_LEAD_NM, 0))
             steer_mag = (true_bearing(here, aim) + variation) % 360
     legs = [
-        Leg("Direct", (true_bearing(here, via or route.join) + variation) % 360, to_join),
+        Leg(
+            "Direct", (true_bearing(here, via or route.join) + variation) % 360, to_join
+        ),
         Leg("Intercept", intercept_heading, to_intercept),
         Leg("Final", runway.heading_mag(variation), to_threshold),
     ]
@@ -764,7 +809,9 @@ def vectors(
         steer_mag=steer_mag,
         off_centreline_nm=off_right,
         via_nm=via_nm,
-        via_heading_mag=(true_bearing(via, route.join) + variation) % 360 if via else None,
+        via_heading_mag=(true_bearing(via, route.join) + variation) % 360
+        if via
+        else None,
     )
 
 
@@ -781,7 +828,11 @@ def terrain_advice(
     safe altitude s nm along"""
     stair = _stair(safe)
     if len(stair) == 0 or stair[0] <= end_alt + 100:
-        return descent_advice(altitude_ft - end_alt, end_nm, ground_speed_kt), None, None
+        return (
+            descent_advice(altitude_ft - end_alt, end_nm, ground_speed_kt),
+            None,
+            None,
+        )
     lowest = math.ceil(stair[0] / 100) * 100
     # Past the ridge once the floor ahead drops below its highest
     past = float(s[stair >= stair[0]].max())
@@ -843,7 +894,11 @@ class GlideCheck:
 
 
 def glide_check(
-    lat: float, lon: float, altitude_ft: float, ground_speed_kt: float | None, runway: RunwayEnd
+    lat: float,
+    lon: float,
+    altitude_ft: float,
+    ground_speed_kt: float | None,
+    runway: RunwayEnd,
 ) -> GlideCheck:
     """Height against the glide path to the threshold, and the VS to stay on
     it; distance is direct to the threshold, so only meaningful on final"""
@@ -853,7 +908,9 @@ def glide_check(
     height = altitude_ft - runway.elevation_ft
     vs_needed = vs_on_path = None
     if ground_speed_kt and ground_speed_kt > 50 and distance > 0.3:
-        vs_needed = max(height - THRESHOLD_HEIGHT, 0) * ground_speed_kt / (60 * distance)
+        vs_needed = (
+            max(height - THRESHOLD_HEIGHT, 0) * ground_speed_kt / (60 * distance)
+        )
         vs_on_path = ground_speed_kt * glide_ft_per_nm / 60
     return GlideCheck(
         distance=distance,

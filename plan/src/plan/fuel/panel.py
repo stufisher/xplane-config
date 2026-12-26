@@ -4,10 +4,14 @@ from nicegui import ui
 
 from ..alternate.model import Alternate
 from ..core.plan import Plan
-from ..planner.enroute import RoutePoint, position_along
+from ..planner.enroute import RoutePoint
+from ..planner.enroute import position_along
 from ..ui.style import FUEL_SHORT_COLOUR
-from .dialog import FUEL_TOLERANCE_KG, FuelDialog
-from .model import TAXI_T, FuelPlan, fuel_plan
+from .dialog import FUEL_TOLERANCE_KG
+from .dialog import FuelDialog
+from .model import TAXI_T
+from .model import FuelPlan
+from .model import fuel_plan
 
 
 class FuelPanel:
@@ -86,7 +90,9 @@ class FuelPanel:
         the destination, red when short of alternate and final reserve"""
         fob = self._plan.loading.fuel_kg
         plan = self.fuel_plan()
-        block = f"BLOCK {plan.block:.1f}t" if plan and plan.block is not None else "BLOCK -"
+        block = (
+            f"BLOCK {plan.block:.1f}t" if plan and plan.block is not None else "BLOCK -"
+        )
         if fob is None:
             self._fob.set_text("FOB -")
             self._fob.style("color: inherit")

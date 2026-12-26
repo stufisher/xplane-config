@@ -32,14 +32,21 @@ def main(db=None):
         ends, _ = parse_airport_data(PATHS.apt, icao)
         end = ends.get(flight.arr_runway)
         other = end and next(
-            (o for o in ends.values() if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir), None
+            (
+                o
+                for o in ends.values()
+                if o.rwy_idx == end.rwy_idx and o.rwy_dir != end.rwy_dir
+            ),
+            None,
         )
         if not other:
             print(f"{flight_id}: {icao} {flight.arr_runway} not in apt.dat, skipped")
             continue
         recording = recording_on(end, other, end.elevation)
         store.save_landing(flight_id, 1, recording)
-        print(f"{flight_id} {flight.dep}-{icao} RW{end.name}: {len(recording.samples)} samples")
+        print(
+            f"{flight_id} {flight.dep}-{icao} RW{end.name}: {len(recording.samples)} samples"
+        )
 
 
 if __name__ == "__main__":

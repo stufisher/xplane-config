@@ -67,7 +67,15 @@ ALTN_CORRECTION = (
     (-1.354973e-10, 0, 0, 0, 0, 0),
 )
 HOLDING_FF = (
-    (-7.241814e1, 1.547344e2, -9.771374, 2.825355e-1, -4.163005e-3, 3.112997e-5, -9.425687e-8),
+    (
+        -7.241814e1,
+        1.547344e2,
+        -9.771374,
+        2.825355e-1,
+        -4.163005e-3,
+        3.112997e-5,
+        -9.425687e-8,
+    ),
     (-8.776689e1, 4.591613, -9.195936e-2, 9.173242e-4, -4.938582e-6, 1.249467e-8, 0),
     (8.290402e-1, -3.535182e-2, 5.086226e-4, -2.918997e-6, 5.495734e-9, 0, 0),
     (-3.263924e-3, 1.145225e-4, -1.177681e-6, 3.652267e-9, 0, 0, 0),
@@ -224,7 +232,7 @@ class Tank:
 
     @property
     def side(self) -> str:
-        """"L", "C" or "R" """
+        """ "L", "C" or "R" """
         if abs(self.x) < CENTRE_X_M:
             return "C"
         return "R" if self.x > 0 else "L"
@@ -245,7 +253,9 @@ def tanks_from_sim(
     share of it and lateral and fore and aft position"""
 
     def at(values: Sequence[float | None], i: int):
-        return values[i] if values and i < len(values) and values[i] is not None else 0.0
+        return (
+            values[i] if values and i < len(values) and values[i] is not None else 0.0
+        )
 
     tanks = []
     for i in range(count):

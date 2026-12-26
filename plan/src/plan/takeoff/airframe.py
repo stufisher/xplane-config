@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from typing import List, Dict
+from typing import Dict
+from typing import List
 
 
 # Define the Trim class
@@ -145,8 +146,28 @@ a20n = Airframe(
     },
     # Estimated: 70t figures from a forum post, scaled by sqrt(weight)
     VLS={
-        "FULL": {40: 102, 45: 108, 50: 114, 55: 120, 60: 125, 65: 130, 70: 135, 75: 140, 79: 143},
-        "3": {40: 110, 45: 117, 50: 123, 55: 129, 60: 135, 65: 141, 70: 146, 75: 151, 79: 155},
+        "FULL": {
+            40: 102,
+            45: 108,
+            50: 114,
+            55: 120,
+            60: 125,
+            65: 130,
+            70: 135,
+            75: 140,
+            79: 143,
+        },
+        "3": {
+            40: 110,
+            45: 117,
+            50: 123,
+            55: 129,
+            60: 135,
+            65: 141,
+            70: 146,
+            75: 151,
+            79: 155,
+        },
     },
     VLSScale=1.06,
 )

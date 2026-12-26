@@ -2,22 +2,26 @@
 transition's legs with their fix positions, the holds at their holding
 fixes, the runways and the airport's frequencies."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import replace
 
-from ..core.cifp import Leg, hold_legs, procedure_legs, procedure_names
+from ..core.cifp import Leg
+from ..core.cifp import hold_legs
+from ..core.cifp import procedure_legs
+from ..core.cifp import procedure_names
 from ..core.fms import runway_matches
-from ..core.geo import nm, true_bearing
+from ..core.geo import nm
+from ..core.geo import true_bearing
 from ..core.types import LatLon
 from ..core.xplane import XPlanePaths
 from ..planner.generate import reciprocal_runway
-from .chart import (
-    Navaid,
-    airport_details,
-    locate_legs,
-    navaid,
-    runway_rows,
-    vor_dmes_near,
-)
+from .chart import Navaid
+from .chart import airport_details
+from .chart import locate_legs
+from .chart import navaid
+from .chart import runway_rows
+from .chart import vor_dmes_near
 from .vfr import magnetic_variation
 
 HOLD_PATHS = ("HF", "HA", "HM")
@@ -83,7 +87,9 @@ class ProcedureChart:
         """The runway transition serving runway (RW27 or 27)"""
         if not runway:
             return None
-        return next((t for t in self.runway_transitions if runway_matches(t, runway)), None)
+        return next(
+            (t for t in self.runway_transitions if runway_matches(t, runway)), None
+        )
 
     def flown(self) -> list[Leg]:
         """Legs of the highlighted runway and transition joined in the order
@@ -185,7 +191,9 @@ def read_procedure(
         airport_elevation=airport_elevation,
         frequencies=frequencies,
         navaids=navaids,
-        transition_alt=next((leg.transition_alt for leg in legs if leg.transition_alt), apt_alt),
+        transition_alt=next(
+            (leg.transition_alt for leg in legs if leg.transition_alt), apt_alt
+        ),
         transition_level=apt_level,
         runway=runway,
         transition=transition if transition in enroute else None,
@@ -205,13 +213,20 @@ def _references(
     wanted = {
         leg.fix: (leg.lat, leg.lon)
         for leg in legs
-        if leg.fix and leg.lat is not None and leg.fix_kind == "FIX" and not fix_position(leg)
+        if leg.fix
+        and leg.lat is not None
+        and leg.fix_kind == "FIX"
+        and not fix_position(leg)
     }
     if not wanted:
         return {}
     on_route = {leg.fix for leg in legs if leg.fix_kind == "VOR"}
     reach = max(nm(centre, p) for p in wanted.values()) + REFERENCE_NM
-    vors = [(nav, var) for nav, var in vor_dmes_near(paths, centre, reach) if nav.ident not in on_route]
+    vors = [
+        (nav, var)
+        for nav, var in vor_dmes_near(paths, centre, reach)
+        if nav.ident not in on_route
+    ]
     references = {}
     for fix, position in wanted.items():
         near = sorted(
@@ -221,7 +236,9 @@ def _references(
         texts = []
         for nav, var in near:
             radial = (true_bearing((nav.lat, nav.lon), position) - var) % 360
-            texts.append(f"{nav.ident} R{round(radial) % 360:03d} D{nm((nav.lat, nav.lon), position):.1f}")
+            texts.append(
+                f"{nav.ident} R{round(radial) % 360:03d} D{nm((nav.lat, nav.lon), position):.1f}"
+            )
             navaids.setdefault(nav.ident, nav)
         if texts:
             references[fix] = texts
@@ -248,7 +265,9 @@ def _holds(paths: XPlanePaths, icao: str, legs: list[Leg], runway: str | None):
 
     def rank(found: tuple[str, str, Leg]):
         kind, name, hold = found
-        missed_here = kind == "APPCH" and hold.missed and number and name[1:].startswith(number)
+        missed_here = (
+            kind == "APPCH" and hold.missed and number and name[1:].startswith(number)
+        )
         return 0 if missed_here else 1
 
     for leg in wanted:
@@ -266,7 +285,11 @@ def _holds(paths: XPlanePaths, icao: str, legs: list[Leg], runway: str | None):
 
 def _feet(alt: int, transition_alt: int | None) -> str:
     """e.g. "3000 ft", or "FL070" above the transition altitude"""
-    return f"FL{alt // 100:03d}" if transition_alt and alt > transition_alt else f"{alt} ft"
+    return (
+        f"FL{alt // 100:03d}"
+        if transition_alt and alt > transition_alt
+        else f"{alt} ft"
+    )
 
 
 def altitude_words(leg: Leg, transition_alt: int | None = None) -> str:
@@ -330,9 +353,16 @@ def route_text(legs: list[Leg], kind: str, transition_alt: int | None = None) ->
         elif path in ("CI", "VI"):
             text = f"{lead} to intercept"
             if following and following.path == "CF" and following.course is not None:
-                more = f" ({fix_position(following)})" if fix_position(following) else ""
-                text += f" the {following.course:03.0f}° course to {following.fix}{more}"
-                constraints += [altitude_words(following, transition_alt), speed_words(following)]
+                more = (
+                    f" ({fix_position(following)})" if fix_position(following) else ""
+                )
+                text += (
+                    f" the {following.course:03.0f}° course to {following.fix}{more}"
+                )
+                constraints += [
+                    altitude_words(following, transition_alt),
+                    speed_words(following),
+                ]
                 i += 1
             else:
                 text += " the next leg"
@@ -347,7 +377,11 @@ def route_text(legs: list[Leg], kind: str, transition_alt: int | None = None) ->
         elif path == "FC" and leg.distance:
             text = f"from {leg.fix} on course {course} for {leg.distance:.1f} NM"
         elif path == "AF":
-            arc = f"the {leg.dme:.1f} NM {leg.navaid} arc" if leg.dme else f"the {leg.navaid} arc"
+            arc = (
+                f"the {leg.dme:.1f} NM {leg.navaid} arc"
+                if leg.dme
+                else f"the {leg.navaid} arc"
+            )
             text = f"{(turn + ' ') if turn else ''}via {arc} to {leg.fix}"
         elif path in HOLD_PATHS:
             side = "LEFT" if leg.turn == "L" else "RIGHT"
@@ -377,10 +411,15 @@ def route_texts(chart: ProcedureChart) -> list[tuple[str, str]]:
     out = []
     ta = chart.transition_alt
     runway_parts = [
-        (f"RWY {name.removeprefix('RW')}", legs) for name, legs in chart.runway_transitions.items()
+        (f"RWY {name.removeprefix('RW')}", legs)
+        for name, legs in chart.runway_transitions.items()
     ] or ([("All runways", [])] if chart.common else [])
     for label, legs in runway_parts:
-        joined = join_legs(legs, chart.common) if chart.kind == "SID" else join_legs(chart.common, legs)
+        joined = (
+            join_legs(legs, chart.common)
+            if chart.kind == "SID"
+            else join_legs(chart.common, legs)
+        )
         out.append((label, route_text(joined, chart.kind, ta)))
     for name, legs in chart.enroute.items():
         out.append((f"{name} trans", route_text(legs, chart.kind, ta)))

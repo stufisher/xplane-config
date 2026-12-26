@@ -1,7 +1,10 @@
-from dataclasses import dataclass, field
 import operator
+from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
-from typing import Callable, Literal, TypedDict
+from typing import Callable
+from typing import Literal
+from typing import TypedDict
 
 import yaml
 
@@ -64,18 +67,23 @@ def condition_drefs(condition: Condition) -> set[str]:
     return {condition["dref"]}
 
 
-def condition_met(condition: Condition, value: Callable[[str], float | None]) -> bool | None:
+def condition_met(
+    condition: Condition, value: Callable[[str], float | None]
+) -> bool | None:
     """Whether the condition holds with value(dataref), None while a
     dataref it needs has no value yet"""
     if "all" in condition or "any" in condition:
-        results = [condition_met(part, value) for part in condition.get("all") or condition["any"]]
+        results = [
+            condition_met(part, value)
+            for part in condition.get("all") or condition["any"]
+        ]
         if None in results:
             return None
         return all(results) if "all" in condition else any(results)
     current = value(condition["dref"])
     if current is None:
         return None
-    (name, expected), = ((k, v) for k, v in condition.items() if k in COMPARISONS)
+    ((name, expected),) = ((k, v) for k, v in condition.items() if k in COMPARISONS)
     return COMPARISONS[name](current, expected)
 
 
@@ -114,7 +122,9 @@ def load(path: Path = CHECKLISTS_PATH) -> list[Checklist]:
         for item in entry["items"]:
             unknown = set(item) - ITEM_KEYS
             if unknown:
-                raise ValueError(f"{entry['name']}: {item.get('item')}: unknown {sorted(unknown)}")
+                raise ValueError(
+                    f"{entry['name']}: {item.get('item')}: unknown {sorted(unknown)}"
+                )
             items.append(
                 Item(
                     item=item["item"],
@@ -190,7 +200,9 @@ class ChecklistState:
 
     def of_phase(self, phase: str) -> list[int]:
         """The checklists for a flight phase"""
-        return [c for c, checklist in enumerate(self.checklists) if checklist.phase == phase]
+        return [
+            c for c, checklist in enumerate(self.checklists) if checklist.phase == phase
+        ]
 
     def started(self, checklist: int) -> bool:
         return any(self.is_ticked(checklist, i) for i in self._items(checklist))
@@ -217,7 +229,9 @@ class ChecklistState:
                 if self.is_ticked(c, i) or self.is_skipped(c, i):
                     continue
                 status = "missed" if item.sense or item.plan else "unconfirmed"
-                found.append({"list": checklist.name, "item": item.item, "status": status})
+                found.append(
+                    {"list": checklist.name, "item": item.item, "status": status}
+                )
         return found
 
     def update_sensed(
@@ -265,7 +279,11 @@ class ChecklistState:
         before = (set(self.skipped), set(self.plan_skipped))
         self.plan_skipped.clear()
         for c, checklist in enumerate(self.checklists):
-            if checklist.when and not self.started(c) and condition_met(checklist.when, value) is False:
+            if (
+                checklist.when
+                and not self.started(c)
+                and condition_met(checklist.when, value) is False
+            ):
                 self.skipped |= {(c, i) for i in self._items(c)}
             for i, item in enumerate(checklist.items):
                 if not item.when or self.is_ticked(c, i):
@@ -290,6 +308,10 @@ class ChecklistState:
             self.followed.clear()
         else:
             self.sensed = {t for t in self.sensed if t[0] != checklist}
-            self.overrides = {t: v for t, v in self.overrides.items() if t[0] != checklist}
+            self.overrides = {
+                t: v for t, v in self.overrides.items() if t[0] != checklist
+            }
             self.skipped = {t for t in self.skipped if t[0] != checklist}
-            self.baselines = {t: v for t, v in self.baselines.items() if t[0] != checklist}
+            self.baselines = {
+                t: v for t, v in self.baselines.items() if t[0] != checklist
+            }

@@ -3,9 +3,14 @@ landings, from their debriefs."""
 
 from collections import Counter
 from statistics import median
-from typing import NotRequired, TypedDict
+from typing import NotRequired
+from typing import TypedDict
 
-from .debrief import DebriefItem, FAULTS, Grade, fmt, signed
+from .debrief import FAULTS
+from .debrief import DebriefItem
+from .debrief import Grade
+from .debrief import fmt
+from .debrief import signed
 
 
 class ReviewedLanding(TypedDict):
@@ -90,13 +95,26 @@ def review(landings: list[ReviewedLanding]) -> LandingsReview:
             checked[it["key"]] += 1
             for fault in it["faults"]:
                 # The target and tip are the newest landing's, as landings come newest first
-                row = found.setdefault((it["key"], fault), {
-                    "key": it["key"], "fault": fault, "text": FAULTS.get(fault, fault), "check": it["title"],
-                    "target": it["target"], "tip": None if it["key"] in OWN_FIGURES else it["tip"],
-                    "grade": "ok", "landings": [],
-                })
+                row = found.setdefault(
+                    (it["key"], fault),
+                    {
+                        "key": it["key"],
+                        "fault": fault,
+                        "text": FAULTS.get(fault, fault),
+                        "check": it["title"],
+                        "target": it["target"],
+                        "tip": None if it["key"] in OWN_FIGURES else it["tip"],
+                        "grade": "ok",
+                        "landings": [],
+                    },
+                )
                 row["landings"].append(
-                    {"id": landing["id"], "label": landing["label"], "t": it["t"], "flown": it["flown"]}
+                    {
+                        "id": landing["id"],
+                        "label": landing["label"],
+                        "t": it["t"],
+                        "flown": it["flown"],
+                    }
                 )
                 if it["value"] is not None:
                     values.setdefault((it["key"], fault), []).append(it["value"])
@@ -111,9 +129,12 @@ def review(landings: list[ReviewedLanding]) -> LandingsReview:
         if measured is not None and row["fault"] not in measured:
             show = None
         row.update(
-            count=count, of=checked[ONLY_WHEN_MISSED.get(row["key"], row["key"])],
+            count=count,
+            of=checked[ONLY_WHEN_MISSED.get(row["key"], row["key"])],
             typical=show(median(values[k])) if show and values.get(k) else None,
         )
         faults.append(row)
-    faults.sort(key=lambda r: (-r["count"] / max(1, r["of"]), -RANK[r["grade"]], -r["count"]))
+    faults.sort(
+        key=lambda r: (-r["count"] / max(1, r["of"]), -RANK[r["grade"]], -r["count"])
+    )
     return {"landings": n, "faults": faults}

@@ -20,4 +20,6 @@ PART_COLOURS = {"good": "#4caf50", "fair": "#ffc107", "bad": "#f44336"}
 
 
 def coloured(text: str, grade: str | None) -> str:
-    return f'<span style="color: {PART_COLOURS[grade]}">{text}</span>' if grade else text
+    return (
+        f'<span style="color: {PART_COLOURS[grade]}">{text}</span>' if grade else text
+    )

@@ -2,9 +2,7 @@ import asyncio
 import base64
 import json
 import logging
-import os
 import re
-import signal
 import time
 import typing
 
@@ -109,7 +107,9 @@ class REST:
             success = True
             resp = await self._client.get(self._base_url + self._commands)
             if resp.status_code == 200:
-                self.__commands = {row["name"]: row["id"] for row in resp.json()["data"]}
+                self.__commands = {
+                    row["name"]: row["id"] for row in resp.json()["data"]
+                }
             else:
                 success = False
 
@@ -269,7 +269,11 @@ class REST:
 
     async def execute_command(self, command: str, duration: int = 0):
         _, resp = await self._call(
-            command, "command", "post", "/command/{id}/activate", json={"duration": duration}
+            command,
+            "command",
+            "post",
+            "/command/{id}/activate",
+            json={"duration": duration},
         )
         if resp is None:
             return

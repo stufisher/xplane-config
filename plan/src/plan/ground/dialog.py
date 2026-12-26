@@ -51,7 +51,10 @@ class GroundDialog:
                 for text, name, tip in rows:
                     ui.button(text, on_click=run(name)).props("dense").tooltip(tip)
 
-        with ui.dialog() as dialog, ui.card().classes("text-sm").style("min-width: 460px"):
+        with (
+            ui.dialog() as dialog,
+            ui.card().classes("text-sm").style("min-width: 460px"),
+        ):
             ui.label("Ground services").classes("text-h6")
             with ui.row().classes("w-full items-center gap-6"):
                 chocks = ui.switch("Chocks", on_change=chocks_changed)
@@ -74,10 +77,22 @@ class GroundDialog:
             with ui.row().classes("w-full items-center gap-2"):
                 ui.label("Pushback").classes("w-24 font-bold")
                 for text, name, tip in (
-                    ("Auto", "pushback_auto", "ToLiss automatic pushback, as set in the ISCS"),
-                    ("Straight", "pushback_straight", "X-Plane pushback, straight back"),
+                    (
+                        "Auto",
+                        "pushback_auto",
+                        "ToLiss automatic pushback, as set in the ISCS",
+                    ),
+                    (
+                        "Straight",
+                        "pushback_straight",
+                        "X-Plane pushback, straight back",
+                    ),
                     ("Nose left", "pushback_left", "X-Plane pushback, nose 90° left"),
-                    ("Nose right", "pushback_right", "X-Plane pushback, nose 90° right"),
+                    (
+                        "Nose right",
+                        "pushback_right",
+                        "X-Plane pushback, nose 90° right",
+                    ),
                     ("Stop", "pushback_stop", "Stop the pushback and release the tug"),
                 ):
                     ui.button(text, on_click=run(name)).props("dense").tooltip(tip)
@@ -86,7 +101,11 @@ class GroundDialog:
                 "De-icing",
                 [
                     ("Quick", "deice_quick", "Apply de-icing fluid at once"),
-                    ("Animated", "deice_animated", "Apply de-icing fluid with the truck"),
+                    (
+                        "Animated",
+                        "deice_animated",
+                        "Apply de-icing fluid with the truck",
+                    ),
                 ],
             )
             with ui.row().classes("w-full items-center justify-end gap-2"):
