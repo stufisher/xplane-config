@@ -6,6 +6,7 @@ from nicegui import ui
 from ..approach.gate import Gate
 from ..approach.view import approach_live_html
 from ..core.plan import Plan
+from ..core.types import MetarLookup
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
@@ -26,7 +27,7 @@ class LandingScore:
         self,
         plan: Plan,
         generator: Generator,
-        metar: Callable,
+        metar: MetarLookup,
         divert_icao: Callable[[], str | None],
         replay: Callable[[], None] | None = None,
         replay_saved: Callable[[], bool] | None = None,
@@ -79,7 +80,7 @@ class LandingScore:
             self._showing_approach = False
             self._row.set_visibility(False)
 
-    def on_touchdown(self, touchdown: Touchdown, track_true):
+    def on_touchdown(self, touchdown: Touchdown, track_true: float | None):
         """Show the landing, placed on a runway of the destination, diversion
         or nearest airport"""
         icaos = [
@@ -114,7 +115,7 @@ class LandingScore:
         self._row.set_visibility(True)
         self.show(close_after=LANDING_POPUP_S)
 
-    def show(self, close_after=None):
+    def show(self, close_after: float | None = None):
         """Score breakdown of the last landing; close_after closes it on its
         own after that many seconds"""
         touchdown = self.last

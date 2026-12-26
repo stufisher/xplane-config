@@ -8,6 +8,7 @@ import time
 from typing import Callable
 
 from ..approach import drefs as approach_drefs
+from ..core.types import DrefLookup
 from ..core.units import M_TO_FT, MS_TO_KT
 from . import drefs as touchdown_drefs
 from . import replay_drefs as drefs
@@ -87,11 +88,11 @@ class LandingRecording:
     thr_mct: float | None = None
 
 
-def _round(value, digits):
+def _round(value: float | None, digits: int) -> float | None:
     return None if value is None else round(value, digits)
 
 
-def _int(value):
+def _int(value: float | None) -> int | None:
     return None if value is None else int(round(value))
 
 
@@ -112,7 +113,7 @@ class LandingRecorder:
         """Drops the approach being recorded"""
         self._reset()
 
-    def update(self, read: Callable[[str], object], now=None) -> LandingRecording | None:
+    def update(self, read: DrefLookup, now: float | None = None) -> LandingRecording | None:
         """read gives a subscribed key's value"""
         now = time.monotonic() if now is None else now
         agl_m, on_ground = read(touchdown_drefs.AGL_DREF), read(touchdown_drefs.ONGROUND_DREF)
@@ -155,7 +156,7 @@ class LandingRecorder:
         self._reset()
         return recording
 
-    def _sample(self, read, t, agl_ft) -> LandingSample | None:
+    def _sample(self, read: DrefLookup, t: float, agl_ft: float) -> LandingSample | None:
         lat, lon = read(drefs.LAT_DREF), read(drefs.LON_DREF)
         if lat is None or lon is None:
             return None

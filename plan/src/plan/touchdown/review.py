@@ -3,8 +3,51 @@ landings, from their debriefs."""
 
 from collections import Counter
 from statistics import median
+from typing import NotRequired, TypedDict
 
-from .debrief import FAULTS, fmt, signed
+from .debrief import DebriefItem, FAULTS, Grade, fmt, signed
+
+
+class ReviewedLanding(TypedDict):
+    # Flight id
+    id: int
+    label: str
+    debrief: list[DebriefItem]
+
+
+class FaultLanding(TypedDict):
+    """A landing a fault was seen in"""
+
+    id: int
+    label: str
+    # Seconds into its replay
+    t: float
+    flown: str
+
+
+class Fault(TypedDict):
+    """A fault with the landings it was seen in"""
+
+    key: str
+    # Key of FAULTS, and its wording
+    fault: str
+    text: str
+    check: str
+    target: str
+    tip: str | None
+    grade: Grade
+    landings: list[FaultLanding]
+    # Seen in count of the landings checked; added once all are counted
+    count: NotRequired[int]
+    of: NotRequired[int]
+    typical: NotRequired[str | None]
+
+
+class LandingsReview(TypedDict):
+    # How many landings were read
+    landings: int
+    faults: list[Fault]
+
 
 RANK = {"ok": 0, "warn": 1, "bad": 2}
 # Each check's measure as the review shows it, and the faults it measures;
@@ -29,7 +72,7 @@ OWN_FIGURES = {"gate_1000", "gate_500", "final", "td_point"}
 ONLY_WHEN_MISSED = {"bounce": "td_sink"}
 
 
-def review(landings: list[dict]) -> dict:
+def review(landings: list[ReviewedLanding]) -> LandingsReview:
     """landings, newest first, each {id, label, debrief} with debrief the
     replay's checks. Gives the faults seen in more than one landing (in any,
     for a single landing), the most common share first, each {key, fault,
@@ -37,8 +80,8 @@ def review(landings: list[dict]) -> dict:
     landing {id, label, t, flown}"""
     n = len(landings)
     least = 2 if n > 1 else 1
-    found: dict[tuple[str, str], dict] = {}
-    checked: Counter = Counter()
+    found: dict[tuple[str, str], Fault] = {}
+    checked: Counter[str] = Counter()
     values: dict[tuple[str, str], list[float]] = {}
     for landing in landings:
         for it in landing["debrief"]:

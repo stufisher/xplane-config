@@ -8,20 +8,143 @@ import json
 import math
 from pathlib import Path
 from statistics import median
+from typing import Any, NotRequired, Sequence, TypedDict
 
 import numpy as np
 
 from ..core import terrain
-from ..core.apt import opposite_end, parse_airport_data
+from ..core.apt import Runway, opposite_end, parse_airport_data
 from ..core.cifp import leg_from_row, procedure_rows
 from ..core.earth_nav import read_ils
 from ..core.units import FT_TO_M, M_TO_FT
 from ..core.xplane import XPlanePaths
-from .debrief import LIMITS, debrief
+from .debrief import Contact, DebriefItem, LIMITS, debrief
 from .geometry import GEAR, GEAR_X_M, GEAR_Y_M, MAINS, REF_HEIGHT_M, lowest_main, wheel_z
 from .replay import LandingRecording, LandingSample
 from .synthetic import simulate
 from .touchdown import _offsets, runway_at
+
+
+class ReplaySample(TypedDict):
+    """The aircraft at a moment, x from the threshold and y right of the
+    centreline"""
+
+    t: float
+    x_m: float
+    y_m: float
+    h_ft: float
+    pitch: float
+    bank: float
+    hdg_rel: float
+    ias_kt: float
+    gs_kt: float
+    vs_fpm: float
+    g: float
+    flap: float
+    gear_down: int
+    gear_lever: float
+    # The gear lists are in GEAR order
+    gear_ind: list[float]
+    gear_door: list[float]
+    speedbrake: float
+    thr1: float
+    thr2: float
+    ap: int
+    on_ground: list[int]
+    strut_m: list[float]
+    # The synthetic landing has no deviations
+    gs_dev_dots: NotRequired[float | None]
+    loc_dev_dots: NotRequired[float | None]
+    # Lower main wheel's height, added once the rest is known
+    wheel_m: NotRequired[float]
+
+
+class ReplayEvent(TypedDict):
+    t: float
+    label: str
+
+
+class ReplayRunway(TypedDict):
+    name: str
+    length_m: float
+    width_m: float
+    elevation_ft: float
+    gs_deg: float
+    tch_ft: float
+    # "ILS", "CIFP" or "est."
+    gs_source: str
+    aiming_point_m: float
+    tdz_m: float
+
+
+class ReplayWind(TypedDict):
+    head_kt: float
+    # From the right
+    cross_kt: float | None
+
+
+class ReplayTerrain(TypedDict):
+    x0: float
+    z0: float
+    step: float
+    nx: int
+    nz: int
+    unit: float
+    shift_m: float
+    # Both base64
+    sea: str
+    h: str
+
+
+class ReplayIdeal(TypedDict):
+    vapp_kt: float
+    # What was estimated: "Vapp", "wind"
+    estimated: list[str]
+    contact_t: float | None
+    events: list[ReplayEvent]
+    # IDEAL_KEYS and wheel_m of each sample
+    samples: list[dict[str, float]]
+
+
+class ReplayScore(TypedDict):
+    value: int
+    rating: str
+    colour: str
+
+
+class ReplayOther(TypedDict):
+    """Another landing for the ghost to fly"""
+
+    id: int
+    label: str
+
+
+class ReplayData(TypedDict):
+    """What the viewer is given"""
+
+    icao: str
+    runway: ReplayRunway
+    vapp_kt: float | None
+    landing_conf: str | None
+    # The runway's glideslope antenna, (lat, lon, angle)
+    ils: tuple[float, float, float | None] | None
+    wind: ReplayWind | None
+    gear: Sequence[str]
+    aircraft: dict[str, Any]
+    events: list[ReplayEvent]
+    samples: list[ReplaySample]
+    main_contact_t: float | None
+    ideal: ReplayIdeal
+    terrain: ReplayTerrain | None
+    limits: dict[str, float]
+    # Added from debrief()
+    debrief: NotRequired[list[DebriefItem]]
+    contacts: NotRequired[list[Contact]]
+    # Added by Replays
+    score: NotRequired[ReplayScore]
+    start_t: NotRequired[float | None]
+    others: NotRequired[list[ReplayOther]]
+
 
 VIEWER_DIR = Path(__file__).parent / "viewer"
 
@@ -95,13 +218,13 @@ def _markings(length_m: float) -> tuple[int, int]:
     return aim, pairs * 150
 
 
-def _lowest_main(sample: dict) -> float:
+def _lowest_main(sample: ReplaySample) -> float:
     """The lower main wheel's height above the runway at a sample, m"""
     height = lowest_main(sample["h_ft"] * FT_TO_M, sample["pitch"], sample["bank"], sample["strut_m"])
     return round(height, 3)
 
 
-def _filled(samples: list[LandingSample], name: str, default=0.0) -> list:
+def _filled(samples: list[LandingSample], name: str, default: float = 0.0) -> list[float]:
     """name's values, gaps taking the value before them, or after for the first"""
     values = [getattr(s, name) for s in samples]
     first = next((v for v in values if v is not None), default)
@@ -112,7 +235,7 @@ def _filled(samples: list[LandingSample], name: str, default=0.0) -> list:
     return out
 
 
-def _thrust(lever, detents) -> float:
+def _thrust(lever: float, detents: tuple[float | None, float | None, float | None]) -> float:
     """Lever ratio on the viewer's -1..1 scale through ToLiss's detents, as it
     is without them. ToLiss puts reverse below its idle detent, 0 being MAX REV"""
     idle, cl, mct = detents
@@ -127,10 +250,10 @@ def _thrust(lever, detents) -> float:
     return SCALE_MCT + (1 - SCALE_MCT) * (lever - mct) / (1 - mct)
 
 
-def _events(samples: list[dict]) -> list[dict]:
+def _events(samples: list[ReplaySample]) -> list[ReplayEvent]:
     events = {}
 
-    def at(label, i):
+    def at(label: str, i: int):
         events.setdefault(label, samples[i]["t"])
 
     contact = next((i for i, s in enumerate(samples) if any(s["on_ground"])), None)
@@ -172,9 +295,15 @@ def _events(samples: list[dict]) -> list[dict]:
 
 
 def replay_data(
-    paths: XPlanePaths, recording: LandingRecording, icaos: list[str], vapp_kt=None, wind=None, terrain=True,
-    landing_conf=None, ils=False,
-) -> dict | None:
+    paths: XPlanePaths,
+    recording: LandingRecording,
+    icaos: list[str],
+    vapp_kt: float | None = None,
+    wind: tuple[float, float | None] | None = None,
+    terrain: bool = True,
+    landing_conf: str | None = None,
+    ils: bool = False,
+) -> ReplayData | None:
     """The viewer's data for a recording on a runway of the first of icaos it
     landed on; None when it touched down on none of them. wind is the
     touchdown's (headwind, crosswind from the right) in kt; terrain=False
@@ -226,7 +355,7 @@ def replay_data(
             bins.setdefault(int(xs[i] // PROFILE_BIN_M), []).append(alt_m[i] - agl_m[i])
     profile = sorted(((b + 0.5) * PROFILE_BIN_M, median(v)) for b, v in bins.items())
 
-    def surface(x):
+    def surface(x: float):
         if not profile:
             return min(alt_m[i] - agl_m[i] for i in range(len(samples)))
         if x <= profile[0][0]:
@@ -242,7 +371,7 @@ def replay_data(
     # The reference point's height above that surface: the offset that puts
     # the mains' wheels, struts compressed, on it while they're down on the
     # runway; without struts, while X-Plane has the aircraft on the ground
-    def wheels_at(i):
+    def wheels_at(i: int):
         return above[i] + max(wheel_z(0, pitch[i], bank[i], k) + struts[k][i] for k in MAINS)
 
     if all(reported[k] for k in MAINS):
@@ -275,7 +404,7 @@ def replay_data(
         min(1.0, v / peak) if has_panels and peak > 0 else 0.0 if has_panels else max(0.0, s.speedbrake_lever or 0.0)
         for v, s in zip(panels, samples)
     ]
-    out = []
+    out: list[ReplaySample] = []
     for i, s in enumerate(samples):
         h_m = above[i] - offset_m
         strut = [
@@ -340,7 +469,7 @@ def replay_data(
     gs_source = "ILS" if ils else "CIFP" if gs_deg else "est."
     if not gs_deg:
         gs_deg, tch_ft = EST_GS_DEG, CIFP_TCH_FT
-    data = {
+    data: ReplayData = {
         "icao": icao,
         "runway": {
             "name": end.name,
@@ -375,7 +504,18 @@ def replay_data(
     return data
 
 
-def _terrain(end, rwy_hdg, length_m, width_m, lats, lons, ground_msl, profile_x, profile_z, level_m) -> dict | None:
+def _terrain(
+    end: Runway,
+    rwy_hdg: float,
+    length_m: float,
+    width_m: float,
+    lats: np.ndarray,
+    lons: np.ndarray,
+    ground_msl: np.ndarray,
+    profile_x: np.ndarray | None,
+    profile_z: np.ndarray | None,
+    level_m: float,
+) -> ReplayTerrain | None:
     """Heights round the approach in the viewer's frame, m above the runway:
     the open elevation tiles shifted to agree with X-Plane's ground at lats,
     lons, the runway's bed levelled; None without tiles"""
@@ -424,7 +564,13 @@ def _terrain(end, rwy_hdg, length_m, width_m, lats, lons, ground_msl, profile_x,
     }
 
 
-def _ideal(samples: list[dict], gs_deg, tch_ft, vapp_kt, wind) -> dict:
+def _ideal(
+    samples: list[ReplaySample],
+    gs_deg: float,
+    tch_ft: float,
+    vapp_kt: float | None,
+    wind: tuple[float, float | None] | None,
+) -> ReplayIdeal:
     """The synthetic landing flown exactly for this glidepath, Vapp and wind,
     noting what was estimated"""
     est = []
@@ -451,7 +597,7 @@ def _ideal(samples: list[dict], gs_deg, tch_ft, vapp_kt, wind) -> dict:
     }
 
 
-def render_page(data: dict) -> str:
+def render_page(data: ReplayData) -> str:
     """The viewer with three.js and data inlined"""
     template = (VIEWER_DIR / "viewer_template.html").read_text()
     # Keep "</script" out of the inline script blocks

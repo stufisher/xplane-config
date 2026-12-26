@@ -6,11 +6,69 @@ faults across landings."""
 
 import math
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Iterable, Literal, TYPE_CHECKING, TypedDict
 
 from ..approach.gate import MAX_BANK_DEG, MAX_SINK_FPM, VAPP_ABOVE_KT, VAPP_BELOW_KT, Gate
 from ..approach.gate import checks as gate_checks
 from ..core.units import FT_TO_M, KT_TO_FPM
 from .geometry import wheel_z
+
+if TYPE_CHECKING:
+    from .replay_view import ReplayData, ReplayEvent
+
+Grade = Literal["ok", "warn", "bad"]
+
+
+class DebriefItem(TypedDict):
+    """One check of the landing"""
+
+    key: str
+    # Seconds into the replay
+    t: float
+    title: str
+    # None when it can't be graded
+    grade: Grade | None
+    flown: str
+    target: str
+    tip: str
+    # The check's measure, in its own unit
+    value: float | None
+    # Keys of FAULTS
+    faults: list[str]
+
+
+class Contact(TypedDict):
+    """A wheel touching the runway"""
+
+    # Index into GEAR
+    k: int
+    name: str
+    t: float
+
+
+class Debrief(TypedDict):
+    items: list[DebriefItem]
+    contacts: list[Contact]
+
+
+class LandingState(TypedDict):
+    """The aircraft at a time, between two samples"""
+
+    t: float
+    # Index of the sample before it
+    i: int
+    x: float
+    y: float
+    pitch: float
+    bank: float
+    hdg: float
+    ias: float
+    vs: float
+    thr1: float
+    thr2: float
+    flap: float
+    gear_ind: list[float]
+
 
 D2R = math.pi / 180
 
@@ -65,7 +123,7 @@ FAULTS = {
 }
 
 
-def fmt(v, d=0) -> str:
+def fmt(v: float | None, d: int = 0) -> str:
     """v to d decimals, halves away from zero as the viewer's toFixed"""
     if v is None or not math.isfinite(v):
         return "—"
@@ -73,16 +131,16 @@ def fmt(v, d=0) -> str:
     return str(Decimal(v + 0.0).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))
 
 
-def js_round(v) -> int:
+def js_round(v: float) -> int:
     """Halves up, as the viewer's Math.round"""
     return math.floor(v + 0.5)
 
 
-def signed(v, d=0) -> str:
+def signed(v: float, d: int = 0) -> str:
     return ("+" if v > 0 else "") + fmt(v, d)
 
 
-def worst(grades) -> str:
+def worst(grades: Iterable[Grade | None]) -> Grade:
     out = "ok"
     for g in grades:
         if g and RANK[g] > RANK[out]:
@@ -93,7 +151,7 @@ def worst(grades) -> str:
 class _Landing:
     """The replay's samples as columns"""
 
-    def __init__(self, data: dict):
+    def __init__(self, data: "ReplayData"):
         self.s = data["samples"]
         self.n = len(self.s)
         self.gear = data["gear"]
@@ -114,10 +172,10 @@ class _Landing:
         self.contacts = self._contacts()
         self.first_td = self.contacts[0]["t"] if self.contacts else None
 
-    def wheel_z_at(self, i, k) -> float:
+    def wheel_z_at(self, i: int, k: int) -> float:
         return wheel_z(self.h[i] * FT_TO_M, self.pitch[i], self.bank[i], k)
 
-    def _contacts(self) -> list[dict]:
+    def _contacts(self) -> list[Contact]:
         """Every 0→1 contact per gear, timed between samples from the wheel geometry"""
         out = []
         for k, name in enumerate(self.gear):
@@ -131,7 +189,7 @@ class _Landing:
                 out.append({"k": k, "name": name, "t": t})
         return sorted(out, key=lambda c: c["t"])
 
-    def locate(self, t) -> tuple[int, float]:
+    def locate(self, t: float) -> tuple[int, float]:
         if t <= self.t[0]:
             return 0, 0.0
         if t >= self.t[-1]:
@@ -145,13 +203,13 @@ class _Landing:
                 hi = m
         return lo, (t - self.t[lo]) / (self.t[hi] - self.t[lo])
 
-    def state(self, t) -> dict:
+    def state(self, t: float) -> LandingState:
         i, f = self.locate(t)
 
-        def lerp(a):
+        def lerp(a: list[float]):
             return a[i] + (a[i + 1] - a[i]) * f if f and i < self.n - 1 else a[i]
 
-        def lerp_angle(a):
+        def lerp_angle(a: list[float]):
             if not f or i >= self.n - 1:
                 return a[i]
             return a[i] + ((a[i + 1] - a[i] + 540) % 360 - 180) * f
@@ -163,18 +221,18 @@ class _Landing:
             "gear_ind": [a[i] for a in self.gear_ind],
         }
 
-    def wheels_at(self, i) -> float:
+    def wheels_at(self, i: int) -> float:
         """Lowest main wheel above the runway, ft"""
         return max(0.0, self.wheels[i]) / FT_TO_M
 
-    def height_at(self, t) -> float:
+    def height_at(self, t: float) -> float:
         return self.wheels_at(self.locate(t)[0])
 
-    def event(self, label) -> dict | None:
+    def event(self, label: str) -> "ReplayEvent | None":
         return next((e for e in self.events if e["label"] == label), None)
 
 
-def _grade(name, st, ph, vapp) -> str | None:
+def _grade(name: str, st: LandingState, ph: str, vapp: float | None) -> Grade | None:
     """The viewer's colours for a value in a phase: approach below the gate,
     flare below 50 ft"""
     flying = ph in ("approach", "flare")
@@ -206,14 +264,24 @@ def _grade(name, st, ph, vapp) -> str | None:
     return None
 
 
-def debrief(data: dict) -> dict:
+def debrief(data: "ReplayData") -> Debrief:
     """The landing's checks, each {key, t, title, grade, flown, target, tip,
     value, faults}, and its wheel contacts. value is the check's measure;
     faults name what was outside the target, as FAULTS keys"""
     a = _Landing(data)
-    items: list[dict] = []
+    items: list[DebriefItem] = []
 
-    def item(key, t, title, grade, flown, target, tip, value=None, faults=()):
+    def item(
+        key: str,
+        t: float,
+        title: str,
+        grade: Grade | None,
+        flown: str,
+        target: str,
+        tip: str,
+        value: float | None = None,
+        faults: Iterable[str | None] = (),
+    ):
         items.append({
             "key": key, "t": t, "title": title, "grade": grade, "flown": flown, "target": target, "tip": tip,
             "value": value, "faults": [f for f in faults if f],

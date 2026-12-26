@@ -6,7 +6,7 @@ from ..ui.style import BETTER_COLOUR, WORSE_COLOUR, coloured
 from .touchdown import Touchdown, compare, share_grade
 
 
-def _change_arrow(change) -> str:
+def _change_arrow(change: tuple[int, int] | None) -> str:
     """▲/▼ for which way a value moved, green when better, red when worse"""
     if not change or not change[0]:
         return ""
@@ -105,7 +105,7 @@ def landing_html(
 
     changes = compare(previous, touchdown) if previous else {}
 
-    def arrow(key):
+    def arrow(key: str):
         return _change_arrow(changes.get(key))
 
     parts = [

@@ -8,8 +8,8 @@ from ..core.xplane import XPlanePaths
 from ..log.store import FlightStore
 from ..planner.generate import Generator
 from ..ui.style import PART_COLOURS
-from .replay_view import render_page, replay_data
-from .review import review
+from .replay_view import ReplayData, render_page, replay_data
+from .review import LandingsReview, review
 
 
 def replay_frame(flight_id: int, at: float | None = None):
@@ -59,7 +59,7 @@ class Replays:
             return JSONResponse({"error": data}, status_code=404)
         return JSONResponse(data)
 
-    def review(self, count: int) -> dict:
+    def review(self, count: int) -> LandingsReview:
         """The common faults of the last count landings with a replay"""
         landings = []
         for flight_id in self._store.replay_flights(count):
@@ -82,7 +82,7 @@ class Replays:
             parts.append(f"{abs(touchdown.vs_fpm):.0f} fpm")
         return " · ".join(filter(None, parts))
 
-    def _data(self, flight_id: int, approach: int | None, terrain: bool = True) -> dict | str:
+    def _data(self, flight_id: int, approach: int | None, terrain: bool = True) -> ReplayData | str:
         """The viewer's data for a flight's landing, or why there is none"""
         store = self._store
         flight, found = store.flight(flight_id), store.landing(flight_id, approach)

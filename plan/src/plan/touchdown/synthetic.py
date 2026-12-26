@@ -5,11 +5,16 @@ noise the replay's ideal landing for a runway, Vapp and wind."""
 from functools import cache
 import math
 import random
+from typing import TYPE_CHECKING
 
+from ..core.apt import Runway
 from ..core.units import FT_TO_M, KT_TO_MS
 from .geometry import GEAR_X_M, MAINS, REF_HEIGHT_M, lowest_main, wheel_z
 from .replay import LandingRecording, LandingSample
 from .touchdown import _offsets
+
+if TYPE_CHECKING:
+    from .replay_view import ReplayEvent, ReplaySample
 
 G = 9.80665
 
@@ -43,7 +48,7 @@ GEAR_ZETA = 0.45
 AUTOBRAKE_MED = 3.0  # m/s²
 
 
-def smooth(u):
+def smooth(u: float) -> float:
     u = min(max(u, 0.0), 1.0)
     return u * u * (3 - 2 * u)
 
@@ -51,18 +56,22 @@ def smooth(u):
 class Wobble:
     """Smooth pseudo-random signal: a few sines with random phases."""
 
-    def __init__(self, rng, amp, periods):
+    def __init__(self, rng: random.Random, amp: float, periods: list[float]):
         self.parts = [(amp / len(periods), 2 * math.pi / p, rng.uniform(0, 2 * math.pi))
                       for p in periods]
 
-    def __call__(self, t):
+    def __call__(self, t: float):
         return sum(a * math.sin(w * t + ph) for a, w, ph in self.parts)
 
 
 def simulate(
-    gs_deg=RUNWAY["gs_deg"], tch_ft=RUNWAY["tch_ft"], vapp_kt=VAPP_KT, headwind_kt=HEADWIND_KT,
-    cross_kt=-XWIND_KT, noise=1.0,
-):
+    gs_deg: float = RUNWAY["gs_deg"],
+    tch_ft: float = RUNWAY["tch_ft"],
+    vapp_kt: float = VAPP_KT,
+    headwind_kt: float = HEADWIND_KT,
+    cross_kt: float = -XWIND_KT,
+    noise: float = 1.0,
+) -> "tuple[list[ReplaySample], list[ReplayEvent]]":
     """Samples and events in the viewer's runway frame. cross_kt is from the
     right; noise 0 flies it exactly"""
     rng = random.Random(27)
@@ -97,10 +106,10 @@ def simulate(
     touched = [False, False, False]
     flare = retard = td = None
     abrake_t = rev_t = slow_t = None
-    samples = []
+    samples: "list[ReplaySample]" = []
     step = 0
 
-    def event(label):
+    def event(label: str):
         events.setdefault(label, round(t, 2))
 
     while True:
@@ -238,7 +247,7 @@ def _simulated():
     return simulate()
 
 
-def recording_on(end, other, elevation_ft: float) -> LandingRecording:
+def recording_on(end: Runway, other: Runway, elevation_ft: float) -> LandingRecording:
     """The landing as the recorder would have saved it on apt.dat runway end
     (towards other), its threshold elevation_ft"""
     samples, _ = _simulated()
