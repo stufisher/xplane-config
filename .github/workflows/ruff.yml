@@ -3,9 +3,9 @@ name: ruff
 on:
   push:
     branches: [main]
-    paths: ["plan/**", ".github/workflows/ruff.yml"]
+    paths: ["plan/**", "shaker/**", ".github/workflows/ruff.yml"]
   pull_request:
-    paths: ["plan/**", ".github/workflows/ruff.yml"]
+    paths: ["plan/**", "shaker/**", ".github/workflows/ruff.yml"]
   workflow_dispatch:
 
 permissions:
@@ -14,9 +14,13 @@ permissions:
 jobs:
   ruff:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [plan, shaker]
     defaults:
       run:
-        working-directory: plan
+        working-directory: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v7
 
