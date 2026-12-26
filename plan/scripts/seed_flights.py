@@ -9,7 +9,6 @@ to yesterday, instead of the fixed ones
 
 import argparse
 import datetime
-import json
 import math
 import os
 import random
@@ -444,7 +443,7 @@ def build(spec):
         max_alt_ft=float(round(r["max_alt"])),
         max_gs_kt=float(round(r["max_gs"])),
         anti_ice=bool(r["anti_ice"]),
-        checklist_json=json.dumps(found),
+        checklist=found,
     )
     wind_dir, wind_kt = spec["wind_at"]
     rel = math.radians(wind_dir - r["a_hdg"])

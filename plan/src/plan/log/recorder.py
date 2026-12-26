@@ -1,6 +1,5 @@
 """Records each flight's block and air times, fuel and landing from the sim"""
 
-import json
 import logging
 import time
 from typing import Callable
@@ -342,9 +341,9 @@ class FlightRecorder(BaseFeature):
 
     def _audit(self):
         """Checklist items left unticked, saved when they change"""
-        found = json.dumps(self._checklist_audit())
-        if found != self._flight.checklist_json:
-            self._flight.checklist_json = found
+        found = self._checklist_audit()
+        if found != self._flight.checklist:
+            self._flight.checklist = found
             self._save()
 
     def _sample(self, s: phase.Sample):
@@ -731,12 +730,10 @@ OFFLINE_FLIGHTS = [
         star="MOPAR5W",
         approach="I27R",
         ap_off_ft=650,
-        checklist_json=json.dumps(
-            [
-                {"list": "LINE-UP", "item": "T.O RWY", "status": "missed"},
-                {"list": "TAXI", "item": "FLIGHT CONTROLS", "status": "unconfirmed"},
-            ]
-        ),
+        checklist=[
+            {"list": "LINE-UP", "item": "T.O RWY", "status": "missed"},
+            {"list": "TAXI", "item": "FLIGHT CONTROLS", "status": "unconfirmed"},
+        ],
         flight_no="A123",
         cruise_fl=350,
         max_alt_ft=35000,
@@ -789,7 +786,7 @@ OFFLINE_FLIGHTS = [
         star="BIG1E",
         approach="I27L",
         ap_off_ft=4200,
-        checklist_json="[]",
+        checklist=[],
         flight_no="A124",
         cruise_fl=330,
         max_alt_ft=33000,
@@ -841,7 +838,7 @@ OFFLINE_FLIGHTS = [
         star="BELUS2N",
         approach="I22",
         ap_off_ft=1200,
-        checklist_json="[]",
+        checklist=[],
         flight_no="A125",
         cruise_fl=370,
         max_alt_ft=37000,
@@ -897,7 +894,7 @@ OFFLINE_FLIGHTS = [
         star="",
         approach="R13",
         ap_off_ft=900,
-        checklist_json="[]",
+        checklist=[],
         flight_no="A126",
         cruise_fl=210,
         max_alt_ft=21000,
