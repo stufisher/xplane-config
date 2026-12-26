@@ -235,7 +235,6 @@ def heading_and_length(runway: Runway, opposite_runway: Runway) -> HeadingLength
         * 180
         / math.pi
     )
-    magnetic_offset = 11.5
     heading = int(math.fmod(heading + 360, 360))
 
     R = 6371e3

@@ -79,7 +79,7 @@ class REST:
         on_drefs_changed: typing.Callable[[dict[str, float]], None] | None = None,
         port: int = 8086,
     ):
-        self._client = httpx.AsyncClient(verify=False)
+        self._client = httpx.AsyncClient(verify=False)  # noqa: S501 - plain http
         self._base_url = f"http://{host}:{port}/api/v3"
         self._commands = "/commands"
         self._datarefs = "/datarefs"

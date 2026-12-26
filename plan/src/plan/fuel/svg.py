@@ -145,7 +145,10 @@ def _tank(x0: float, x1: float, share: float) -> str:
     from the rear spar forwards"""
     (f0, r0), (f1, r1) = _spars(x0), _spars(x1)
     outline = [(x0, f0), (x1, f1), (x1, r1), (x0, r0)]
-    level = lambda front, rear: rear - (rear - front) * share
+
+    def level(front: float, rear: float) -> float:
+        return rear - (rear - front) * share
+
     filled = [(x0, level(f0, r0)), (x1, level(f1, r1)), (x1, r1), (x0, r0)]
     fill = (
         f'<polygon points="{_points(filled)}" fill="{FUEL}" fill-opacity="{FUEL_FILL_OPACITY}"/>'

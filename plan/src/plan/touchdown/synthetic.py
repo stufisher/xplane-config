@@ -89,14 +89,16 @@ def simulate(
 ) -> "tuple[list[ReplaySample], list[ReplayEvent]]":
     """Samples and events in the viewer's runway frame. cross_kt is from the
     right; noise 0 flies it exactly"""
-    rng = random.Random(27)
+    rng = random.Random(27)  # noqa: S311 - simulated flying
     tan_gs = math.tan(math.radians(gs_deg))
     tch = tch_ft * FT_TO_M
     approach_gs = (vapp_kt - headwind_kt) * KT_TO_MS
     crab = math.degrees(math.asin(max(-0.5, min(0.5, cross_kt / vapp_kt))))
     # Into wind, the synthetic landing's 1.3° for its 15 kt
     decrab_bank = max(-3.0, min(3.0, DECRAB_BANK * -cross_kt / XWIND_KT))
-    gauss = lambda sd: rng.gauss(0, sd) * noise
+
+    def gauss(sd: float) -> float:
+        return rng.gauss(0, sd) * noise
 
     w_gs = Wobble(rng, 1.5 * KT_TO_MS * noise, [17, 31])
     w_ias = Wobble(rng, 1.5 * noise, [3.1, 7.3, 13])

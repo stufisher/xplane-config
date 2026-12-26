@@ -83,7 +83,7 @@ def runways(icao, name):
 
 def fly(spec):
     header, wpts = read_plan(spec["plan"])
-    rng = random.Random(spec["plan"])
+    rng = random.Random(spec["plan"])  # noqa: S311 - made-up flights
     dep, arr = header["ADEP"], header["ADES"]
     dep_elev, arr_elev = wpts[0][1], wpts[-1][1]
     dep_gate, arr_gate = wpts[0][2], wpts[-1][2]
@@ -382,12 +382,12 @@ def build(spec):
     tow = zfw + fob_off
     v2 = round(122 + (tow - 55000) / 1000 * 1.4)
     found = [
-        {"list": l, "item": i, "status": "missed"}
-        for l, i in CHECKLIST[: spec["missed"]]
+        {"list": name, "item": item, "status": "missed"}
+        for name, item in CHECKLIST[: spec["missed"]]
     ]
     found += [
-        {"list": l, "item": i, "status": "unconfirmed"}
-        for l, i in UNCONFIRMED[: 2 if spec["missed"] else 0]
+        {"list": name, "item": item, "status": "unconfirmed"}
+        for name, item in UNCONFIRMED[: 2 if spec["missed"] else 0]
     ]
     d_len = r["d_len"]
     flight = Flight(
@@ -550,7 +550,7 @@ def random_spec(plan, date, number, rng):
 
 def random_specs(count, seed=1):
     """count flights on distinct-route plans, dated back from yesterday"""
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - made-up flights
     plans = sorted(p.stem for p in PLANS.glob("*.fms") if p.stem[:4] != p.stem[5:9])
     rng.shuffle(plans)
     date = datetime.date.today()

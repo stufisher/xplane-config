@@ -146,7 +146,10 @@ class FuelDialog:
         def update_cg(wanted: dict[int, float] | None):
             """ZFWCG and the CG, with the estimated CG after loading wanted,
             amber off the takeoff trim chart"""
-            percent = lambda v: "-" if v is None else f"{v:.1f}%"
+
+            def percent(v: float | None) -> str:
+                return "-" if v is None else f"{v:.1f}%"
+
             cg = self._plan.loading.cg_mac
             text = f"ZFWCG {percent(self._plan.loading.zfwcg_mac)}\nCG {percent(cg)}"
             after = None

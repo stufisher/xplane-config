@@ -923,7 +923,9 @@ def _totals(
             )
             if t.landings
             else None,
-            spark=_score_spark([l.score for l in store.landings()[-RECENT:]])
+            spark=_score_spark(
+                [landing.score for landing in store.landings()[-RECENT:]]
+            )
             if responsive and t.landings > 1
             else None,
         )
@@ -1043,10 +1045,10 @@ def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
     slider over the rest. Clicking a landing calls open_detail with its
     flight's id."""
     recent, before = landed[-RECENT:], landed[-2 * RECENT : -RECENT]
-    mean = sum(l.score for l in recent) / len(recent)
+    mean = sum(landing.score for landing in recent) / len(recent)
     trend, trend_colour = "", None
     if before:
-        change = round(mean - sum(l.score for l in before) / len(before))
+        change = round(mean - sum(landing.score for landing in before) / len(before))
         arrow = "▲" if change > 0 else "▼" if change < 0 else "="
         trend = (
             f"{arrow} {abs(change)} on the {len(before)} before"
@@ -1056,7 +1058,7 @@ def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
         trend_colour = (
             BETTER_COLOUR if change > 0 else WORSE_COLOUR if change < 0 else None
         )
-    judged = [l for l in recent if l.stable is not None]
+    judged = [landing for landing in recent if landing.stable is not None]
 
     zoom = []
     if len(landed) > LANDINGS_SHOWN:
@@ -1079,7 +1081,7 @@ def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
         {
             "name": "Score",
             "type": "scatter",
-            "data": [_landing_point(l) for l in landed],
+            "data": [_landing_point(landing) for landing in landed],
             "symbolSize": 11,
             "z": 3,
         }
@@ -1087,7 +1089,9 @@ def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
     if len(landed) >= ROLLING:
         rolling = []
         for k in range(len(landed)):
-            window_scores = [l.score for l in landed[max(0, k - ROLLING + 1) : k + 1]]
+            window_scores = [
+                landing.score for landing in landed[max(0, k - ROLLING + 1) : k + 1]
+            ]
             rolling.append(round(sum(window_scores) / len(window_scores), 1))
         series.append(
             {
@@ -1105,7 +1109,9 @@ def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
         _stat(f"Score, last {len(recent)}", f"{mean:.0f}/100", trend, trend_colour)
         _stat(
             f"Stable approaches, last {len(recent)}",
-            f"{sum(1 for l in judged if l.stable)} of {len(judged)}" if judged else "-",
+            f"{sum(1 for landing in judged if landing.stable)} of {len(judged)}"
+            if judged
+            else "-",
         )
     ui.echart(
         {
@@ -1121,7 +1127,7 @@ def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
             "dataZoom": zoom,
             "xAxis": {
                 "type": "category",
-                "data": [(l.date or "")[5:] for l in landed],
+                "data": [(landing.date or "")[5:] for landing in landed],
                 "axisLabel": {"color": AXIS_COLOUR},
                 "axisTick": {"show": False},
                 "axisLine": {"lineStyle": {"color": GRID_COLOUR}},
@@ -1203,7 +1209,9 @@ def _common_faults(found: LandingsReview, replay: OpenReplay):
                         ui.chip(
                             landing["label"].split(" · ")[0][5:] or landing["label"],
                             icon="3d_rotation",
-                            on_click=lambda l=landing: replay(l["id"], l["t"]),
+                            on_click=lambda landing=landing: replay(
+                                landing["id"], landing["t"]
+                            ),
                         ).props("dense clickable outline").tooltip(
                             f"{landing['label']}: {landing['flown']}"
                         )

@@ -182,7 +182,10 @@ class _Landing:
         self.s = data["samples"]
         self.n = len(self.s)
         self.gear = data["gear"]
-        col = lambda k: [v if (v := s.get(k)) is not None else 0.0 for s in self.s]
+
+        def col(k: str) -> list[float]:
+            return [v if (v := s.get(k)) is not None else 0.0 for s in self.s]
+
         self.t, self.x, self.y, self.h = col("t"), col("x_m"), col("y_m"), col("h_ft")
         self.pitch, self.bank, self.hdg = col("pitch"), col("bank"), col("hdg_rel")
         self.ias, self.gs, self.vs, self.g = (

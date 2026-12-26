@@ -53,7 +53,9 @@ class UDP:
         if self._transport is None:
             loop = asyncio.get_running_loop()
             self._transport, _ = await loop.create_datagram_endpoint(
-                lambda: _Protocol(self._on_packet), local_addr=("0.0.0.0", 0)
+                lambda: _Protocol(self._on_packet),
+                # The sim may be on another machine
+                local_addr=("0.0.0.0", 0),  # noqa: S104
             )
 
     def send(self, msg: bytes):
@@ -150,7 +152,7 @@ class UDP:
         if gate_name:
             ramp = ramps[gate_name]
         else:
-            ramp = random.choice(list(ramps.values()))
+            ramp = random.choice(list(ramps.values()))  # noqa: S311 - any gate
         logger.info(f"Moving aircraft to {icao_code} {ramp.name}")
 
         msg = struct.pack(

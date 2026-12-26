@@ -182,7 +182,7 @@ def start_server(xplane_dir, at, storage):
         env["PLAN_OFFLINE_AT"] = at
     code = "from plan.ui.app import main; main(show=False)"
     # Own process group, so its worker processes are stopped with it
-    server = subprocess.Popen(
+    server = subprocess.Popen(  # noqa: S603 - this script's own code
         [sys.executable, "-c", code, *args], env=env, start_new_session=True
     )
     for _ in range(120):
@@ -373,7 +373,7 @@ def wait_for_chart_drawn(page):
     spinner = page.locator(".q-dialog .q-spinner")
     try:
         spinner.first.wait_for(state="visible", timeout=5000)
-    except Exception:
+    except Exception:  # noqa: S110 - it may never show
         pass
     spinner.first.wait_for(state="hidden", timeout=READY_TIMEOUT_S * 1000)
 

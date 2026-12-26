@@ -769,7 +769,7 @@ def main(reload: bool = False, show: bool = True):
     )
     parser.add_argument(
         "--listen",
-        default="0.0.0.0",
+        default="0.0.0.0",  # noqa: S104 - for other browsers
         help="Address --review listens on (default: 0.0.0.0)",
     )
     parser.add_argument(
