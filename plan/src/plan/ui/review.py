@@ -2,6 +2,7 @@
 browsers, with no sim connection. Every route is its own page build, so
 several browsers can use it at once."""
 
+import json
 from datetime import datetime
 from datetime import timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ from ..log.store import ListFilter
 from ..map.metar_dots import DOTS_ROUTE
 from ..map.metar_dots import MetarDots
 from ..map.metar_dots import metar_reports
+from ..map.metar_popup import metar_popup
 from ..map.weather_layer import OVER_MAP
 from ..map.weather_layer import PRECIP
 from ..map.weather_layer import UPDATE_S
@@ -334,6 +336,23 @@ def register(review: Review):
         script = Path(__file__).parent.parent / "map" / "metar_dots.js"
         ui.add_head_html(f"<script>{script.read_text()}</script>")
         _fill_window()
+
+        def details(icao: str) -> str:
+            return metar_popup(
+                icao,
+                review.weather.metar(icao),
+                review.generator,
+                _utc_now(),
+                _charts_url(icao),
+            )
+
+        async def open_details(icao: str):
+            at = review.generator.positions([icao]).get(icao)
+            if at:
+                html = await run_off_ui.io_bound(details, icao)
+                args = json.dumps([leaflet.id, *at, html])[1:-1]
+                leaflet.client.run_javascript(f"metarPopup({args})")
+
         # Each browser gets its own layer, as it keeps its widgets and choices
         layer = WeatherLayer(
             review.weather_tiles,
@@ -344,6 +363,7 @@ def register(review: Review):
             lambda: metar_reports(review.weather, review.generator),
             None,
             PRECIP,
+            open_details,
         )
         with ui.element("div").classes("relative flex flex-col no-wrap flex-1 w-full"):
             leaflet = ui.leaflet(center=WEATHER_CENTRE, zoom=WEATHER_ZOOM)
