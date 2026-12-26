@@ -1,7 +1,6 @@
 """Records the stabilised approach gates as the aircraft descends through them"""
 
 import logging
-from typing import Callable
 
 from ..core.geo import nm
 from ..core.location import ELEVATION_DREF, LAT_DREF, LON_DREF

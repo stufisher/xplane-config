@@ -5,7 +5,6 @@ replay works out the runway frame."""
 from collections import deque
 from dataclasses import dataclass
 import time
-from typing import Callable
 
 from ..approach import drefs as approach_drefs
 from ..core.types import DrefLookup
