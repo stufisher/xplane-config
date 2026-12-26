@@ -124,7 +124,9 @@ def summarize(path: Path) -> list[str]:
         distinct = sorted(set(vs))
         span = ts[-1] - ts[0]
         rate = (len(ts) - 1) / span if span > 0 else 0.0
-        listed = " ".join(f"{v:g}" for v in distinct) if len(distinct) <= MAX_LISTED else ""
+        listed = (
+            " ".join(f"{v:g}" for v in distinct) if len(distinct) <= MAX_LISTED else ""
+        )
         lines.append(
             f"{key:<52} {min(vs):>10.4g} {max(vs):>10.4g} {sum(vs) / len(vs):>10.4g} "
             f"{len(distinct):>4} {rate:>6.1f} {ts[0]:>8.1f} {ts[-1]:>8.1f}  {listed}"
@@ -188,8 +190,15 @@ class CsvSource:
     pause() holds the position and sends sim/time/paused = 1, so the shaker
     mutes as for a paused sim."""
 
-    def __init__(self, path: Path, on_drefs_changed, on_online=None, on_offline=None,
-                 loop: bool = False, on_reset=None):
+    def __init__(
+        self,
+        path: Path,
+        on_drefs_changed,
+        on_online=None,
+        on_offline=None,
+        loop: bool = False,
+        on_reset=None,
+    ):
         self.path = path
         self.rows = read_rows(path)
         if not self.rows:
@@ -341,18 +350,40 @@ def flight_status(v: dict[str, float]) -> str:
         else:
             parts.append("GND" if on_ground else "AIR")
         if on_ground:
-            parts.append(f"{v.get('sim/flightmodel2/position/groundspeed', 0.0) * MS_TO_KT_LOG:3.0f} kt GS")
+            parts.append(
+                f"{v.get('sim/flightmodel2/position/groundspeed', 0.0) * MS_TO_KT_LOG:3.0f} kt GS"
+            )
         else:
-            parts.append(f"{v.get('sim/flightmodel/position/indicated_airspeed', 0.0):3.0f} kt IAS")
-            parts.append(f"{v.get('sim/flightmodel/position/vh_ind_fpm', 0.0):+5.0f} fpm")
+            parts.append(
+                f"{v.get('sim/flightmodel/position/indicated_airspeed', 0.0):3.0f} kt IAS"
+            )
+            parts.append(
+                f"{v.get('sim/flightmodel/position/vh_ind_fpm', 0.0):+5.0f} fpm"
+            )
     n1 = [v.get(f"AirbusFBW/fmod/eng/N1Array[{i}]") for i in range(2)]
     if None not in n1:
         parts.append(f"N1 {n1[0]:3.0f}/{n1[1]:<3.0f}")
     if any(v.get(f"AirbusFBW/ENGRevArray[{i}]", 0) > 0.5 for i in range(2)):
         parts.append("REV")
-    gear = [v.get(k) for k in ("AirbusFBW/NoseGearInd", "AirbusFBW/LeftGearInd", "AirbusFBW/RightGearInd")]
+    gear = [
+        v.get(k)
+        for k in (
+            "AirbusFBW/NoseGearInd",
+            "AirbusFBW/LeftGearInd",
+            "AirbusFBW/RightGearInd",
+        )
+    ]
     if None not in gear:
-        parts.append("gear " + ("DN" if all(g == 2 for g in gear) else "UP" if all(g == 0 for g in gear) else "TRANSIT"))
+        parts.append(
+            "gear "
+            + (
+                "DN"
+                if all(g == 2 for g in gear)
+                else "UP"
+                if all(g == 0 for g in gear)
+                else "TRANSIT"
+            )
+        )
     flaps = _flaps(v)
     if flaps is not None:
         parts.append(f"flaps {flaps}")
@@ -367,7 +398,9 @@ def flight_status(v: dict[str, float]) -> str:
     if v.get("AirbusFBW/ParkBrake", 0.0) > 0.5:
         parts.append("PARK BRK")
     else:
-        brake = max(v.get("AirbusFBW/TotLeftBrake", 0.0), v.get("AirbusFBW/TotRightBrake", 0.0))
+        brake = max(
+            v.get("AirbusFBW/TotLeftBrake", 0.0), v.get("AirbusFBW/TotRightBrake", 0.0)
+        )
         if brake > 0.02:
             parts.append(f"brakes {brake * 100:.0f}%")
     if v.get("AirbusFBW/APUAvail", 0.0) > 0.5:
@@ -384,14 +417,21 @@ MAX_ZERO_EDGES = 40
 ZERO = 1e-3
 # Rates and accelerations swing both ways: not on/off signals, tables only
 TABLE_ONLY = {
-    "sim/flightmodel/position/Prad", "sim/flightmodel/position/Qrad",
-    "sim/flightmodel/forces/g_axil", "sim/flightmodel/forces/g_nrml",
-    "sim/flightmodel/position/vh_ind_fpm", "sim/flightmodel/position/indicated_airspeed",
+    "sim/flightmodel/position/Prad",
+    "sim/flightmodel/position/Qrad",
+    "sim/flightmodel/forces/g_axil",
+    "sim/flightmodel/forces/g_nrml",
+    "sim/flightmodel/position/vh_ind_fpm",
+    "sim/flightmodel/position/indicated_airspeed",
 }
 
 
 def _short(name: str) -> str:
-    return name.replace("AirbusFBW/fmod/", "").replace("AirbusFBW/", "").replace("sim/", "")
+    return (
+        name.replace("AirbusFBW/fmod/", "")
+        .replace("AirbusFBW/", "")
+        .replace("sim/", "")
+    )
 
 
 def timeline(path: Path, step_s: float = 2.0) -> list[str]:
@@ -405,7 +445,10 @@ def timeline(path: Path, step_s: float = 2.0) -> list[str]:
         by_key.setdefault(key, []).append((t, value))
     moved = {k for k, s in by_key.items() if len({v for _, v in s}) > 1}
 
-    lines = [f"Timeline of {path.name}: {rows[-1][0]:.0f} s, {len(by_key)} keys, {len(moved)} moved", ""]
+    lines = [
+        f"Timeline of {path.name}: {rows[-1][0]:.0f} s, {len(by_key)} keys, {len(moved)} moved",
+        "",
+    ]
     lines.append("== Events (state changes; on/off of continuous values)")
     events = []
     for key in sorted(moved):
@@ -425,8 +468,13 @@ def timeline(path: Path, step_s: float = 2.0) -> list[str]:
             if (abs(v0) < zero) != (abs(v) < zero):
                 edges.append((t, "on" if abs(v) >= zero else "off", v))
         if len(edges) > MAX_ZERO_EDGES:
-            events.append((edges[0][0], _short(key),
-                           f"{len(edges) // 2} on/off pulses until {edges[-1][0]:.1f} s"))
+            events.append(
+                (
+                    edges[0][0],
+                    _short(key),
+                    f"{len(edges) // 2} on/off pulses until {edges[-1][0]:.1f} s",
+                )
+            )
         else:
             events += [(t, _short(key), f"{what} ({v:g})") for t, what, v in edges]
     for t, key, what in sorted(events):
@@ -436,12 +484,18 @@ def timeline(path: Path, step_s: float = 2.0) -> list[str]:
         i = bisect.bisect_right(series, (t, float("inf"))) - 1
         return series[i][1] if i >= 0 else None
 
-    context = [("gs_kt", "sim/flightmodel2/position/groundspeed", MS_TO_KT_LOG),
-               ("gnd", "sim/flightmodel/failures/onground_any", 1.0)]
-    groups = [("Ground", drefs.GROUND), ("Engines", drefs.ENGINES),
-              ("Hydraulics", drefs.HYDRAULICS), ("Brakes", drefs.BRAKES),
-              ("Speed / turbulence / buffet", drefs.SPEED + drefs.TURBULENCE),
-              ("Gear / flaps / spoilers", drefs.MECHANICAL)]
+    context = [
+        ("gs_kt", "sim/flightmodel2/position/groundspeed", MS_TO_KT_LOG),
+        ("gnd", "sim/flightmodel/failures/onground_any", 1.0),
+    ]
+    groups = [
+        ("Ground", drefs.GROUND),
+        ("Engines", drefs.ENGINES),
+        ("Hydraulics", drefs.HYDRAULICS),
+        ("Brakes", drefs.BRAKES),
+        ("Speed / turbulence / buffet", drefs.SPEED + drefs.TURBULENCE),
+        ("Gear / flaps / spoilers", drefs.MECHANICAL),
+    ]
     end = rows[-1][0]
     for title, group in groups:
         keys = [drefs.name_of(k) for k in drefs.keys(group)]
@@ -451,7 +505,10 @@ def timeline(path: Path, step_s: float = 2.0) -> list[str]:
         lines += ["", f"== {title}"]
         for i, k in enumerate(keys):
             lines.append(f"   c{i:<2} {_short(k)}")
-        lines.append("      t  gs_kt gnd " + " ".join(f"{'c' + str(i):>8}" for i in range(len(keys))))
+        lines.append(
+            "      t  gs_kt gnd "
+            + " ".join(f"{'c' + str(i):>8}" for i in range(len(keys)))
+        )
         t = 0.0
         while t <= end:
             ctx = []

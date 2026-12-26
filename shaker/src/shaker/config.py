@@ -1,5 +1,7 @@
 import re
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import fields
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -60,10 +62,14 @@ class Config:
 
     def settings(self) -> dict[str, float]:
         """Every numeric effect setting but the gains, keyed "effect.key", in config order"""
-        return {f"{name}.{key}": float(value)
-                for name, values in self.effects.items()
-                for key, value in values.items()
-                if key != "gain" and isinstance(value, (int, float)) and not isinstance(value, bool)}
+        return {
+            f"{name}.{key}": float(value)
+            for name, values in self.effects.items()
+            for key, value in values.items()
+            if key != "gain"
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        }
 
     def set_setting(self, name: str, value: float):
         """An "effect.key" setting"""
@@ -88,7 +94,9 @@ def from_dict(data: dict) -> Config:
         if not isinstance(settings, dict) or "gain" not in settings:
             raise ConfigError(f"effects.{name}: needs a gain")
         if not 0 <= settings["gain"] <= EFFECT_GAIN_MAX:
-            raise ConfigError(f"effects.{name}: gain must be in [0, {EFFECT_GAIN_MAX:g}]")
+            raise ConfigError(
+                f"effects.{name}: gain must be in [0, {EFFECT_GAIN_MAX:g}]"
+            )
     data["effects"] = {k: dict(v) for k, v in effects.items()}
     config = _build(Config, data, "config")
     _validate(config)
@@ -119,12 +127,13 @@ def load(path: Path | str | None = None) -> Config:
     return from_dict(YAML(typ="safe").load(path.read_text()))
 
 
-
 def _set_number(match: re.Match, value: float) -> str:
     """The matched number, rewritten only if its value changed"""
     old = match[2]
     # + 0.0 turns -0.0 into 0.0, so zero is written as 0
-    return match[1] + (old if abs(float(old) - value) < 5e-4 else f"{round(value, 3) + 0.0:g}")
+    return match[1] + (
+        old if abs(float(old) - value) < 5e-4 else f"{round(value, 3) + 0.0:g}"
+    )
 
 
 def _set_setting(text: str, effect: str, key: str, value: float) -> tuple[str, bool]:
@@ -132,10 +141,14 @@ def _set_setting(text: str, effect: str, key: str, value: float) -> tuple[str, b
     block = re.search(rf"(?m)^\s+{re.escape(effect)}:\s*\{{[^}}]*\}}", text)
     if block is None:
         return text, False
-    body, n = re.subn(rf"(\b{re.escape(key)}:\s*)([-0-9.eE]+)", lambda m: _set_number(m, value), block[0])
+    body, n = re.subn(
+        rf"(\b{re.escape(key)}:\s*)([-0-9.eE]+)",
+        lambda m: _set_number(m, value),
+        block[0],
+    )
     if n != 1:
         return text, False
-    return text[:block.start()] + body + text[block.end():], True
+    return text[: block.start()] + body + text[block.end() :], True
 
 
 def save_gains(config: Config, path: Path | str | None = None) -> list[str]:
@@ -147,12 +160,16 @@ def save_gains(config: Config, path: Path | str | None = None) -> list[str]:
     missing = []
     for key in ("master_gain", "resonance_hz", "resonance_cut_db"):
         value = float(getattr(config, key))
-        text, n = re.subn(rf"(?m)^({key}:\s*)([-0-9.eE]+)", lambda m: _set_number(m, value), text)
+        text, n = re.subn(
+            rf"(?m)^({key}:\s*)([-0-9.eE]+)", lambda m: _set_number(m, value), text
+        )
         if n != 1:
             missing.append(key)
     for name, settings in config.effects.items():
         pattern = rf"(?m)^(\s+{re.escape(name)}:\s*\{{\s*gain:\s*)([-0-9.eE]+)"
-        text, n = re.subn(pattern, lambda m: _set_number(m, float(settings["gain"])), text)
+        text, n = re.subn(
+            pattern, lambda m: _set_number(m, float(settings["gain"])), text
+        )
         if n != 1:
             missing.append(name)
     for name, value in config.settings().items():

@@ -1,7 +1,8 @@
 """Audio engine: the C++ shaker_engine (built from engine/) and the output stream"""
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field
 
 import numpy as np
 
@@ -30,7 +31,14 @@ def _cpp_config(config: Config):
     import shaker_engine
 
     c = shaker_engine.Config()
-    for key in ("resonance_hz", "hpf_hz", "lpf_hz", "resonance_cut_db", "master_gain", "blocksize"):
+    for key in (
+        "resonance_hz",
+        "hpf_hz",
+        "lpf_hz",
+        "resonance_cut_db",
+        "master_gain",
+        "blocksize",
+    ):
         setattr(c, key, getattr(config, key))
     lim = config.limiter
     c.ceiling = lim.ceiling
@@ -72,7 +80,9 @@ class Engine:
         try:
             import shaker_engine
         except ImportError:
-            raise DeviceError("The C++ engine is not installed: pip install ./engine") from None
+            raise DeviceError(
+                "The C++ engine is not installed: pip install ./engine"
+            ) from None
 
         self.config = config
         self.fs = fs
@@ -199,7 +209,11 @@ class Engine:
         played = self._cpp.thumps_played
         if played != self._played:
             self._played = played
-            self._last_thump = (time.monotonic(), self._cpp.last_thump_effect, self._cpp.last_thump_amp)
+            self._last_thump = (
+                time.monotonic(),
+                self._cpp.last_thump_effect,
+                self._cpp.last_thump_amp,
+            )
         return self._last_thump
 
 
@@ -224,10 +238,13 @@ def find_device(name: str) -> tuple[int, dict]:
     """The output device whose name contains `name`. Never falls back to the
     default output."""
     if not name:
-        raise DeviceError("No output device set in config.yaml. Output devices:\n"
-                          + "\n".join(list_output_devices()))
+        raise DeviceError(
+            "No output device set in config.yaml. Output devices:\n"
+            + "\n".join(list_output_devices())
+        )
     matches = [
-        (i, d) for i, d in enumerate(query_devices())
+        (i, d)
+        for i, d in enumerate(query_devices())
         if d["max_output_channels"] > 0 and name.lower() in d["name"].lower()
     ]
     if not matches:
@@ -299,7 +316,11 @@ class Output:
         """Fade out, then close the stream"""
         self.engine.stopping = True
         end = time.monotonic() + timeout_s
-        while self.stream is not None and not self.engine.silent and time.monotonic() < end:
+        while (
+            self.stream is not None
+            and not self.engine.silent
+            and time.monotonic() < end
+        ):
             time.sleep(0.02)
         if self.stream is not None:
             self.stream.stop()

@@ -3,7 +3,8 @@ the C++ Sim (engine/src/sim.cpp). Runs on the network side."""
 
 from .config import Config
 from .drefs import name_of
-from .engine import Engine, Event
+from .engine import Engine
+from .engine import Event
 
 
 class Params:

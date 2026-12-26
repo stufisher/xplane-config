@@ -9,8 +9,15 @@ from pathlib import Path
 
 from . import config as config_mod
 from . import drefs
-from .engine import DeviceError, Output, list_output_devices
-from .log import CsvSource, replay, write_status, run_log, summarize, timeline
+from .engine import DeviceError
+from .engine import Output
+from .engine import list_output_devices
+from .log import CsvSource
+from .log import replay
+from .log import run_log
+from .log import summarize
+from .log import timeline
+from .log import write_status
 from .params import Params
 from .udp import UDP
 
@@ -40,7 +47,9 @@ def run_test(config, kind: str, hz: float | None):
     else:
         print("Touchdown thump every 2 s. Ctrl-C to stop.")
     engine.start_test(kind, hz)
-    print(f"Device: {output.device['name']}  channel {config.channel}  {output.fs:.0f} Hz")
+    print(
+        f"Device: {output.device['name']}  channel {config.channel}  {output.fs:.0f} Hz"
+    )
     output.start()
     try:
         # A sweep ends by itself
@@ -58,10 +67,14 @@ def run_test(config, kind: str, hz: float | None):
 
 def _report_error(output: Output):
     if output.engine.last_error is not None:
-        logger.error(f"Audio callback failed {output.engine.errors}x: {output.engine.last_error!r}")
+        logger.error(
+            f"Audio callback failed {output.engine.errors}x: {output.engine.last_error!r}"
+        )
 
 
-async def run_shaker(config, on_start=None, replay_csv: Path | None = None, loop: bool = False):
+async def run_shaker(
+    config, on_start=None, replay_csv: Path | None = None, loop: bool = False
+):
     """Run until cancelled, or until a replayed capture ends; on_start(output,
     params, source) once audio runs. replay_csv plays a --log capture in real
     time in place of X-Plane."""
@@ -89,18 +102,27 @@ async def run_shaker(config, on_start=None, replay_csv: Path | None = None, loop
         on_offline=lambda: on_online_change(False),
     )
     if replay_csv is not None:
+
         def on_reset():
             params.reset()
             publish()
 
         udp = CsvSource(replay_csv, loop=loop, on_reset=on_reset, **callbacks)
-        print(f"Replaying {replay_csv.name}: {udp.duration:.0f} s{', looping' if loop else ''}")
+        print(
+            f"Replaying {replay_csv.name}: {udp.duration:.0f} s{', looping' if loop else ''}"
+        )
     else:
-        udp = UDP(host=config.xplane.host, port=config.xplane.port,
-                  stale_s=config.xplane.stale_s, **callbacks)
+        udp = UDP(
+            host=config.xplane.host,
+            port=config.xplane.port,
+            stale_s=config.xplane.stale_s,
+            **callbacks,
+        )
     udp.set_subscribed_drefs(drefs.RUN_KEYS)
     publish()
-    print(f"Device: {output.device['name']}  channel {config.channel}  {output.fs:.0f} Hz")
+    print(
+        f"Device: {output.device['name']}  channel {config.channel}  {output.fs:.0f} Hz"
+    )
     output.start()
     if on_start is not None:
         on_start(output, params, udp)
@@ -126,29 +148,73 @@ async def run_shaker(config, on_start=None, replay_csv: Path | None = None, loop
 
 
 def run():
-    parser = argparse.ArgumentParser(description="Bass shaker driver for the ToLiss A320")
-    parser.add_argument("--config", type=Path, help="config.yaml (default: next to the package)")
-    parser.add_argument("--list-devices", action="store_true", help="list output devices")
-    parser.add_argument("--test", choices=["tone", "sweep", "thump"], help="calibration signal")
-    parser.add_argument("--hz", type=float, help="frequency for --test tone (default resonance_hz)")
-    parser.add_argument("--log", type=Path, metavar="CSV", help="capture every subscribed dataref to CSV")
-    parser.add_argument("--summarize", type=Path, metavar="CSV", help="per-key stats of a --log capture")
-    parser.add_argument("--replay", type=Path, metavar="CSV",
-                        help="play a --log capture in real time in place of X-Plane (to a WAV with --wav; "
-                             "with --remote, to the device as a mock X-Plane)")
+    parser = argparse.ArgumentParser(
+        description="Bass shaker driver for the ToLiss A320"
+    )
+    parser.add_argument(
+        "--config", type=Path, help="config.yaml (default: next to the package)"
+    )
+    parser.add_argument(
+        "--list-devices", action="store_true", help="list output devices"
+    )
+    parser.add_argument(
+        "--test", choices=["tone", "sweep", "thump"], help="calibration signal"
+    )
+    parser.add_argument(
+        "--hz", type=float, help="frequency for --test tone (default resonance_hz)"
+    )
+    parser.add_argument(
+        "--log",
+        type=Path,
+        metavar="CSV",
+        help="capture every subscribed dataref to CSV",
+    )
+    parser.add_argument(
+        "--summarize", type=Path, metavar="CSV", help="per-key stats of a --log capture"
+    )
+    parser.add_argument(
+        "--replay",
+        type=Path,
+        metavar="CSV",
+        help="play a --log capture in real time in place of X-Plane (to a WAV with --wav; "
+        "with --remote, to the device as a mock X-Plane)",
+    )
     parser.add_argument("--wav", type=Path, help="render --replay offline to this WAV")
     parser.add_argument("--loop", action="store_true", help="repeat --replay")
-    parser.add_argument("--timeline", type=Path, nargs="+", metavar="CSV",
-                        help="write <capture>_timeline.txt next to each capture")
-    parser.add_argument("--step", type=float, default=2.0, help="table step for --timeline, s")
-    parser.add_argument("--host", help="X-Plane host (default: config, else its beacon)")
-    parser.add_argument("--quiet", choices=config_mod.QUIET_MODES,
-                        help="engine rumble: on silences it, auto in climb and cruise (default: config)")
-    parser.add_argument("--remote", metavar="HOST",
-                        help="follow and tune an ESP32 shaker over its API (with --ui: in the panel)")
-    parser.add_argument("--remote-key", help="its API encryption key (default: $SHAKER_API_KEY)")
-    parser.add_argument("--ui", action="store_true", help="run with a status and gains web panel")
-    parser.add_argument("--ui-host", default="127.0.0.1", help="panel listen address (0.0.0.0 for the LAN)")
+    parser.add_argument(
+        "--timeline",
+        type=Path,
+        nargs="+",
+        metavar="CSV",
+        help="write <capture>_timeline.txt next to each capture",
+    )
+    parser.add_argument(
+        "--step", type=float, default=2.0, help="table step for --timeline, s"
+    )
+    parser.add_argument(
+        "--host", help="X-Plane host (default: config, else its beacon)"
+    )
+    parser.add_argument(
+        "--quiet",
+        choices=config_mod.QUIET_MODES,
+        help="engine rumble: on silences it, auto in climb and cruise (default: config)",
+    )
+    parser.add_argument(
+        "--remote",
+        metavar="HOST",
+        help="follow and tune an ESP32 shaker over its API (with --ui: in the panel)",
+    )
+    parser.add_argument(
+        "--remote-key", help="its API encryption key (default: $SHAKER_API_KEY)"
+    )
+    parser.add_argument(
+        "--ui", action="store_true", help="run with a status and gains web panel"
+    )
+    parser.add_argument(
+        "--ui-host",
+        default="127.0.0.1",
+        help="panel listen address (0.0.0.0 for the LAN)",
+    )
     parser.add_argument("--ui-port", type=int, default=8090, help="panel port")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
@@ -198,13 +264,28 @@ def run():
         elif args.ui:
             from .ui import run_ui
 
-            run_ui(config, args.config, args.ui_host, args.ui_port, args.replay, args.loop,
-                   args.remote, args.remote_key)
+            run_ui(
+                config,
+                args.config,
+                args.ui_host,
+                args.ui_port,
+                args.replay,
+                args.loop,
+                args.remote,
+                args.remote_key,
+            )
         elif args.remote:
             from .remote import run_remote
 
-            asyncio.run(run_remote(config, args.remote, args.remote_key,
-                                   replay_csv=args.replay, loop=args.loop))
+            asyncio.run(
+                run_remote(
+                    config,
+                    args.remote,
+                    args.remote_key,
+                    replay_csv=args.replay,
+                    loop=args.loop,
+                )
+            )
         else:
             asyncio.run(run_shaker(config, replay_csv=args.replay, loop=args.loop))
     except KeyboardInterrupt:

@@ -16,7 +16,9 @@ def parse_beacon(packet: bytes, sender_ip: str) -> tuple[str, int] | None:
     """(ip, UDP port) from an X-Plane master's beacon, else None"""
     if packet[:5] != b"BECN\x00" or len(packet) < 21:
         return None
-    major, minor, host_id, _version, _role, port = struct.unpack("<BBiiIH", packet[5:21])
+    major, minor, host_id, _version, _role, port = struct.unpack(
+        "<BBiiIH", packet[5:21]
+    )
     # host_id 1 = X-Plane (not PlaneMaker)
     if (major, minor, host_id) != (1, 2, 1):
         return None

@@ -12,8 +12,10 @@ import struct
 import time
 from pathlib import Path
 
-from .beacon import MCAST_GRP, MCAST_PORT
-from .log import PAUSED_KEY, CsvSource
+from .beacon import MCAST_GRP
+from .beacon import MCAST_PORT
+from .log import PAUSED_KEY
+from .log import CsvSource
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,12 @@ NO_DEVICE_HINT_S = 10.0
 
 def beacon_packet(port: int) -> bytes:
     name = platform.node().encode("utf-8")[:500] or b"mocksim"
-    return b"BECN\x00" + struct.pack("<BBiiIH", 1, 2, 1, BEACON_VERSION, 1, port) + name + b"\x00"
+    return (
+        b"BECN\x00"
+        + struct.pack("<BBiiIH", 1, 2, 1, BEACON_VERSION, 1, port)
+        + name
+        + b"\x00"
+    )
 
 
 def parse_request(data: bytes) -> tuple[int, int, str] | None:
@@ -76,7 +83,12 @@ class MockSim:
 
     def __init__(self, path: Path, loop: bool = False):
         self.values: dict[str, float] = {}
-        self.source = CsvSource(path, on_drefs_changed=self.values.update, loop=loop, on_reset=self._on_reset)
+        self.source = CsvSource(
+            path,
+            on_drefs_changed=self.values.update,
+            loop=loop,
+            on_reset=self._on_reset,
+        )
         # (device address, index) → subscription
         self.slots: dict[tuple[tuple[str, int], int], _Slot] = {}
         self.devices: set[tuple[str, int]] = set()
@@ -149,13 +161,17 @@ class MockSim:
         next_due = now + MAX_SLEEP_S
         for (addr, index), slot in self.slots.items():
             if slot.due <= now:
-                by_device.setdefault(addr, []).append((index, self._value(slot.name, now)))
+                by_device.setdefault(addr, []).append(
+                    (index, self._value(slot.name, now))
+                )
                 slot.due = max(slot.due + slot.period, now)
             next_due = min(next_due, slot.due)
         for addr, pairs in by_device.items():
             for i in range(0, len(pairs), PAIRS_PER_PACKET):
-                chunk = pairs[i:i + PAIRS_PER_PACKET]
-                self.transport.sendto(b"RREF," + b"".join(struct.pack("<if", *p) for p in chunk), addr)
+                chunk = pairs[i : i + PAIRS_PER_PACKET]
+                self.transport.sendto(
+                    b"RREF," + b"".join(struct.pack("<if", *p) for p in chunk), addr
+                )
         return next_due
 
     # Tasks
@@ -183,15 +199,23 @@ class MockSim:
     async def _hint(self):
         await asyncio.sleep(NO_DEVICE_HINT_S)
         if not self._subscribed.is_set():
-            logger.warning("No device has subscribed yet; quit X-Plane, then reboot the device "
-                           "or wait 30 s for it to look for a beacon again")
+            logger.warning(
+                "No device has subscribed yet; quit X-Plane, then reboot the device "
+                "or wait 30 s for it to look for a beacon again"
+            )
 
     async def run(self):
         """Returns when the capture ends, unless looping"""
         loop = asyncio.get_running_loop()
-        self.transport, _ = await loop.create_datagram_endpoint(lambda: _Protocol(self), local_addr=("0.0.0.0", 0))
+        self.transport, _ = await loop.create_datagram_endpoint(
+            lambda: _Protocol(self),
+            # The device subscribes over the LAN
+            local_addr=("0.0.0.0", 0),  # noqa: S104
+        )
         self.port = self.transport.get_extra_info("sockname")[1]
-        logger.info(f"Mock X-Plane on UDP {self.port}, beaconing on {MCAST_GRP}:{MCAST_PORT}")
+        logger.info(
+            f"Mock X-Plane on UDP {self.port}, beaconing on {MCAST_GRP}:{MCAST_PORT}"
+        )
         tasks = [asyncio.create_task(self._beacon()), asyncio.create_task(self._hint())]
         try:
             await self._subscribed.wait()

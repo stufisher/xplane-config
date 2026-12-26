@@ -7,10 +7,15 @@ this directory next to this file; see esphome/README.md."""
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import pins
-from esphome.components import number, select, sensor, text_sensor
+from esphome.components import number
+from esphome.components import select
+from esphome.components import sensor
+from esphome.components import text_sensor
 from esphome.components.esp32 import include_builtin_idf_component
-from esphome.components.xplane_client import CONF_XPLANE_CLIENT_ID, XPlaneClient
-from esphome.const import CONF_ID, STATE_CLASS_MEASUREMENT
+from esphome.components.xplane_client import CONF_XPLANE_CLIENT_ID
+from esphome.components.xplane_client import XPlaneClient
+from esphome.const import CONF_ID
+from esphome.const import STATE_CLASS_MEASUREMENT
 
 DEPENDENCIES = ["xplane_client"]
 AUTO_LOAD = ["number", "select", "sensor", "text_sensor"]
@@ -60,11 +65,31 @@ TEST_MODES = ["off", "tone", "sweep", "thump"]
 
 # engine/src/config.cpp EFFECT_NAMES
 EFFECTS = [
-    "ground_roll", "joints", "touchdown", "engines", "takeoff_shove", "reverse",
-    "engine_start", "apu", "ptu", "brakes", "park_brake", "brake_fan", "turbulence",
-    "wake", "speedbrake", "stall", "gear_transit", "gear_lock", "gear_rattle",
-    "flap_motor", "ground_spoilers", "airflow",
-    "flap_buffet", "airframe", "heave",
+    "ground_roll",
+    "joints",
+    "touchdown",
+    "engines",
+    "takeoff_shove",
+    "reverse",
+    "engine_start",
+    "apu",
+    "ptu",
+    "brakes",
+    "park_brake",
+    "brake_fan",
+    "turbulence",
+    "wake",
+    "speedbrake",
+    "stall",
+    "gear_transit",
+    "gear_lock",
+    "gear_rattle",
+    "flap_motor",
+    "ground_spoilers",
+    "airflow",
+    "flap_buffet",
+    "airframe",
+    "heave",
 ]
 
 # Top-level settings and their defaults, as config.yaml
@@ -90,7 +115,10 @@ LIMITER = {
 
 def _effect(value):
     """gain (0..EFFECT_GAIN_MAX) plus numeric settings; joints also takes source"""
-    value = cv.Schema({cv.Required(CONF_GAIN): cv.float_range(min=0, max=EFFECT_GAIN_MAX)}, extra=cv.ALLOW_EXTRA)(value)
+    value = cv.Schema(
+        {cv.Required(CONF_GAIN): cv.float_range(min=0, max=EFFECT_GAIN_MAX)},
+        extra=cv.ALLOW_EXTRA,
+    )(value)
     out = {}
     for key, v in value.items():
         if key == CONF_SOURCE:
@@ -138,20 +166,44 @@ _SCHEMA = cv.Schema(
         cv.Optional(CONF_LIMITER, default={}): cv.Schema(
             {cv.Optional(k, default=v): cv.float_ for k, v in LIMITER.items()}
         ),
-        cv.Optional(CONF_EFFECTS, default={}): cv.Schema({cv.Optional(name): _effect for name in EFFECTS}),
-        cv.Optional(CONF_QUIET_SELECT, default={"name": "Quiet"}): select.select_schema(ShakerQuietSelect),
-        cv.Optional(CONF_SOLO_SELECT, default={"name": "Solo"}): select.select_schema(ShakerSoloSelect),
-        cv.Optional(CONF_TEST_SELECT, default={"name": "Test"}): select.select_schema(ShakerTestSelect),
-        cv.Optional(CONF_STATUS, default={"name": "Status"}): text_sensor.text_sensor_schema(),
-        cv.Optional(CONF_OUTPUT_LEVEL, default={"name": "Output level"}): sensor.sensor_schema(
-            unit_of_measurement="dBFS", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT
+        cv.Optional(CONF_EFFECTS, default={}): cv.Schema(
+            {cv.Optional(name): _effect for name in EFFECTS}
         ),
-        cv.Optional(CONF_GAIN_REDUCTION, default={"name": "Gain reduction"}): sensor.sensor_schema(
-            unit_of_measurement="dB", accuracy_decimals=1, state_class=STATE_CLASS_MEASUREMENT
+        cv.Optional(CONF_QUIET_SELECT, default={"name": "Quiet"}): select.select_schema(
+            ShakerQuietSelect
         ),
-        cv.Optional(CONF_CLIPS, default={"name": "Clips"}): sensor.sensor_schema(accuracy_decimals=0),
-        cv.Optional(CONF_RENDER_LOAD, default={"name": "Render load"}): sensor.sensor_schema(
-            unit_of_measurement="%", accuracy_decimals=0, state_class=STATE_CLASS_MEASUREMENT
+        cv.Optional(CONF_SOLO_SELECT, default={"name": "Solo"}): select.select_schema(
+            ShakerSoloSelect
+        ),
+        cv.Optional(CONF_TEST_SELECT, default={"name": "Test"}): select.select_schema(
+            ShakerTestSelect
+        ),
+        cv.Optional(
+            CONF_STATUS, default={"name": "Status"}
+        ): text_sensor.text_sensor_schema(),
+        cv.Optional(
+            CONF_OUTPUT_LEVEL, default={"name": "Output level"}
+        ): sensor.sensor_schema(
+            unit_of_measurement="dBFS",
+            accuracy_decimals=1,
+            state_class=STATE_CLASS_MEASUREMENT,
+        ),
+        cv.Optional(
+            CONF_GAIN_REDUCTION, default={"name": "Gain reduction"}
+        ): sensor.sensor_schema(
+            unit_of_measurement="dB",
+            accuracy_decimals=1,
+            state_class=STATE_CLASS_MEASUREMENT,
+        ),
+        cv.Optional(CONF_CLIPS, default={"name": "Clips"}): sensor.sensor_schema(
+            accuracy_decimals=0
+        ),
+        cv.Optional(
+            CONF_RENDER_LOAD, default={"name": "Render load"}
+        ): sensor.sensor_schema(
+            unit_of_measurement="%",
+            accuracy_decimals=0,
+            state_class=STATE_CLASS_MEASUREMENT,
         ),
         cv.Optional(CONF_TEST_HZ, default={"name": "Test Hz"}): sensor.sensor_schema(
             unit_of_measurement="Hz", accuracy_decimals=1
@@ -169,8 +221,16 @@ async def to_code(config):
     # ESPHome leaves the IDF I2S driver out of the build unless a component asks for it
     include_builtin_idf_component("esp_driver_i2s")
 
-    cg.add(var.set_pins(config[CONF_BCLK_PIN], config[CONF_LRCLK_PIN], config[CONF_DOUT_PIN]))
-    cg.add(var.set_audio(config[CONF_SAMPLE_RATE], config[CONF_BLOCKSIZE], config[CONF_AUDIO_CORE]))
+    cg.add(
+        var.set_pins(
+            config[CONF_BCLK_PIN], config[CONF_LRCLK_PIN], config[CONF_DOUT_PIN]
+        )
+    )
+    cg.add(
+        var.set_audio(
+            config[CONF_SAMPLE_RATE], config[CONF_BLOCKSIZE], config[CONF_AUDIO_CORE]
+        )
+    )
     cg.add(var.set_quiet(config[CONF_QUIET]))
     for key in GLOBALS:
         cg.add(var.set_setting(key, config[key]))
@@ -210,7 +270,9 @@ async def to_code(config):
             cg.add(n.set_setting(EFFECTS.index(setting[0]), setting[1]))
         cg.add(var.add_number(n))
 
-    quiet = await select.new_select(config[CONF_QUIET_SELECT], options=list(QUIET_MODES))
+    quiet = await select.new_select(
+        config[CONF_QUIET_SELECT], options=list(QUIET_MODES)
+    )
     await cg.register_parented(quiet, var)
     cg.add(var.set_quiet_select(quiet))
 

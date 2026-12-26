@@ -34,7 +34,12 @@ RESONANCE_CUT = "Resonance cut"
 GAIN_PREFIX = "Gain "
 # "Setting <effect> <key>"
 SETTING_PREFIX = "Setting "
-SENSORS = {"Output level": "out_db", "Gain reduction": "gr_db", "Clips": "clips", "Render load": "load"}
+SENSORS = {
+    "Output level": "out_db",
+    "Gain reduction": "gr_db",
+    "Clips": "clips",
+    "Render load": "load",
+}
 
 
 class Remote:
@@ -42,7 +47,9 @@ class Remote:
     device's gains are kept apart from config: read_into copies them over,
     send_config sends config's to the device."""
 
-    def __init__(self, config: Config, host: str, port: int = API_PORT, key: str | None = None):
+    def __init__(
+        self, config: Config, host: str, port: int = API_PORT, key: str | None = None
+    ):
         self.config = config
         self.host = host
         self.port = port
@@ -78,7 +85,7 @@ class Remote:
             return ["device offline"]
         head = self.status.split(";", 1)[0].strip()
         if head.startswith("muted:"):
-            return [r.strip() for r in head[len("muted:"):].split(",") if r.strip()]
+            return [r.strip() for r in head[len("muted:") :].split(",") if r.strip()]
         return []
 
     @property
@@ -211,9 +218,9 @@ class Remote:
         elif name == RESONANCE_CUT:
             self.device["resonance_cut_db"] = float(value)
         elif name.startswith(GAIN_PREFIX):
-            self.device[name[len(GAIN_PREFIX):]] = float(value)
+            self.device[name[len(GAIN_PREFIX) :]] = float(value)
         elif name.startswith(SETTING_PREFIX):
-            self.device[name[len(SETTING_PREFIX):].replace(" ", ".", 1)] = float(value)
+            self.device[name[len(SETTING_PREFIX) :].replace(" ", ".", 1)] = float(value)
         elif name in SENSORS:
             self.values[SENSORS[name]] = float(value)
 
@@ -228,7 +235,9 @@ class Remote:
             async def on_stop(expected: bool):
                 stopped.set()
 
-            client = APIClient(self.host, self.port, None, noise_psk=self.key, client_info="shaker")
+            client = APIClient(
+                self.host, self.port, None, noise_psk=self.key, client_info="shaker"
+            )
             try:
                 await client.connect(on_stop=on_stop, login=True)
                 entities, _ = await client.list_entities_services()
@@ -236,7 +245,9 @@ class Remote:
                 self.names = {e.key: e.name for e in entities}
                 missing = [n for n in (STATUS, QUIET, MASTER) if n not in self.keys]
                 if missing:
-                    logger.warning(f"{self.host}: no {', '.join(missing)} entity; is this the shaker?")
+                    logger.warning(
+                        f"{self.host}: no {', '.join(missing)} entity; is this the shaker?"
+                    )
                 self.client = client
                 client.subscribe_states(self._on_state)
                 self.connected = True
@@ -255,7 +266,7 @@ class Remote:
                 self.client = None
                 try:
                     await client.disconnect()
-                except Exception:  # noqa: BLE001 already gone
+                except Exception:  # noqa: BLE001, S110 - already gone
                     pass
             await asyncio.sleep(RETRY_S)
 
@@ -413,12 +424,20 @@ def status_line(remote: Remote, sim=None) -> str:
     if sim is not None:
         state = f"{sim.t:5.0f} s {state}"
     out = f"{v['out_db']:6.1f}" if v["out_db"] > -120 else "  -inf"
-    return (f"{state:<32} out {out} dBFS  GR {v['gr_db']:5.1f} dB  clips {int(v['clips'])}  "
-            f"load {v['load']:3.0f}%")
+    return (
+        f"{state:<32} out {out} dBFS  GR {v['gr_db']:5.1f} dB  clips {int(v['clips'])}  "
+        f"load {v['load']:3.0f}%"
+    )
 
 
-async def run_remote(config: Config, host: str, key: str | None = None, on_start=None,
-                     replay_csv: Path | None = None, loop: bool = False):
+async def run_remote(
+    config: Config,
+    host: str,
+    key: str | None = None,
+    on_start=None,
+    replay_csv: Path | None = None,
+    loop: bool = False,
+):
     """Follow the device until cancelled, or until a replayed capture ends;
     on_start(output, params, source) once, as run_shaker's. replay_csv plays
     a --log capture to the device as a mock X-Plane."""
@@ -428,15 +447,23 @@ async def run_remote(config: Config, host: str, key: str | None = None, on_start
         from .mocksim import MockSim
 
         sim = MockSim(replay_csv, loop=loop)
-        print(f"Replaying {replay_csv.name} to {host}: {sim.duration:.0f} s{', looping' if loop else ''}")
+        print(
+            f"Replaying {replay_csv.name} to {host}: {sim.duration:.0f} s{', looping' if loop else ''}"
+        )
     if on_start is not None:
-        on_start(RemoteOutput(remote), RemoteParams(remote), remote if sim is None else RemoteReplay(remote, sim))
+        on_start(
+            RemoteOutput(remote),
+            RemoteParams(remote),
+            remote if sim is None else RemoteReplay(remote, sim),
+        )
     task = asyncio.create_task(remote.run())
     playing = asyncio.create_task(sim.run()) if sim is not None else None
     try:
         while playing is None or not playing.done():
             await asyncio.sleep(1)
-            write_status(status_line(remote, sim), sim.flight() if sim is not None else None)
+            write_status(
+                status_line(remote, sim), sim.flight() if sim is not None else None
+            )
         playing.result()
     finally:
         task.cancel()
