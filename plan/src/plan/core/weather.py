@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -210,6 +211,9 @@ class WeatherSource:
         self._sim_forecast = SimForecast(real_weather)
         # Live weather replaces the sim's for display and planning
         self.live = False
+        # One download at a time: browsers sharing this wait for it, then find
+        # it done
+        self._refresh_lock = threading.Lock()
 
     @property
     def _metars(self):
@@ -218,7 +222,7 @@ class WeatherSource:
     def refresh(self, force: bool = False) -> bool:
         """Fetch live METARs, winds and forecast when due; False when there are
         no METARs to use"""
-        with ThreadPoolExecutor() as pool:
+        with self._refresh_lock, ThreadPoolExecutor() as pool:
             sources = (self._live_metars, self._live_winds, self._live_forecast)
             list(pool.map(lambda source: source.refresh(force), sources))
         return self._live_metars.ready

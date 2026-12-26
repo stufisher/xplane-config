@@ -111,7 +111,8 @@ class MapView:
             segments += [("MISSED", hold) for hold in holds]
         remove_layers(self.leaflet, self._layers)
         self._layers = draw_route(self.leaflet, segments)
-        self.weather.route_wind.update()
+        if self.weather.route_wind:
+            self.weather.route_wind.update()
 
     def _missed_approach(
         self, plan: FMSPlan

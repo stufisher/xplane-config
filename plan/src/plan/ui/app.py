@@ -38,8 +38,11 @@ from ..log.dialog import FlightLogDialog
 from ..log.recorder import FlightRecorder
 from ..map.metar_dots import DOTS_ROUTE
 from ..map.metar_dots import MetarDots
+from ..map.metar_dots import metar_reports
+from ..map.metar_dots import metar_stations
 from ..map.route_wind import RouteWind
 from ..map.view import MapView
+from ..map.weather_layer import UPDATE_S as WEATHER_LAYER_S
 from ..map.weather_layer import WeatherLayer
 from ..map.weather_tiles import TILE_ROUTE
 from ..map.weather_tiles import WeatherTiles
@@ -72,8 +75,6 @@ DEFAULT_WINDOW_SIZE = "956x652"
 # Seconds to wait after the last window disconnects before exiting, as a
 # reload disconnects briefly before the page connects again
 EXIT_GRACE_S = 5
-# Seconds between checks for a new forecast for the map
-WEATHER_LAYER_S = 60
 # Flight levels between those the map's wind and turbulence step through in the descent
 MAP_STEP_FL = 50
 # Forecast CB and turbulence for a time further from now than this are not used
@@ -209,7 +210,7 @@ class UI:
                 lambda: self._plan.zulu_now,
                 self._map_level,
                 self.metar_dots,
-                self._metar_reports,
+                lambda: metar_reports(self._plan.weather, self._generator),
                 RouteWind(self._in_use.arrival),
             ),
         )
@@ -389,16 +390,7 @@ class UI:
         return loc.latitude, loc.longitude
 
     def metar_stations(self):
-        """ICAO -> (lat, lon) of every airport with a METAR, leaving out those
-        the sim lacks as airports-py's position can be far off"""
-        try:
-            codes = self._plan.metar_stations()
-        except Exception:
-            logger.debug("No METAR stations")
-            return {}
-        if self._generator.sim_airports:
-            codes = [code for code in codes if code in self._generator.sim_airports]
-        return self._generator.positions(codes)
+        return metar_stations(self._plan.weather, self._generator)
 
     def _map_level(self) -> int | None:
         """Flight level for the map's wind and turbulence: the cruise level, or
@@ -411,15 +403,6 @@ class UI:
             steps = round(self._plan.location.altitude_ft / 100 / MAP_STEP_FL)
             return max(1, steps) * MAP_STEP_FL
         return self._fuel.cruise_fl()
-
-    def _metar_reports(self):
-        """[((lat, lon), METAR)] of every airport with a current report; slow,
-        so it runs off the UI thread"""
-        reports = (
-            (at, self._plan.weather.metar(icao))
-            for icao, at in self.metar_stations().items()
-        )
-        return [(at, metar) for at, metar in reports if metar]
 
     async def open_planner(self):
         await self._planner.open()

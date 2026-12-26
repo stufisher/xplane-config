@@ -2,16 +2,21 @@
 browsers, with no sim connection. Every route is its own page build, so
 several browsers can use it at once."""
 
+import json
+from datetime import datetime
+from datetime import timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi.responses import HTMLResponse
 from nicegui import app
+from nicegui import run as run_off_ui
 from nicegui import ui
 
 from ..charts.panel import CHART_KINDS
 from ..charts.panel import ChartPanel
 from ..core.places import download_missing
+from ..core.weather import WeatherSource
 from ..core.xplane import XPlanePaths
 from ..log.dialog import GRADES
 from ..log.dialog import flight_log_page
@@ -20,6 +25,16 @@ from ..log.dialog import landings_page
 from ..log.dialog import named_airports
 from ..log.store import FlightStore
 from ..log.store import ListFilter
+from ..map.metar_dots import DOTS_ROUTE
+from ..map.metar_dots import MetarDots
+from ..map.metar_dots import metar_reports
+from ..map.metar_popup import metar_popup
+from ..map.weather_layer import OVER_MAP
+from ..map.weather_layer import PRECIP
+from ..map.weather_layer import UPDATE_S
+from ..map.weather_layer import WeatherLayer
+from ..map.weather_tiles import TILE_ROUTE
+from ..map.weather_tiles import WeatherTiles
 from ..planner.generate import Generator
 from ..route.divert import Divert
 from ..touchdown.replays import Replays
@@ -32,9 +47,12 @@ SECTIONS = {
     "log": ("Flight log", "list_alt", "/"),
     "landings": ("Landings", "flight_land", "/landings"),
     "charts": ("Charts", "map", "/charts"),
+    "weather": ("Weather", "thunderstorm", "/weather"),
 }
 # The header's height in px, which full-window pages leave room for
 HEADER_PX = 48
+# The weather map starts on Europe
+WEATHER_CENTRE, WEATHER_ZOOM = (50, 10), 5
 
 
 class Review:
@@ -47,6 +65,29 @@ class Review:
         # For its ILS data, read once
         self.divert = Divert(self.generator)
         self.paths = paths
+        # Always live, as there is no sim to show the weather of
+        self.weather = WeatherSource(paths.real_weather, _utc_now)
+        self.weather.live = True
+        self.weather_tiles = WeatherTiles()
+        self.metar_dots = MetarDots()
+
+    def refresh_weather(self) -> bool:
+        """Fetch the live weather when due; False without live METARs. Slow,
+        so it runs off the UI thread"""
+        # The METAR dots are placed at the sim's airports
+        self.generator.load_sim_airports()
+        return self.weather.refresh()
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _fill_window():
+    """The page's content fills the window below the header"""
+    ui.query(".nicegui-content").classes("p-0 gap-0 no-wrap").style(
+        f"height: calc(100vh - {HEADER_PX}px)"
+    )
 
 
 def _page_setup(title: str, section: str):
@@ -247,10 +288,7 @@ def register(review: Review):
             return HTMLResponse("No landing replay for this flight", status_code=404)
         label = review.replays.label(flight_id)
         _page_setup(f"Replay {label}", "log")
-        # The frame fills the window below the header and the bar
-        ui.query(".nicegui-content").classes("p-0 gap-0 no-wrap").style(
-            f"height: calc(100vh - {HEADER_PX}px)"
-        )
+        _fill_window()
         with ui.row().classes("w-full items-center no-wrap gap-2 px-2 py-1"):
             ui.button(
                 "Flight", icon="arrow_back", on_click=lambda: _open_flight(flight_id)
@@ -290,6 +328,71 @@ def register(review: Review):
             lambda *picked: ui.navigate.history.replace(_charts_url(*picked)),
         )
 
+    @ui.page("/weather")
+    def weather_page():
+        """The live weather on a map filling the window, starting on the
+        precipitation"""
+        _page_setup("Weather", "weather")
+        script = Path(__file__).parent.parent / "map" / "metar_dots.js"
+        ui.add_head_html(f"<script>{script.read_text()}</script>")
+        _fill_window()
+
+        def details(icao: str) -> str:
+            return metar_popup(
+                icao,
+                review.weather.metar(icao),
+                review.generator,
+                _utc_now(),
+                _charts_url(icao),
+            )
+
+        async def open_details(icao: str):
+            at = review.generator.positions([icao]).get(icao)
+            if at:
+                html = await run_off_ui.io_bound(details, icao)
+                args = json.dumps([leaflet.id, *at, html])[1:-1]
+                leaflet.client.run_javascript(f"metarPopup({args})")
+
+        # Each browser gets its own layer, as it keeps its widgets and choices
+        layer = WeatherLayer(
+            review.weather_tiles,
+            review.weather,
+            _utc_now,
+            None,
+            review.metar_dots,
+            lambda: metar_reports(review.weather, review.generator),
+            None,
+            PRECIP,
+            open_details,
+        )
+        with ui.element("div").classes("relative flex flex-col no-wrap flex-1 w-full"):
+            leaflet = ui.leaflet(center=WEATHER_CENTRE, zoom=WEATHER_ZOOM)
+            leaflet.classes("flex-1")
+            layer.build(leaflet)
+            with (
+                ui.row()
+                .classes("items-center gap-2 px-3 py-1 rounded")
+                .style(
+                    f"{OVER_MAP}; top: 10px; left: 50%; transform: translateX(-50%); "
+                    "background: #1d1d1dd9; color: #eee"
+                ) as loading
+            ):
+                ui.spinner()
+                ui.label("Loading live weather")
+
+        async def update():
+            ready = await run_off_ui.io_bound(review.refresh_weather)
+            await layer.update()
+            if loading.visible:
+                loading.set_visibility(False)
+                if not ready:
+                    ui.notify("Could not fetch live METARs", type="warning")
+
+        # Only runs while the page is open
+        ui.timer(UPDATE_S, update)
+
+    app.get(TILE_ROUTE)(review.weather_tiles.tile)
+    app.get(DOTS_ROUTE)(review.metar_dots.dots)
     # Plain handlers, so FastAPI runs them in its thread pool and one
     # replay's file reads and terrain fetches don't hold up other browsers
     app.get("/replay/{flight_id}")(review.replays.page)

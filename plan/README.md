@@ -57,6 +57,10 @@ X-Plane's own navdata.
 - **Aircraft placement**: spawns the aircraft at the departure runway or a gate.
 - **Weather**: uses X-Plane's real weather by default. You can switch to live METARs
   from aviationweather.gov and NOAA winds aloft.
+- **Weather layers**: shows forecast rain, snow and CB with their tops, cloud, wind or
+  turbulence on the map, from X-Plane's real weather or live from NOAA (turbulence is
+  X-Plane's only). The rain and CB layer also has a dot for each airport's METAR, and
+  the route can be coloured by its head or tailwind.
 - **Divert**: lists nearby airports and their runways and ILS. It gives vectors onto
   the final approach, approach speeds, autobrake setting and a descent check.
 - **Flight log**: records each flight from the sim: block and air times, fuel, the
@@ -86,6 +90,8 @@ X-Plane's own navdata.
 | Checklist | Fuel and loading |
 | ![Flight log](docs/screenshots/flight_log.png) | ![Landing replay](docs/screenshots/replay.png) |
 | Flight log | Landing replay |
+| ![Weather layer](docs/screenshots/weather.png) | |
+| Precipitation and CB on the map, with the layers menu | |
 
 Regenerate them with the sim mocked:
 
@@ -117,7 +123,8 @@ over the REST websocket instead.
 plan-ui --review --xplane-dir "~/X-Plane 12" [--listen 0.0.0.0] [--port 8080]
 ```
 
-Serves a full screen flight log read-only to any browser, with no sim connection. `plan-ui` also uses
+Serves a full screen flight log read-only to any browser, with no sim connection, along with landings,
+charts and a live weather map. `plan-ui` also uses
 port 8080, so give the review server another `--port` to run both.
 
 <img src="docs/screenshots/review.png" alt="Review server" width="800">

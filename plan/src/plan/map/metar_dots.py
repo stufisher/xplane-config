@@ -2,18 +2,26 @@
 
 import hashlib
 import json
+import logging
 from typing import Iterable
 
 from fastapi import Response
 from metar.Metar import Metar
 
 from ..core.types import LatLon
+from ..core.weather import WeatherSource
+from ..planner.generate import Generator
 from .weather_tiles import CACHE_HEADERS
 from .weather_tiles import CB_COLOURS
 from .weather_tiles import RAIN_COLOURS
 from .weather_tiles import SNOW_COLOURS
 
+logger = logging.getLogger(__name__)
+
 DOTS_ROUTE = "/weather/metars/{version}.json"
+
+# ICAO, position and parsed METAR
+Report = tuple[str, LatLon, Metar]
 
 # Dot kinds, mildest first within each of rain, snow and CB; DRY is hollow
 DRY = 0
@@ -58,6 +66,29 @@ def dot_kind(metar: Metar) -> int:
     return snow or rain
 
 
+def metar_stations(weather: WeatherSource, generator: Generator) -> dict[str, LatLon]:
+    """ICAO -> (lat, lon) of every airport with a METAR, leaving out those
+    the sim lacks as airports-py's position can be far off"""
+    try:
+        codes = weather.stations()
+    except Exception:
+        logger.debug("No METAR stations")
+        return {}
+    if generator.sim_airports:
+        codes = [code for code in codes if code in generator.sim_airports]
+    return generator.positions(codes)
+
+
+def metar_reports(weather: WeatherSource, generator: Generator) -> list[Report]:
+    """[(ICAO, (lat, lon), METAR)] of every airport with a current report; slow,
+    so it runs off the UI thread"""
+    reports = (
+        (icao, at, weather.metar(icao))
+        for icao, at in metar_stations(weather, generator).items()
+    )
+    return [(icao, at, metar) for icao, at, metar in reports if metar]
+
+
 class MetarDots:
     """Serves the dots on the map"""
 
@@ -65,8 +96,8 @@ class MetarDots:
         self._version = None
         self._body = b""
 
-    def set(self, reports: Iterable[tuple[LatLon, Metar]]) -> str:
-        """The address of the dots for [((lat, lon), parsed METAR)], which
+    def set(self, reports: Iterable[Report]) -> str:
+        """The address of the dots for [(ICAO, (lat, lon), parsed METAR)], which
         changes with them"""
         dots = [
             [
@@ -74,8 +105,9 @@ class MetarDots:
                 round(lon, 4),
                 dot_kind(metar),
                 metar.code.removeprefix("METAR "),
+                icao,
             ]
-            for (lat, lon), metar in reports
+            for icao, (lat, lon), metar in reports
         ]
         self._body = json.dumps(dots).encode()
         self._version = hashlib.blake2b(self._body, digest_size=8).hexdigest()
