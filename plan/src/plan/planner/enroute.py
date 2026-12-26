@@ -3,12 +3,15 @@
 from dataclasses import dataclass
 import math
 from types import SimpleNamespace
+from typing import Sequence
 
 import numpy as np
 
+from ..core.fms import FMSPlan, Waypoint
 from ..core.forecast import CB_FROM, MODERATE_TURB, SEVERE_TURB, Storms, Turbulence
 from ..core.geo import nm, true_bearing
 from ..core.grib import Winds
+from ..core.types import LatLon, MetarLookup
 from ..core.weather import ICON_GAP, Challenge, challenge
 from .generate import GRADIENT
 
@@ -38,7 +41,7 @@ TURB_FROM_FT = 9000
 MUCH_CB = 0.6
 
 
-def path_waypoints(plan):
+def path_waypoints(plan: FMSPlan) -> list[SimpleNamespace]:
     """The path drawn on the map: SID, enroute, STAR and approach.
 
     Procedure fixes carry no altitude, so they get the climb and descent
@@ -76,14 +79,16 @@ def path_waypoints(plan):
     ]
 
 
-def route_length(waypoints) -> float:
+def route_length(waypoints: Sequence[Waypoint | SimpleNamespace]) -> float:
     return sum(
         nm((a.latitude, a.longitude), (b.latitude, b.longitude))
         for a, b in zip(waypoints, waypoints[1:])
     )
 
 
-def position_along(points, lat, lon) -> float | None:
+def position_along(
+    points: "Sequence[RoutePoint]", lat: float | None, lon: float | None
+) -> float | None:
     """Distance from departure of the route point nearest the aircraft, None
     when the aircraft is not near the route"""
     if not points or lat is None or lon is None:
@@ -104,7 +109,9 @@ class RoutePoint:
     along: float
 
 
-def route_points(waypoints, step=STEP_NM) -> list[RoutePoint]:
+def route_points(
+    waypoints: Sequence[Waypoint | SimpleNamespace], step: float = STEP_NM
+) -> list[RoutePoint]:
     """Points every step nm along the waypoints, altitude interpolated."""
     points = []
     along = 0.0
@@ -149,7 +156,7 @@ class RouteWindPiece:
     altitude: float
 
 
-def route_wind(plan, winds: Winds) -> list[RouteWindPiece]:
+def route_wind(plan: FMSPlan, winds: Winds) -> list[RouteWindPiece]:
     """The wind along the plan's SID, enroute, STAR and approach lines, in
     pieces of up to WIND_PIECE_NM at the planned altitudes"""
     pieces = []
@@ -204,7 +211,9 @@ class EnrouteHazard:
     along: float
 
 
-def enroute_hazard(points, stations, metar) -> EnrouteHazard | None:
+def enroute_hazard(
+    points: Sequence[RoutePoint], stations: dict[str, LatLon], metar: MetarLookup
+) -> EnrouteHazard | None:
     """Worst cruise hazard in METARs from stations near the route.
 
     stations maps ICAO to (lat, lon); metar(icao) gives the parsed METAR.
@@ -213,7 +222,9 @@ def enroute_hazard(points, stations, metar) -> EnrouteHazard | None:
     return max(hazards, key=lambda h: h.challenge.score, default=None)
 
 
-def enroute_hazards(points, stations, metar) -> list[EnrouteHazard]:
+def enroute_hazards(
+    points: Sequence[RoutePoint], stations: dict[str, LatLon], metar: MetarLookup
+) -> list[EnrouteHazard]:
     """Every cruise hazard in METARs from stations near the route, in route order"""
     if not points:
         return []
