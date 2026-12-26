@@ -1,6 +1,8 @@
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import gzip
 import io
 from itertools import islice
@@ -9,11 +11,13 @@ import math
 import os
 import re
 import time
+from typing import Callable
 
 import httpx
 from metar import Metar
 
-from .grib import LiveWinds, WindsAloft, latest_grib
+from .forecast import LiveFields, LiveForecast, SimForecast
+from .grib import LiveWinds, Winds
 from .xplane import XPlanePaths
 
 logger = logging.getLogger(__name__)
@@ -40,6 +44,12 @@ def get_lines_iterator(filename, n=3):
     with open(filename) as fp:
         for line in fp:
             yield [line] + list(islice(fp, n - 1))
+
+
+@lru_cache(maxsize=16384)
+def parse_metar(report: str, month: int | None, year: int | None) -> Metar.Metar:
+    """The parsed report, kept as every station's is read again and again"""
+    return Metar.Metar(report, month=month, year=year)
 
 
 class Weather:
@@ -91,7 +101,7 @@ class Weather:
             if day and int(day.group(1)) > self._file_time.day:
                 month, year = (12, year - 1) if month == 1 else (month - 1, year)
         try:
-            metar = Metar.Metar("METAR " + metar_string, month=month, year=year)
+            metar = parse_metar("METAR " + metar_string, month, year)
         except Metar.ParserError:
             # Some stations send reports with missing groups the parser rejects
             logger.debug(f"Could not parse weather for {airport}")
@@ -161,7 +171,7 @@ class LiveWeather:
         if not raw.startswith(("METAR ", "SPECI ")):
             raw = "METAR " + raw
         try:
-            return Metar.Metar(raw, month=observed.month, year=observed.year)
+            return parse_metar(raw, observed.month, observed.year)
         except Metar.ParserError:
             logger.debug(f"Could not parse weather for {airport}")
             return None
@@ -176,15 +186,17 @@ class WeatherSource:
     """METARs and winds aloft from the sim's real weather, or live ones while
     live weather is on"""
 
-    def __init__(self, real_weather: str):
-        self._real_weather = real_weather
+    def __init__(self, real_weather: str, now: Callable[[], datetime]):
+        # The sim's UTC time
+        self._now = now
         # The sim's METARs, which takeoff performance always uses as they are
         # what the aircraft flies in
         self.sim = Weather(real_weather)
         self._live_metars = LiveWeather()
         self._live_winds = LiveWinds()
-        self._sim_winds = None
-        # Live METARs replace the sim's real weather for display and planning
+        self._live_forecast = LiveForecast()
+        self._sim_forecast = SimForecast(real_weather)
+        # Live weather replaces the sim's for display and planning
         self.live = False
 
     @property
@@ -192,10 +204,11 @@ class WeatherSource:
         return self._live_metars if self.live else self.sim
 
     def refresh(self, force: bool = False) -> bool:
-        """Fetch live METARs and winds when due; False when there are no
-        METARs to use"""
-        self._live_metars.refresh(force)
-        self._live_winds.refresh(force)
+        """Fetch live METARs, winds and forecast when due; False when there are
+        no METARs to use"""
+        with ThreadPoolExecutor() as pool:
+            sources = (self._live_metars, self._live_winds, self._live_forecast)
+            list(pool.map(lambda source: source.refresh(force), sources))
         return self._live_metars.ready
 
     def forecast(self, icao: str):
@@ -214,21 +227,44 @@ class WeatherSource:
         """ICAO codes with METARs"""
         return self._metars.stations()
 
-    def winds_aloft(self):
-        """Live GFS winds while live weather is on, else those from the newest
-        real weather GRIB, reloaded when it changes"""
-        if self.live and self._live_winds.winds:
-            return self._live_winds.winds
-        path = latest_grib(self._real_weather)
-        if path is None:
-            return None
-        if self._sim_winds is None or self._sim_winds.path != path:
-            try:
-                self._sim_winds = WindsAloft(path)
-            except (OSError, ValueError, IndexError):
-                logger.warning(f"Could not read winds from {path}")
-                return None
-        return self._sim_winds
+    def winds_aloft(self) -> Winds | None:
+        """Live GFS winds while live weather is on, else those of the sim's
+        real weather for now, None without either"""
+        if self.live and self._live_winds.current:
+            return self._live_winds.current
+        return self._sim_forecast.winds(self._now())
+
+    @property
+    def _live_fields(self) -> LiveFields | None:
+        """The live forecast while live weather is on, None without one"""
+        return self._live_forecast.current if self.live else None
+
+    def precipitation(self, now: datetime):
+        """Forecast precipitation rate, mm/h: NOAA's latest while live weather
+        is on, else the sim's real weather at now (UTC), None without either;
+        slow when files change, so it runs off the UI thread"""
+        live = self._live_fields
+        return live.precipitation if live else self._sim_forecast.precipitation(now)
+
+    def turbulence(self, now: datetime):
+        """Forecast turbulence aloft at now (UTC), always the sim's"""
+        return self._sim_forecast.turbulence(now)
+
+    def clouds(self, now: datetime):
+        """Forecast low, middle and high cloud, as precipitation() gives the rain"""
+        live = self._live_fields
+        return live.clouds if live else self._sim_forecast.clouds(now)
+
+    def ground_temperature(self, now: datetime):
+        """Forecast temperature 2 m above the ground, K, as precipitation()
+        gives the rain"""
+        live = self._live_fields
+        return live.temperature if live else self._sim_forecast.temperature(now)
+
+    def storms(self, now: datetime):
+        """Forecast CB cover and tops, as precipitation() gives the rain"""
+        live = self._live_fields
+        return live.storms if live else self._sim_forecast.storms(now)
 
 
 def is_wet(metar) -> bool:

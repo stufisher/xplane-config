@@ -257,7 +257,7 @@ class PlannerDialog:
         """plans() lists the FMSPlan objects, load_plan(path) awaits one with
         its procedures, preview_plan(text) awaits one from unsaved .fms text,
         location() gives the aircraft (lat, lon) or None,
-        metar(icao) the latest METAR or None, winds() the WindsAloft or None,
+        metar(icao) the latest METAR or None, winds() the Winds or None,
         stations() maps METAR stations to (lat, lon),
         on_select(path) loads an existing plan and on_generated(path) runs
         after a save."""

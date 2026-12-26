@@ -1,4 +1,4 @@
-.leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-control-attribution, .leaflet-layer {
+.leaflet-control-zoom-in, .leaflet-control-zoom-out, .leaflet-control-attribution, .leaflet-layer:not(.weather-tiles) {
     filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(90%);
 }
 @font-face {
@@ -38,4 +38,18 @@
     font-size: 11px;
     line-height: 16px;
     white-space: nowrap;
+}
+
+/* Weather details on the map: a METAR dot's report, the route wind */
+.leaflet-tooltip.map-tooltip {
+    width: max-content;
+    max-width: 260px;
+    padding: 4px 8px;
+    border: 1px solid #555;
+    background: #1d1d1d;
+    color: #eee;
+    white-space: normal;
+}
+.leaflet-tooltip-top.map-tooltip:before {
+    border-top-color: #555;
 }

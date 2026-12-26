@@ -5,8 +5,11 @@ from nicegui import ui
 from ..core.plan import Plan
 from ..core.units import MS_TO_KT
 from ..planner.enroute import (
+    TURB_ICON,
     enroute_hazards,
+    enroute_storms,
     enroute_text,
+    enroute_turbulence,
     enroute_wind,
     path_waypoints,
     position_along,
@@ -33,6 +36,8 @@ class RouteProgress:
         metar: Callable,
         metar_stations: Callable,
         winds_aloft: Callable,
+        storms: Callable,
+        turbulence: Callable,
         diverting: Callable[[], bool],
     ):
         self._plan = plan
@@ -40,6 +45,8 @@ class RouteProgress:
         self._metar = metar
         self._metar_stations = metar_stations
         self._winds_aloft = winds_aloft
+        self._storms = storms
+        self._turbulence = turbulence
         self._diverting = diverting
         self._weather = None
         self._dep = None
@@ -73,7 +80,7 @@ class RouteProgress:
             self._weather.set_text("")
             self._fuel.set_route(None, [])
             if not self._diverting():
-                self.show(None, None, 0, None, [])
+                self.show(None, None, 0, None, [], [], [])
             return
         path = path_waypoints(plan)
         points = route_points(path, step=5)
@@ -83,15 +90,24 @@ class RouteProgress:
         self._fuel.update()
         hazards = enroute_hazards(points, self._metar_stations(), self._metar)
         hazard = max(hazards, key=lambda h: h.challenge.score, default=None)
-        text = enroute_text(wind, hazard) or "N/A"
+        storms = enroute_storms(points, self._storms())
+        # One the route goes through before any it passes above
+        storm = max(storms, key=lambda s: (s.score, s.level), default=None)
+        turbulence = enroute_turbulence(points, self._turbulence())
+        # Severe before moderate, then the longest
+        rough = max(turbulence, key=lambda t: (t.severe, t.length), default=None)
+        text = enroute_text(wind, hazard, storm, rough) or "N/A"
         self._weather.set_text(f"Enroute: {text}")
-        self._weather.style(
-            f"color: {severity_colour(hazard.challenge.score if hazard else 0)}"
+        score = max(
+            hazard.challenge.score if hazard else 0,
+            storm.score if storm else 0,
+            rough.score if rough else 0,
         )
+        self._weather.style(f"color: {severity_colour(score)}")
         loc = self._plan.location
         position = position_along(points, loc.latitude, loc.longitude)
         if not self._diverting():
-            self.show(plan, position, route_length(path), wind, hazards)
+            self.show(plan, position, route_length(path), wind, hazards, storms, turbulence)
 
     def eta_text(self, minutes, estimate=False):
         """e.g. "ETA 42 min (14:35Z)", the time from the sim's zulu clock"""
@@ -116,7 +132,7 @@ class RouteProgress:
             text = f"{text}*\n* without {', '.join(failed)}, which could not be loaded"
         return text
 
-    def show(self, plan, position, total, wind, hazards):
+    def show(self, plan, position, total, wind, hazards, storms, turbulence):
         """Redraw the route progress bar when anything on it has changed"""
 
         def where(along):
@@ -136,6 +152,26 @@ class RouteProgress:
                 f"{h.challenge.notes} {h.station}, {where(h.along)}",
             )
             for h in hazards
+        ]
+        markers += [
+            (
+                percent(s.along),
+                "⛈",
+                severity_colour(s.score) if s.reached else "#999",
+                f"{s.text} forecast, {where(s.along)}"
+                + (f" for {s.length:.0f}nm" if s.length else ""),
+            )
+            for s in storms
+        ]
+        markers += [
+            (
+                percent(t.along),
+                TURB_ICON,
+                severity_colour(t.score),
+                f"{t.text} forecast, {where(t.along)}"
+                + (f" for {t.length:.0f}nm" if t.length else ""),
+            )
+            for t in turbulence
         ]
         if wind and wind.max_speed:
             markers.append(

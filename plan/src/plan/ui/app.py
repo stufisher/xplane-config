@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import base64
+from datetime import timedelta
 import logging
 import os
 from pathlib import Path
@@ -12,8 +13,10 @@ from nicegui import Client, background_tasks, ui, app, run
 from ..core.plan import Plan
 from ..core.apt import APT
 from ..core.fms import LOCAL_PREFIX
+from ..core.forecast import Storms, Turbulence
 from ..core.weather import metar_wind
 from ..checklist.checks import airport_here
+from ..checklist.phase import AP_PHASE_APPROACH, AP_PHASE_DESCENT, AP_PHASE_DREF
 from ..briefing.in_use import RouteInUse
 from ..briefing.lines import RouteLines
 from ..briefing.weather import WeatherBoxes
@@ -24,9 +27,14 @@ from ..route.divert_view import DivertDialog
 from ..route.progress import RouteProgress
 from ..route.tracker import DivertTracker
 from ..charts.panel import ChartPanel
+from ..planner.enroute import path_waypoints, route_points, turbulence_altitudes
 from ..planner.generate_view import PlannerDialog, hours_minutes
 from ..core.places import download_missing
+from ..map.metar_dots import DOTS_ROUTE, MetarDots
+from ..map.route_wind import RouteWind
 from ..map.view import MapView
+from ..map.weather_layer import WeatherLayer
+from ..map.weather_tiles import TILE_ROUTE, WeatherTiles
 from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
 from ..landing.dialog import LandingDialog
@@ -47,6 +55,13 @@ DEFAULT_WINDOW_SIZE = "956x652"
 # Seconds to wait after the last window disconnects before exiting, as a
 # reload disconnects briefly before the page connects again
 EXIT_GRACE_S = 5
+# Seconds between checks for a new forecast for the map
+WEATHER_LAYER_S = 60
+# Flight levels between those the map's wind and turbulence step through in the descent
+MAP_STEP_FL = 50
+# Forecast CB and turbulence for a time further from now than this are not used
+# on the enroute line
+FORECAST_MAX_AGE = timedelta(hours=6)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -160,9 +175,24 @@ class UI:
             self._alternate.alternate,
             self._alternate.tailwind,
         )
+        # Tiles of the map's weather layer, served to the browser
+        self.weather_tiles = WeatherTiles()
+        self.metar_dots = MetarDots()
         # Map with the route and the aircraft
         self._map = MapView(
-            self._plan, self._in_use.arrival, self._charts.approach_chart, lambda: self._tracker.update_path()
+            self._plan,
+            self._in_use.arrival,
+            self._charts.approach_chart,
+            lambda: self._tracker.update_path(),
+            WeatherLayer(
+                self.weather_tiles,
+                self._plan.weather,
+                lambda: self._plan.zulu_now,
+                self._map_level,
+                self.metar_dots,
+                self._metar_reports,
+                RouteWind(self._in_use.arrival),
+            ),
         )
         # Enroute weather line and the route progress bar
         self._progress = RouteProgress(
@@ -171,8 +201,15 @@ class UI:
             self._plan.weather.metar,
             self.metar_stations,
             self._plan.weather.winds_aloft,
+            lambda: self._storms,
+            # It has no live source
+            lambda: None if self._plan.live_weather else self._turbulence,
             lambda: self._tracker.target is not None,
         )
+        # Forecast CB and turbulence for the enroute line, None without a current
+        # forecast
+        self._storms: Storms | None = None
+        self._turbulence: Turbulence | None = None
         # Vectors to a diversion runway
         self._tracker = DivertTracker(
             self._plan,
@@ -265,6 +302,7 @@ class UI:
         self._flight_log_dialog.show()
 
     async def startup(self):
+        background_tasks.create(run.io_bound(self._generator.load_sim_airports))
         await self._plan._init()
 
     def page(self):
@@ -300,6 +338,7 @@ class UI:
         ui.timer(10, lambda: self._background_task())
         ui.timer(1, self._charts.update_aircraft)
         ui.timer(5, self._fuel.update)
+        ui.timer(WEATHER_LAYER_S, self._map.weather.update)
         # Checklist follows the flight phase with its popup closed too
         ui.timer(1, self._checklist.update)
         ui.timer(1, self._flight_log.update)
@@ -325,13 +364,31 @@ class UI:
         return loc.latitude, loc.longitude
 
     def metar_stations(self):
-        """ICAO -> (lat, lon) of every airport with a METAR"""
+        """ICAO -> (lat, lon) of every airport with a METAR, leaving out those
+        the sim lacks as airports-py's position can be far off"""
         try:
             codes = self._plan.metar_stations()
         except Exception:
             logger.debug("No METAR stations")
             return {}
+        if self._generator.sim_airports:
+            codes = [code for code in codes if code in self._generator.sim_airports]
         return self._generator.positions(codes)
+
+    def _map_level(self) -> int | None:
+        """Flight level for the map's wind and turbulence: the cruise level, or
+        in the descent the aircraft's to the nearest MAP_STEP_FL"""
+        descending = self._plan.dref_value(AP_PHASE_DREF) in (AP_PHASE_DESCENT, AP_PHASE_APPROACH)
+        if descending and not self._plan.on_ground:
+            steps = round(self._plan.location.altitude_ft / 100 / MAP_STEP_FL)
+            return max(1, steps) * MAP_STEP_FL
+        return self._fuel.cruise_fl()
+
+    def _metar_reports(self):
+        """[((lat, lon), METAR)] of every airport with a current report; slow,
+        so it runs off the UI thread"""
+        reports = ((at, self._plan.weather.metar(icao)) for icao, at in self.metar_stations().items())
+        return [(at, metar) for at, metar in reports if metar]
 
     async def open_planner(self):
         await self._planner.open()
@@ -356,11 +413,33 @@ class UI:
                 self._controls.live_weather.toggle()
                 return
         self._plan.live_weather = live
+        self._storms = await run.io_bound(self._current_storms)
         self._weather.update()
         self._progress.update_enroute()
         self._lines.update()
+        await self._map.weather.update()
+
+    def _current_storms(self) -> Storms | None:
+        now = self._plan.zulu_now
+        storms = self._plan.weather.storms(now)
+        # Live ones are for the real time, whatever the sim's is
+        if storms and (storms.live or abs(storms.valid - now) <= FORECAST_MAX_AGE):
+            return storms
+        return None
+
+    def _current_turbulence(self) -> Turbulence | None:
+        """With the levels the plan needs loaded, which is slow"""
+        now, plan = self._plan.zulu_now, self._plan.current
+        turbulence = self._plan.weather.turbulence(now)
+        if not turbulence or abs(turbulence.valid - now) > FORECAST_MAX_AGE:
+            return None
+        if plan and plan.ADES:
+            altitudes = turbulence_altitudes(route_points(path_waypoints(plan), step=5))
+            turbulence.load(a for a in altitudes if a is not None)
+        return turbulence
 
     async def _background_task(self):
+        self._storms = await run.io_bound(self._current_storms)
         if self._plan.live_weather:
             await run.io_bound(self._plan.refresh_live_weather)
         self._weather.update()
@@ -369,6 +448,8 @@ class UI:
         self._tracker.update()
         self._lines.update()
         await self._alternate.refresh()
+        # Last as it can take seconds; the enroute line has it the next time
+        self._turbulence = await run.io_bound(self._current_turbulence)
 
     async def open_divert(self):
         await self._divert_dialog.open()
@@ -487,6 +568,8 @@ class UI:
         for waypoint in self._plan.current.waypoints:
             route.append(waypoint.name)
         self._controls.route.value = " ".join(route)
+        # The wind follows the plan's cruise level
+        await self._map.weather.update()
 
     async def depart_from_here(self):
         """A local flight from the airport the aircraft is at, on the runway
@@ -686,6 +769,8 @@ def main(reload=False, show=True):
     app.add_static_files("/assets", Path(__file__).parent.parent / "assets")
     app.get("/replay/{flight_id}")(ui_inst.replays.page)
     app.get("/replay/{flight_id}/data")(ui_inst.replays.json)
+    app.get(TILE_ROUTE)(ui_inst.weather_tiles.tile)
+    app.get(DOTS_ROUTE)(ui_inst.metar_dots.dots)
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally

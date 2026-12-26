@@ -1,0 +1,373 @@
+from datetime import datetime
+import json
+from typing import Callable
+
+from nicegui import run, ui
+
+from ..core.grib import HIGH_CLOUD, LOW_CLOUD, MIDDLE_CLOUD, Winds
+from ..core.weather import WeatherSource
+from .metar_dots import DOT_COLOURS, MetarDots
+from .route_map import remove_layers
+from .route_wind import RouteWind, route_wind_scale
+from .weather_tiles import (
+    CB_COLOURS,
+    EACH_CLOUD_ALPHA,
+    MAX_ZOOM,
+    ONE_CLOUD_ALPHA,
+    RAIN_COLOURS,
+    SNOW_COLOURS,
+    TURB_COLOURS,
+    WIND_COLOURS,
+    CloudMap,
+    PrecipMap,
+    TurbulenceMap,
+    WeatherMap,
+    WeatherTiles,
+    WindMap,
+)
+
+OFF, PRECIP, CLOUD, WIND, TURB = "off", "precip", "cloud", "wind", "turbulence"
+LAYERS = {
+    OFF: "Off",
+    PRECIP: "Precip + CB",
+    CLOUD: "Cloud",
+    WIND: "Wind",
+    TURB: "Turbulence",
+}
+# Levels of cloud to choose from, ALL_CLOUD for the three together. The heights
+# are rough, for about 45° north; the levels are higher towards the equator
+ALL_CLOUD = 0
+CLOUD_LEVELS = {
+    ALL_CLOUD: "All levels",
+    LOW_CLOUD: "Low (below ~10,000 ft)",
+    MIDDLE_CLOUD: "Middle (~10,000 to 22,000 ft)",
+    HIGH_CLOUD: "High (above ~22,000 ft)",
+}
+# Layers drawn at one flight level
+AT_LEVEL = (WIND, TURB)
+# Flight levels to choose from for them; AUTO follows the flight
+AUTO = 0
+LEVELS = {
+    AUTO: "Auto",
+    **{
+        level: f"FL{level:03d}"
+        for level in (50, 100, 150, 200, 240, 280, 300, 320, 340, 360, 380, 400)
+    },
+}
+# Auto without a plan or cruise level
+DEFAULT_LEVEL = 340
+TILE_OPTIONS = {
+    # Left out of the style that inverts the background map
+    "className": "weather-tiles",
+    # Above the background map, in the pane under the route
+    "zIndex": 2,
+    "maxZoom": MAX_ZOOM,
+}
+SCALE_BLOCK_PX = 28
+# Map zoom from which airports reporting no precipitation or CB have a dot too
+HOLLOW_ZOOM = 7
+# Over the map, above Leaflet's own controls
+OVER_MAP = "position: absolute; z-index: 1000"
+# Just below the zoom buttons, lined up with them
+BUTTON_STYLE = f"{OVER_MAP}; left: 10px; top: 84px; width: 34px; height: 34px; min-height: 0"
+# Black as the zoom buttons, and dark teal while a layer is on
+BUTTON_OFF, BUTTON_ON = "black", "primary"
+
+
+def forecast_text(forecast: WeatherMap | Winds, now: datetime) -> str:
+    """e.g. "X-Plane forecast 19:30Z (12Z run)", dated when not for today"""
+    source = "NOAA" if forecast.live else "X-Plane"
+    date = "" if forecast.valid.date() == now.date() else f"{forecast.valid:%d %b} "
+    runs = "/".join(f"{run:%H}Z" for run in forecast.runs)
+    return f"{source} forecast {date}{forecast.valid:%H:%M}Z ({runs} run)"
+
+
+class SourceRow:
+    """What a layer shows and where from, tagged when it is live"""
+
+    def __init__(self):
+        with ui.element("div").classes("flex items-center gap-1"):
+            self._live = ui.label("LIVE").classes("px-1 rounded font-bold").style(
+                "background: #c62828; color: white"
+            )
+            self._text = ui.label()
+
+    def set(self, text: str, live: bool):
+        self._live.set_visibility(live)
+        self._text.set_text(text)
+
+
+def scale_bar(title: str, colours, factor=1, names=None, width=SCALE_BLOCK_PX) -> str:
+    """Colour blocks with the limit each starts from, or its name, under its
+    left edge"""
+    names = names or [f"{limit * factor:g}" for limit, *_ in colours]
+    blocks = "".join(
+        f'<div style="width: {width}px">'
+        f'<div style="height: 8px; background: rgb({r}, {g}, {b})"></div>{name}</div>'
+        for name, (_, r, g, b, _) in zip(names, colours)
+    )
+    return f'<div>{title}<div style="display: flex">{blocks}</div></div>'
+
+
+def cloud_scale(title: str, marks, alpha: int) -> str:
+    """Shades of white from clear to alpha, with marks evenly along them"""
+    marks = "".join(f"<span>{mark}</span>" for mark in marks)
+    return (
+        f'<div style="width: 140px">{title}<div style="height: 8px; background: '
+        f'linear-gradient(to right, transparent, rgba(255, 255, 255, {alpha / 255:.2f}))"></div>'
+        f'<div style="display: flex; justify-content: space-between">{marks}</div></div>'
+    )
+
+
+class WeatherLayer:
+    """Forecast weather on the map, chosen from the layers button's menu"""
+
+    def __init__(
+        self,
+        tiles: WeatherTiles,
+        weather: WeatherSource,
+        now: Callable[[], datetime],
+        auto_level: Callable[[], int | None],
+        dots: MetarDots,
+        reports: Callable[[], list],
+        route_wind: RouteWind,
+    ):
+        self._tiles = tiles
+        self._weather = weather
+        self._now = now
+        # Flight level the layers at one follow on Auto, None without one
+        self._auto_level = auto_level
+        self._dots = dots
+        # [((lat, lon), parsed METAR)] of every airport reporting
+        self._reports = reports
+        # Shown with any layer or none
+        self.route_wind = route_wind
+        self._route_wind_on = False
+        self._choice = OFF
+        self._level = AUTO
+        self._cloud = ALL_CLOUD
+        # Counts updates, so that only the last one started is shown
+        self._updates = 0
+        self._leaflet = None
+        self._button = None
+        self._radio = None
+        self._key = None
+        # The layer's part of the key, and the route wind's
+        self._layer_key = None
+        self._source = None
+        # Layer, and level of cloud if any, -> its scale bars
+        self._scales = {}
+        self._route_key = None
+        self._route_source = None
+        self._layers = []
+        # Version of the forecast on the map, None without one
+        self._version = None
+        # Address of the METAR dots on the map, None without them
+        self._dots_url = None
+
+    def _build_button(self):
+        self._choice = OFF
+        self._level = AUTO
+        self._cloud = ALL_CLOUD
+        self._route_wind_on = False
+        self._button = ui.button(icon="layers", color=BUTTON_OFF).style(BUTTON_STYLE)
+        self._button.props("dense text-color=grey-4")
+        self._button.tooltip("Weather on the map")
+        with self._button, ui.menu() as menu:
+
+            async def choose(e):
+                menu.close()
+                self._choice = e.value
+                level.set_visibility(e.value in AT_LEVEL)
+                cloud.set_visibility(e.value == CLOUD)
+                await self.update()
+
+            async def choose_level(e):
+                menu.close()
+                self._level = e.value
+                await self.update()
+
+            async def choose_cloud(e):
+                menu.close()
+                self._cloud = e.value
+                await self.update()
+
+            async def toggle_route_wind(e):
+                menu.close()
+                self._route_wind_on = e.value
+                await self.update()
+
+            self._radio = ui.radio(self._offered(), value=self._choice, on_change=choose)
+            self._radio.classes("pr-3")
+            level = ui.select(
+                LEVELS, value=self._level, label="Level", on_change=choose_level
+            ).props("dense").classes("mx-3 mb-2")
+            level.set_visibility(False)
+            cloud = ui.select(
+                CLOUD_LEVELS, value=self._cloud, label="Cloud", on_change=choose_cloud
+            ).props("dense").classes("mx-3 mb-2")
+            cloud.set_visibility(False)
+            ui.separator()
+            ui.checkbox("Route wind", on_change=toggle_route_wind).classes("pr-3")
+
+    def _offered(self) -> dict[str, str]:
+        """The layers to choose from; turbulence has no live source"""
+        return {k: name for k, name in LAYERS.items() if k != TURB or not self._weather.live}
+
+    def _offer_layers(self):
+        """Follow the live weather button, turning off a layer it takes away"""
+        offered = self._offered()
+        if self._radio.options != offered:
+            if self._choice not in offered:
+                self._choice = OFF
+            self._radio.set_options(offered, value=self._choice)
+
+    def build(self, leaflet: ui.leaflet):
+        """The layers button, and the forecast's time and scale above the
+        map's credits"""
+        self._leaflet = leaflet
+        self._layers = []
+        self._version = None
+        self._dots_url = None
+        # The dots are not among the map's saved layers, so they are drawn
+        # again each time it initialises
+        leaflet.on("init", self._draw_dots)
+        self.route_wind.build(leaflet)
+        self._build_button()
+        with ui.element("div").classes("left-2 bottom-6 px-2 py-1 rounded text-xs").style(
+            f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
+        ) as self._key:
+            with ui.element("div") as self._route_key:
+                self._route_source = SourceRow()
+                ui.html(route_wind_scale(), sanitize=False)
+            with ui.element("div") as self._layer_key:
+                self._source = SourceRow()
+                self._scales = {
+                    shown: ui.html(bars, sanitize=False).classes("flex gap-3")
+                    for shown, bars in {
+                        (PRECIP, None): scale_bar("Rain, mm/h", RAIN_COLOURS)
+                        + scale_bar("Snow, mm/h of water", SNOW_COLOURS)
+                        + scale_bar("CB cover, %", CB_COLOURS, 100),
+                        (WIND, None): scale_bar("Wind, kt", WIND_COLOURS),
+                        (TURB, None): scale_bar(
+                            "Turbulence", TURB_COLOURS, names=("moderate", "severe"), width=60
+                        ),
+                        (CLOUD, ALL_CLOUD): cloud_scale(
+                            "Overcast levels", range(4), 3 * EACH_CLOUD_ALPHA
+                        ),
+                        **{
+                            (CLOUD, level): cloud_scale(
+                                f"{name} cloud cover, %", (0, 50, 100), ONE_CLOUD_ALPHA
+                            )
+                            for level, name in (
+                                (LOW_CLOUD, "Low"),
+                                (MIDDLE_CLOUD, "Middle"),
+                                (HIGH_CLOUD, "High"),
+                            )
+                        },
+                    }.items()
+                }
+        self._key.set_visibility(False)
+
+    def _read_precip(self) -> tuple[PrecipMap | None, str]:
+        """The forecast, None without one, and the address of the METAR dots"""
+        now = self._now()
+        rain, storms = self._weather.precipitation(now), self._weather.storms(now)
+        forecast = None
+        if rain or storms:
+            forecast = PrecipMap(rain, self._weather.ground_temperature(now), storms)
+        return forecast, self._dots.set(self._reports())
+
+    def _read_wind(self) -> tuple[WindMap | None, None]:
+        """The winds at the level chosen, None without any, and no METAR dots"""
+        winds = self._weather.winds_aloft()
+        return WindMap(winds, self._flight_level()) if winds else None, None
+
+    def _read_turbulence(self) -> tuple[TurbulenceMap | None, None]:
+        """The turbulence at the level chosen, as _read_wind gives the winds"""
+        turbulence = self._weather.turbulence(self._now())
+        return TurbulenceMap(turbulence, self._flight_level()) if turbulence else None, None
+
+    def _read_cloud(self) -> tuple[CloudMap | None, None]:
+        """The cloud at the levels chosen, as _read_wind gives the winds"""
+        clouds = self._weather.clouds(self._now())
+        return CloudMap(clouds, self._cloud or None) if clouds else None, None
+
+    def _flight_level(self) -> int:
+        return self._level or self._auto_level() or DEFAULT_LEVEL
+
+    async def update(self):
+        """Show the chosen layer's forecast and the route wind for now, redrawn
+        only when they change"""
+        self._offer_layers()
+        self._updates += 1
+        update, choice, auto = self._updates, self._choice, self._level == AUTO
+        cloud, route_wind_on = self._cloud, self._route_wind_on
+        any_on = choice != OFF or route_wind_on
+        self._button.set_background_color(BUTTON_ON if any_on else BUTTON_OFF)
+        forecast = dots_url = winds = None
+        if route_wind_on:
+            winds = await run.io_bound(self._weather.winds_aloft)
+        if choice != OFF:
+            read = {
+                PRECIP: self._read_precip,
+                CLOUD: self._read_cloud,
+                WIND: self._read_wind,
+                TURB: self._read_turbulence,
+            }[choice]
+            forecast, dots_url = await run.io_bound(read)
+        if update != self._updates:
+            return
+        self.route_wind.show(winds)
+        self._route_key.set_visibility(route_wind_on)
+        self._route_source.set(
+            forecast_text(winds, self._now()) if winds else "No winds from X-Plane",
+            winds is not None and winds.live,
+        )
+        self._show(forecast)
+        self._show_dots(dots_url)
+        self._key.set_visibility(any_on)
+        self._layer_key.set_visibility(choice != OFF)
+        self._source.set(
+            self._text(forecast, choice, auto), forecast is not None and forecast.live
+        )
+        shown = (choice, cloud if choice == CLOUD else None)
+        for key, scale in self._scales.items():
+            scale.set_visibility(forecast is not None and key == shown)
+
+    def _text(self, forecast: WeatherMap | None, choice: str, auto: bool) -> str:
+        """What the layer shows and where it is from"""
+        if forecast is None:
+            return "No forecast from X-Plane"
+        text = forecast_text(forecast, self._now())
+        if choice in AT_LEVEL:
+            return f"{LAYERS[choice]} FL{forecast.level:03d}{' (auto)' if auto else ''} · {text}"
+        if choice == CLOUD:
+            return f"Cloud · {text}"
+        if forecast.live:
+            return f"{text} · CB estimated"
+        # The dots are live even when the forecast could not be fetched
+        return f"{text}, live METARs" if self._weather.live else text
+
+    def _show(self, forecast: WeatherMap | None):
+        version = forecast.version if forecast else None
+        if version == self._version:
+            return
+        remove_layers(self._leaflet, self._layers)
+        self._layers = []
+        if forecast:
+            self._layers.append(
+                self._leaflet.generic_layer(
+                    name="tileLayer", args=[self._tiles.add(forecast), TILE_OPTIONS]
+                )
+            )
+        self._version = version
+
+    def _show_dots(self, url: str | None):
+        if url != self._dots_url:
+            self._dots_url = url
+            self._draw_dots()
+
+    def _draw_dots(self):
+        args = json.dumps([self._leaflet.id, self._dots_url, DOT_COLOURS, HOLLOW_ZOOM])[1:-1]
+        self._leaflet.client.run_javascript(f"metarDots({args})")

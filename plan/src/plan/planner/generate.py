@@ -15,11 +15,12 @@ import threading
 
 from airports.airport_data import airports as AIRPORTS
 
-from ..core.apt import heading_and_length, opposite_end, parse_airport_data
+from ..core.apt import airport_positions, heading_and_length, opposite_end, parse_airport_data
 from ..core.cifp import APPROACH_TYPES, leg_from_row, read_rows, runway_from_row, with_transition
 from ..core.earth_nav import read_ils, read_navaids
 from ..core.fms import runway_matches
 from ..core.geo import nm, point_at, true_bearing
+from ..core.paths import CACHE_DIR
 from ..core.places import Places, download_missing
 from ..core.units import M_TO_FT
 from ..core.weather import wind_components
@@ -429,6 +430,10 @@ class Generator:
         self._cifp_airports = {}
         # The UI plans from worker threads, the navdata must only load once
         self._nav_lock = threading.Lock()
+        # ICAO -> (lat, lon, elevation ft, name, city) from the sim's apt.dat,
+        # None until load_sim_airports
+        self._sim_airports: dict[str, tuple] | None = None
+        self._sim_airports_lock = threading.Lock()
         self._airports = {}
         for info in AIRPORTS:
             if info.get("icao"):
@@ -672,13 +677,32 @@ class Generator:
         ]
         return max((length for length in lengths if length), default=None)
 
+    def load_sim_airports(self) -> dict:
+        """The sim's airports, whose positions are used before airports-py's as
+        some of those are far off; read from apt.dat the first time, which is
+        slow"""
+        with self._sim_airports_lock:
+            if self._sim_airports is None:
+                self._sim_airports = airport_positions(self._paths.apt, CACHE_DIR)
+        return self._sim_airports
+
+    @property
+    def sim_airports(self) -> dict | None:
+        """The sim's airports, None until loaded"""
+        return self._sim_airports
+
     def positions(self, icaos):
-        """ICAO -> (lat, lon) for the airports airports-py knows"""
-        return {
-            icao: (self._airports[icao]["latitude"], self._airports[icao]["longitude"])
-            for icao in icaos
-            if icao in self._airports
-        }
+        """ICAO -> (lat, lon) from the sim's airports once loaded, else
+        airports-py's, for the airports either knows"""
+        sim = self._sim_airports or {}
+        found = {}
+        for icao in icaos:
+            if icao in sim:
+                found[icao] = sim[icao][:2]
+            elif icao in self._airports:
+                info = self._airports[icao]
+                found[icao] = (info["latitude"], info["longitude"])
+        return found
 
     def distance_nm(self, a, b):
         """Great circle distance between two airports, None if either is unknown"""
