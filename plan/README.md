@@ -117,7 +117,8 @@ over the REST websocket instead.
 plan-ui --review --xplane-dir "~/X-Plane 12" [--listen 0.0.0.0] [--port 8080]
 ```
 
-Serves a full screen flight log read-only to any browser, with no sim connection. `plan-ui` also uses
+Serves a full screen flight log read-only to any browser, with no sim connection, along with landings,
+charts and a live weather map. `plan-ui` also uses
 port 8080, so give the review server another `--port` to run both.
 
 <img src="docs/screenshots/review.png" alt="Review server" width="800">

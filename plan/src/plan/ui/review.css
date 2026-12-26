@@ -33,6 +33,16 @@
 /* Review pages on narrow screens: side-by-side cards stack, and the
    flight's tiles go two to a row */
 @media (max-width: 767px) {
+    /* Labels alone, so that every section fits */
+    .review-header-sections > .q-btn {
+        padding: 0 8px;
+    }
+    .review-header-sections > .q-btn:first-child {
+        margin-left: -8px;
+    }
+    .review-header-sections .q-icon {
+        display: none;
+    }
     .responsive .nicegui-row.no-wrap.items-stretch {
         flex-wrap: wrap;
     }
@@ -87,4 +97,23 @@
     z-index: 1;
     background: var(--q-dark-page);
     border-bottom: 1px solid #333;
+}
+
+/* Weather page: the airport details a click on a METAR dot opens */
+.metar-popup .leaflet-popup-content-wrapper,
+.metar-popup .leaflet-popup-tip {
+    background: #1d1d1d;
+    color: #eee;
+}
+.metar-popup td:first-child {
+    padding-right: 10px;
+    color: #999;
+}
+.metar-popup .metar-raw {
+    margin: 6px 0;
+    font-family: monospace;
+    color: #bbb;
+}
+.metar-popup .leaflet-popup-content a {
+    color: var(--q-secondary);
 }

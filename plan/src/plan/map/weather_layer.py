@@ -1,10 +1,10 @@
 import json
 from datetime import datetime
+from typing import Awaitable
 from typing import Callable
 from typing import Iterable
 from typing import Sequence
 
-from metar.Metar import Metar
 from nicegui import events
 from nicegui import run
 from nicegui import ui
@@ -13,10 +13,10 @@ from ..core.grib import HIGH_CLOUD
 from ..core.grib import LOW_CLOUD
 from ..core.grib import MIDDLE_CLOUD
 from ..core.grib import Winds
-from ..core.types import LatLon
 from ..core.weather import WeatherSource
 from .metar_dots import DOT_COLOURS
 from .metar_dots import MetarDots
+from .metar_dots import Report
 from .route_map import remove_layers
 from .route_wind import RouteWind
 from .route_wind import route_wind_scale
@@ -74,6 +74,8 @@ TILE_OPTIONS = {
     "maxZoom": MAX_ZOOM,
 }
 SCALE_BLOCK_PX = 28
+# Seconds between checks for a new forecast
+UPDATE_S = 60
 # Map zoom from which airports reporting no precipitation or CB have a dot too
 HOLLOW_ZOOM = 7
 # Over the map, above Leaflet's own controls
@@ -147,25 +149,33 @@ class WeatherLayer:
         tiles: WeatherTiles,
         weather: WeatherSource,
         now: Callable[[], datetime],
-        auto_level: Callable[[], int | None],
+        auto_level: Callable[[], int | None] | None,
         dots: MetarDots,
-        reports: Callable[[], list[tuple[LatLon, Metar]]],
-        route_wind: RouteWind,
+        reports: Callable[[], list[Report]],
+        route_wind: RouteWind | None,
+        start: str = OFF,
+        on_dot: Callable[[str], Awaitable[None]] | None = None,
     ):
         self._tiles = tiles
         self._weather = weather
         self._now = now
-        # Flight level the layers at one follow on Auto, None without one
+        # Flight level the layers at one follow on Auto, which can give None;
+        # Auto isn't offered without it
         self._auto_level = auto_level
         self._dots = dots
-        # [((lat, lon), parsed METAR)] of every airport reporting
+        # [(ICAO, (lat, lon), parsed METAR)] of every airport reporting
         self._reports = reports
-        # Shown with any layer or none
+        # Shown with any layer or none; not offered when None
         self.route_wind = route_wind
         self._route_wind_on = False
-        self._choice = OFF
-        self._level = AUTO
+        # The layer each new map starts on
+        self._start = start
+        self._choice = start
+        self._level = AUTO if auto_level else DEFAULT_LEVEL
         self._cloud = ALL_CLOUD
+        # Called with the ICAO of a METAR dot clicked; dots don't click without it
+        self._on_dot = on_dot
+        self._dot_event = None
         # Counts updates, so that only the last one started is shown
         self._updates = 0
         self._leaflet = None
@@ -186,8 +196,8 @@ class WeatherLayer:
         self._dots_url = None
 
     def _build_button(self):
-        self._choice = OFF
-        self._level = AUTO
+        self._choice = self._start
+        self._level = AUTO if self._auto_level else DEFAULT_LEVEL
         self._cloud = ALL_CLOUD
         self._route_wind_on = False
         self._button = ui.button(icon="layers", color=BUTTON_OFF).style(BUTTON_STYLE)
@@ -223,14 +233,17 @@ class WeatherLayer:
                 self._offered(), value=self._choice, on_change=choose
             )
             self._radio.classes("pr-3")
+            levels = {
+                k: name for k, name in LEVELS.items() if k != AUTO or self._auto_level
+            }
             level = (
                 ui.select(
-                    LEVELS, value=self._level, label="Level", on_change=choose_level
+                    levels, value=self._level, label="Level", on_change=choose_level
                 )
                 .props("dense")
                 .classes("mx-3 mb-2")
             )
-            level.set_visibility(False)
+            level.set_visibility(self._choice in AT_LEVEL)
             cloud = (
                 ui.select(
                     CLOUD_LEVELS,
@@ -241,9 +254,10 @@ class WeatherLayer:
                 .props("dense")
                 .classes("mx-3 mb-2")
             )
-            cloud.set_visibility(False)
-            ui.separator()
-            ui.checkbox("Route wind", on_change=toggle_route_wind).classes("pr-3")
+            cloud.set_visibility(self._choice == CLOUD)
+            if self.route_wind:
+                ui.separator()
+                ui.checkbox("Route wind", on_change=toggle_route_wind).classes("pr-3")
 
     def _offered(self) -> dict[str, str]:
         """The layers to choose from; turbulence has no live source"""
@@ -269,7 +283,12 @@ class WeatherLayer:
         # The dots are not among the map's saved layers, so they are drawn
         # again each time it initialises
         leaflet.on("init", self._draw_dots)
-        self.route_wind.build(leaflet)
+        if self._on_dot:
+            # Dot clicks come back as page-wide events
+            self._dot_event = f"metar_dot_{leaflet.id}"
+            ui.on(self._dot_event, lambda e: self._on_dot(e.args))
+        if self.route_wind:
+            self.route_wind.build(leaflet)
         self._build_button()
         with (
             ui.element("div")
@@ -340,7 +359,8 @@ class WeatherLayer:
         return CloudMap(clouds, self._cloud or None) if clouds else None, None
 
     def _flight_level(self) -> int:
-        return self._level or self._auto_level() or DEFAULT_LEVEL
+        auto = self._auto_level() if self._auto_level else None
+        return self._level or auto or DEFAULT_LEVEL
 
     async def update(self):
         """Show the chosen layer's forecast and the route wind for now, redrawn
@@ -364,7 +384,8 @@ class WeatherLayer:
             forecast, dots_url = await run.io_bound(read)
         if update != self._updates:
             return
-        self.route_wind.show(winds)
+        if self.route_wind:
+            self.route_wind.show(winds)
         self._route_key.set_visibility(route_wind_on)
         self._route_source.set(
             forecast_text(winds, self._now()) if winds else "No winds from X-Plane",
@@ -415,7 +436,13 @@ class WeatherLayer:
             self._draw_dots()
 
     def _draw_dots(self):
-        args = json.dumps([self._leaflet.id, self._dots_url, DOT_COLOURS, HOLLOW_ZOOM])[
-            1:-1
-        ]
+        args = json.dumps(
+            [
+                self._leaflet.id,
+                self._dots_url,
+                DOT_COLOURS,
+                HOLLOW_ZOOM,
+                self._dot_event,
+            ]
+        )[1:-1]
         self._leaflet.client.run_javascript(f"metarDots({args})")

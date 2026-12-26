@@ -28,8 +28,10 @@ TILE_ROUTE = "/weather/tiles/{version}/{z}/{x}/{y}.png"
 TILE_SIZE = 256
 SCALE = 2
 MAX_ZOOM = 18
-# Forecasts kept, so tiles asked for just before a change are still drawn
-KEPT_VERSIONS = 3
+# Forecast times kept, each with every layer and level shown of it, so tiles
+# asked for just before a change are still drawn and browsers on different
+# layers don't push out each other's
+KEPT_TIMES = 3
 # A version's tiles never change
 CACHE_HEADERS = {"Cache-Control": "public, max-age=3600, immutable"}
 
@@ -355,7 +357,9 @@ class WeatherTiles:
         """The map's tile address, as Leaflet wants it"""
         maps = {k: v for k, v in self._maps.items() if k != weather.version}
         maps[weather.version] = weather
-        self._maps = dict(list(maps.items())[-KEPT_VERSIONS:])
+        times = list(dict.fromkeys(m.valid for m in reversed(maps.values())))
+        kept = times[:KEPT_TIMES]
+        self._maps = {k: v for k, v in maps.items() if v.valid in kept}
         return TILE_ROUTE.replace("{version}", weather.version)
 
     def tile(self, version: str, z: int, x: int, y: int) -> Response:
