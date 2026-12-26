@@ -77,6 +77,8 @@ SHOTS = {
             ".q-dialog .nicegui-echart canvas",
         ),
         ("replay", ("icon:menu_book", "icon:3d_rotation"), "replay"),
+        # Last, as live weather stays on in the server for any shot after it
+        ("weather", None, "weather"),
     ],
     "descent": [
         # The takeoff and landing popups side by side
@@ -101,6 +103,8 @@ DIVERT_ROW = 1
 # Seconds for a landing replay, whose first showing at an airport fetches
 # its terrain
 REPLAY_TIMEOUT_S = 300
+# Seconds for live weather, which downloads METARs, winds and the forecast
+WEATHER_TIMEOUT_S = 180
 # The plan shot, by its place in the plan list; the first, LYS to LYS, has
 # no alternate
 PLAN_INDEX = 12
@@ -468,6 +472,35 @@ def zoom_to_vectors(page):
     log("divert_map: fitted to the vectors")
 
 
+def show_weather(page):
+    """Turn on the map's Precip + CB layer with live weather, which has a
+    current forecast whatever X-Plane last downloaded, and leave the layers
+    menu open"""
+    layers = icon_button(page, "layers")
+    menu = page.locator(".q-menu")
+    with step("choosing the Precip + CB layer"):
+        layers.click()
+        menu.locator(".q-radio", has_text="Precip + CB").click()
+        # Choosing a layer closes the menu
+        menu.wait_for(state="hidden", timeout=READY_TIMEOUT_S * 1000)
+    with step("waiting for the live forecast"):
+        icon_button(page, "public").click()
+        # The map key says this only of the live forecast
+        page.get_by_text("CB estimated").wait_for(timeout=WEATHER_TIMEOUT_S * 1000)
+        page.locator(".weather-tiles .leaflet-tile").first.wait_for(
+            state="attached", timeout=READY_TIMEOUT_S * 1000
+        )
+        # The live tiles take the place of any from X-Plane's forecast
+        time.sleep(1)
+    wait_for_main_map(page)
+    with step("opening the layers menu"):
+        layers.click()
+        menu.wait_for(timeout=READY_TIMEOUT_S * 1000)
+        # Off the button, so its tooltip doesn't cover the menu
+        page.mouse.move(0, 0)
+        time.sleep(1)
+
+
 def execute_divert(page, out):
     """Tick the first runway, which closes the popup and draws the vectors
     on the main map"""
@@ -587,6 +620,8 @@ def take(page, out, run, name, how, ready):
     if ready == "runways":
         shoot_runways(page, out)
         return
+    if ready == "weather":
+        show_weather(page)
     if how:
         for one in how if isinstance(how, tuple) else (how,):
             with step(f"opening ({one})"):
