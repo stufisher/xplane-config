@@ -209,7 +209,8 @@ class MockSim:
         loop = asyncio.get_running_loop()
         self.transport, _ = await loop.create_datagram_endpoint(
             lambda: _Protocol(self),
-            local_addr=("0.0.0.0", 0),
+            # The device subscribes over the LAN
+            local_addr=("0.0.0.0", 0),  # noqa: S104
         )
         self.port = self.transport.get_extra_info("sockname")[1]
         logger.info(

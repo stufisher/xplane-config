@@ -266,7 +266,7 @@ class Remote:
                 self.client = None
                 try:
                     await client.disconnect()
-                except Exception:  # noqa: BLE001 already gone
+                except Exception:  # noqa: BLE001, S110 - already gone
                     pass
             await asyncio.sleep(RETRY_S)
 

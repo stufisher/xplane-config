@@ -87,7 +87,8 @@ class UDP:
             loop = asyncio.get_running_loop()
             self._transport, _ = await loop.create_datagram_endpoint(
                 lambda: _Protocol(self.on_packet),
-                local_addr=("0.0.0.0", 0),
+                # The sim may be on another machine
+                local_addr=("0.0.0.0", 0),  # noqa: S104
             )
 
     def send(self, msg: bytes):
