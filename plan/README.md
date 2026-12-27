@@ -73,6 +73,9 @@ X-Plane's own navdata.
   reverse, 70 kt), a HUD and the touchdown figures. It has chase, tower, side, gear
   and free cameras, optional charts of the approach, a debrief against the targets,
   and another landing on the same runway as a ghost.
+- **Updates**: a toolbar button appears when GitHub's `main` is ahead of the current branch.
+  It lists the new commits, and on `main` pulls them and asks you to restart the app.
+  The review server has it too.
 
 ## Screenshots
 

@@ -75,6 +75,7 @@ from ..touchdown.replays import replay_frame
 from .layout import Controls
 from .layout import build_page
 from .review import run as run_review
+from .update import Updater
 from .widgets import disable
 
 # Chrome app window size that fits the whole UI
@@ -290,6 +291,8 @@ class UI:
             self.open_replay,
             self.replays.review,
         )
+        # Update button, shown when the remote main is ahead
+        self.updater = Updater()
         # Widgets UI reads, set once the page is built
         self._controls: Controls | None = None
 
@@ -867,6 +870,7 @@ def _main(reload: bool, show: bool):
     # The development server restarts itself, so only exit when run normally
     if not reload:
         app.on_disconnect(exit_when_unused)
+    ui_inst.updater.check()
     try:
         ui.run(ui_inst.page, reload=reload, show=show)
     except (asyncio.exceptions.CancelledError, KeyboardInterrupt):
