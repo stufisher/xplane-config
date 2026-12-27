@@ -80,6 +80,12 @@ class Weather:
             if file.startswith("metar"):
                 metars.append(file)
 
+        # The folder has no METARs until X-Plane first downloads real weather
+        if not metars:
+            logger.warning(f"No METAR files in {self._path}")
+            self._last_update = time.time()
+            return
+
         last = metars[-1]
         stamp = re.search(r"(\d{4})-(\d\d)-(\d\d)-(\d\d)\.(\d\d)", last)
         self._file_time = datetime(*map(int, stamp.groups())) if stamp else None
