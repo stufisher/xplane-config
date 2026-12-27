@@ -560,6 +560,12 @@ def latlon_to_fms(lat: float, lon: float) -> str:
     return f"{lat_dms[0]:02d}{lat_dms[1]:02d}.{lat_dms[2]:02d}N/{lon_dms[0]:03d}{lon_dms[1]:02d}.{lon_dms[2]:02d}E"
 
 
+def airport_record(icao_code: str) -> AirportRecord:
+    """The airport from airports-py, named by its ICAO code when it is unknown"""
+    found = get_airport_by_icao(icao_code)
+    return found[0] if found else {"airport": icao_code}
+
+
 class FMS:
     def __init__(
         self, apt: APT, paths: XPlanePaths = XPlanePaths(), places: Places | None = None
@@ -604,8 +610,8 @@ class FMS:
                 if key == "NUMENR":
                     in_waypoints = True
 
-        departure = get_airport_by_icao(fms["ADEP"])[0]
-        destination = get_airport_by_icao(fms["ADES"])[0]
+        departure = airport_record(fms["ADEP"])
+        destination = airport_record(fms["ADES"])
         fms["departure"] = departure["airport"]
         fms["destination"] = destination["airport"]
         fms["departure_board"] = self._board(fms["ADEP"], departure)
@@ -642,8 +648,7 @@ class FMS:
     async def local_plan(self, icao: str, runway: str | None) -> FMSPlan:
         """A flight from runway (RW27) at icao with no SID, route or
         destination, kept in memory only"""
-        found = get_airport_by_icao(icao)
-        airport = found[0] if found else {"airport": icao}
+        airport = airport_record(icao)
         plan = FMSPlan(
             file_path=LOCAL_PREFIX + icao,
             CYCLE="",
