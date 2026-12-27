@@ -44,11 +44,6 @@ ignore = [
     "E501", # line too long
 ]
 
-[tool.ruff.lint.per-file-ignores]
-"src/plan/log/store.py" = [
-    "S608", # queries are built from the module's own names, values are parameters
-]
-
 [tool.ruff.lint.isort]
 force-single-line = true
 known-first-party = ["plan"]

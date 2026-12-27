@@ -24,6 +24,7 @@ from sqlalchemy import exists
 from sqlalchemy import false
 from sqlalchemy import func
 from sqlalchemy import inspect
+from sqlalchemy import null
 from sqlalchemy import or_
 from sqlalchemy import select
 from sqlalchemy import true
@@ -72,21 +73,23 @@ class missed_count(FunctionElement):
 
 @compiles(missed_count, "sqlite")
 def _missed_sqlite(element: missed_count, compiler: SQLCompiler, **kwargs) -> str:
-    column = compiler.process(element.clauses, **kwargs)
-    return (
-        f"(SELECT COUNT(*) FROM json_each({column})"
-        " WHERE json_extract(value, '$.status') = 'missed')"
+    (checklist,) = element.clauses
+    item = func.json_each(checklist).table_valued("value")
+    query = (
+        select(func.count())
+        .select_from(item)
+        .where(func.json_extract(item.c.value, "$.status") == "missed")
+        .correlate_except(item)
     )
+    return compiler.process(query.scalar_subquery(), **kwargs)
 
 
 @compiles(missed_count, "mysql", "mariadb")
 def _missed_mariadb(element: missed_count, compiler: SQLCompiler, **kwargs) -> str:
-    column = compiler.process(element.clauses, **kwargs)
-    return (
-        f"(SELECT COUNT(*) FROM JSON_TABLE({column}, '$[*]'"
-        " COLUMNS (status VARCHAR(16) PATH '$.status')) items"
-        " WHERE items.status = 'missed')"
-    )
+    (checklist,) = element.clauses
+    # The paths of the missed items, NULL without any
+    paths = func.json_search(checklist, "all", "missed", null(), "$[*].status")
+    return compiler.process(func.coalesce(func.json_length(paths), 0), **kwargs)
 
 
 def _span(start: ColumnElement, end: ColumnElement) -> ColumnElement[float]:
