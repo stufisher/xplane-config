@@ -4,9 +4,18 @@ replay works out the runway frame."""
 
 import time
 from collections import deque
-from dataclasses import dataclass
+
+from sqlalchemy import ForeignKey
+from sqlalchemy import Index
+from sqlalchemy import and_
+from sqlalchemy.orm import Mapped
+from sqlalchemy.orm import foreign
+from sqlalchemy.orm import mapped_column
+from sqlalchemy.orm import relationship
 
 from ..approach import drefs as approach_drefs
+from ..core.database import TABLE_OPTIONS
+from ..core.database import Base
 from ..core.types import DrefLookup
 from ..core.units import M_TO_FT
 from ..core.units import MS_TO_KT
@@ -27,65 +36,125 @@ END_CONTACT_S = 90
 MAX_SAMPLES = 6000
 
 
-@dataclass
-class LandingSample:
+class LandingSample(Base):
     """One sample as the sim gives it; None for what it didn't send"""
 
-    # Seconds from the first sample
-    t: float
-    lat: float
-    lon: float
-    # Above mean sea level and above the ground, ft
-    alt_ft: float | None = None
-    agl_ft: float | None = None
-    # Degrees; heading and track true
-    pitch: float | None = None
-    bank: float | None = None
-    heading: float | None = None
-    track: float | None = None
-    ias_kt: float | None = None
-    gs_kt: float | None = None
-    vs_fpm: float | None = None
-    g: float | None = None
-    # Flap lever, 0 to 4 (FULL)
-    flap: float | None = None
-    # One spoiler panel per wing as ToLiss animates it, and the speedbrake
-    # lever, -0.5 armed
-    spoiler_l: float | None = None
-    spoiler_r: float | None = None
-    speedbrake_lever: float | None = None
-    # Thrust lever ratio, 0 MAX REV, then idle, CL, MCT at ToLiss's detents, 1 TOGA
-    thr1: float | None = None
-    thr2: float | None = None
-    ap: int | None = None
-    # Gear lever, 1 down; indicators 0 up, 1 in transit, 2 down and locked;
-    # doors non zero while open
-    gear_lever: int | None = None
-    gear_ind_n: int | None = None
-    gear_ind_l: int | None = None
-    gear_ind_r: int | None = None
-    door_n: float | None = None
-    door_l: float | None = None
-    door_r: float | None = None
-    # Strut compression, m: 1 the left main, 2 the right; 0, the nose, reads 0.
-    # Non zero while the wheel carries weight
-    strut0: float | None = None
-    strut1: float | None = None
-    strut2: float | None = None
-    # NAV1 deviations, dots; None without a glideslope received
-    gs_dev_dots: float | None = None
-    loc_dev_dots: float | None = None
+    __tablename__ = "landing_samples"
+    __table_args__ = (
+        Index("landing_samples_flight", "flight_id", "approach"),
+        TABLE_OPTIONS,
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False, repr=False)
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"), init=False, repr=False
+    )
+    approach: Mapped[int] = mapped_column(init=False, repr=False)
+    t: Mapped[float] = mapped_column(comment="Seconds from the first sample")
+    lat: Mapped[float]
+    lon: Mapped[float]
+    alt_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Above mean sea level"
+    )
+    agl_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Above the ground"
+    )
+    pitch: Mapped[float | None] = mapped_column(default=None)
+    bank: Mapped[float | None] = mapped_column(default=None)
+    heading: Mapped[float | None] = mapped_column(default=None, comment="Degrees true")
+    track: Mapped[float | None] = mapped_column(default=None, comment="Degrees true")
+    ias_kt: Mapped[float | None] = mapped_column(default=None)
+    gs_kt: Mapped[float | None] = mapped_column(default=None)
+    vs_fpm: Mapped[float | None] = mapped_column(default=None)
+    g: Mapped[float | None] = mapped_column(default=None)
+    flap: Mapped[float | None] = mapped_column(
+        default=None, comment="Flap lever, 0 to 4 (FULL)"
+    )
+    spoiler_l: Mapped[float | None] = mapped_column(
+        default=None, comment="One panel per wing as ToLiss animates it"
+    )
+    spoiler_r: Mapped[float | None] = mapped_column(
+        default=None, comment="One panel per wing as ToLiss animates it"
+    )
+    speedbrake_lever: Mapped[float | None] = mapped_column(
+        default=None, comment="-0.5 armed"
+    )
+    thr1: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Thrust lever ratio, 0 MAX REV, then idle, CL, MCT at ToLiss's detents, 1 TOGA",
+    )
+    thr2: Mapped[float | None] = mapped_column(default=None, comment="As thr1")
+    ap: Mapped[int | None] = mapped_column(default=None)
+    gear_lever: Mapped[int | None] = mapped_column(default=None, comment="1 down")
+    gear_ind_n: Mapped[int | None] = mapped_column(
+        default=None, comment="0 up, 1 in transit, 2 down and locked"
+    )
+    gear_ind_l: Mapped[int | None] = mapped_column(
+        default=None, comment="As gear_ind_n"
+    )
+    gear_ind_r: Mapped[int | None] = mapped_column(
+        default=None, comment="As gear_ind_n"
+    )
+    door_n: Mapped[float | None] = mapped_column(
+        default=None, comment="Non zero while open"
+    )
+    door_l: Mapped[float | None] = mapped_column(
+        default=None, comment="Non zero while open"
+    )
+    door_r: Mapped[float | None] = mapped_column(
+        default=None, comment="Non zero while open"
+    )
+    strut0: Mapped[float | None] = mapped_column(
+        default=None, comment="Nose strut compression, m; reads 0"
+    )
+    strut1: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Left main strut compression, m; non zero while the wheel carries weight",
+    )
+    strut2: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Right main strut compression, m; non zero while the wheel carries weight",
+    )
+    gs_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="NAV1 deviation; None without a glideslope received"
+    )
+    loc_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="NAV1 deviation; None without a glideslope received"
+    )
 
 
-@dataclass
-class LandingRecording:
-    samples: list[LandingSample]
+class LandingRecording(Base):
+    """A recorded landing approach"""
+
+    __tablename__ = "landing_replays"
+
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"),
+        primary_key=True,
+        init=False,
+        repr=False,
+    )
+    approach: Mapped[int] = mapped_column(
+        primary_key=True, init=False, comment="As Gate.approach"
+    )
+    samples: Mapped[list[LandingSample]] = relationship(
+        primaryjoin=lambda: and_(
+            LandingRecording.flight_id == foreign(LandingSample.flight_id),
+            LandingRecording.approach == foreign(LandingSample.approach),
+        ),
+        order_by=LandingSample.id,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+        repr=False,
+    )
     # Monotonic time of first contact, to match it with the touchdown logged
     contact_at: float | None = None
-    # ToLiss's thrust lever detents on the lever ratio
-    thr_idle: float | None = None
-    thr_cl: float | None = None
-    thr_mct: float | None = None
+    thr_idle: Mapped[float | None] = mapped_column(
+        default=None, comment="ToLiss's detent on the lever ratio"
+    )
+    thr_cl: Mapped[float | None] = mapped_column(default=None, comment="As thr_idle")
+    thr_mct: Mapped[float | None] = mapped_column(default=None, comment="As thr_idle")
 
 
 def _round(value: float | None, digits: int) -> float | None:

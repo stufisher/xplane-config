@@ -470,7 +470,8 @@ def build(spec):
         wind_head_kt=wind_kt * math.cos(rel),
         wind_cross_kt=wind_kt * math.sin(rel),
     )
-    return flight, touchdown, track
+    flight.touchdown, flight.track = touchdown, track
+    return flight
 
 
 def _metar(icao, day, z, wind_dir, wind_kt, rng):
@@ -573,15 +574,13 @@ def main(db=None, specs=SPECS):
     """db defaults to the app's own flights.sqlite"""
     store = FlightStore(db)
     for spec in specs:
-        flight, touchdown, track = build(spec)
+        flight = build(spec)
         store.save(flight)
-        store.save_touchdown(flight.id, touchdown)
-        store.add_points(flight.id, track)
         print(
-            f"{flight.id} {flight.date} {flight.dep}-{flight.arr} {len(track)} pts "
+            f"{flight.id} {flight.date} {flight.dep}-{flight.arr} {len(flight.track)} pts "
             f"block {(flight.in_z - flight.out_z) / 60:.0f} min, FL{flight.cruise_fl}, "
             f"max {flight.max_alt_ft:.0f} ft, trip {flight.trip_used_kg:.0f}/{flight.trip_planned_kg:.0f} kg, "
-            f"score {touchdown.score}"
+            f"score {flight.touchdown.score}"
         )
 
 

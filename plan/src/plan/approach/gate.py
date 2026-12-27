@@ -7,6 +7,12 @@ and FSF ALAR Briefing Note 7.1 for the gates and landing configuration.
 
 from dataclasses import dataclass
 
+from sqlalchemy import ForeignKey
+from sqlalchemy.orm import Mapped
+from sqlalchemy.orm import mapped_column
+
+from ..core.database import Base
+
 # Gate heights above airport elevation, ft: IMC, then VMC
 GATES_FT = (1000, 500)
 # Speed band around VAPP, kt
@@ -21,35 +27,50 @@ MAX_LOC_DOTS = 0.25
 FLAP_NAMES = {0: "0", 1: "1", 2: "2", 3: "3", 4: "FULL"}
 
 
-@dataclass
-class Gate:
-    """The aircraft as it passed a gate; None for what the sim didn't send.
-    gs_dev_dots and loc_dev_dots are None off an ILS"""
+class Gate(Base):
+    """The aircraft as it passed a gate; None for what the sim didn't send"""
 
-    # 1, then 2 after a go-around, ...
-    approach: int
-    gate_ft: int
-    # Sim zulu seconds of the day
-    z: float | None = None
-    airport: str | None = None
-    runway: str | None = None
-    # Planned landing config, 3 or FULL
-    landing_conf: str | None = None
-    # Above airport elevation, as measured at the sample
-    height_ft: float | None = None
-    agl_ft: float | None = None
-    ias_kt: float | None = None
-    vapp_kt: float | None = None
-    vls_kt: float | None = None
-    vs_fpm: float | None = None
-    flap_lever: float | None = None
-    gear_down: bool | None = None
-    gear_lever_down: bool | None = None
-    bank_deg: float | None = None
-    gs_dev_dots: float | None = None
-    loc_dev_dots: float | None = None
-    # Worked out once when recorded
-    stable: bool | None = None
+    __tablename__ = "approach_gates"
+
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"),
+        primary_key=True,
+        init=False,
+        repr=False,
+    )
+    approach: Mapped[int] = mapped_column(
+        primary_key=True, comment="1, then 2 after a go-around, ..."
+    )
+    gate_ft: Mapped[int] = mapped_column(primary_key=True)
+    z: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim zulu seconds of the day"
+    )
+    airport: Mapped[str | None] = mapped_column(default=None)
+    runway: Mapped[str | None] = mapped_column(default=None)
+    landing_conf: Mapped[str | None] = mapped_column(
+        default=None, comment="Planned landing config, 3 or FULL"
+    )
+    height_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Above airport elevation, as measured at the sample"
+    )
+    agl_ft: Mapped[float | None] = mapped_column(default=None)
+    ias_kt: Mapped[float | None] = mapped_column(default=None)
+    vapp_kt: Mapped[float | None] = mapped_column(default=None)
+    vls_kt: Mapped[float | None] = mapped_column(default=None)
+    vs_fpm: Mapped[float | None] = mapped_column(default=None)
+    flap_lever: Mapped[float | None] = mapped_column(default=None)
+    gear_down: Mapped[bool | None] = mapped_column(default=None)
+    gear_lever_down: Mapped[bool | None] = mapped_column(default=None)
+    bank_deg: Mapped[float | None] = mapped_column(default=None)
+    gs_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="None off an ILS"
+    )
+    loc_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="None off an ILS"
+    )
+    stable: Mapped[bool | None] = mapped_column(
+        default=None, comment="Worked out once when recorded"
+    )
 
 
 @dataclass(frozen=True)

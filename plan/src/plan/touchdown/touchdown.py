@@ -7,11 +7,18 @@ touchdown point and centreline parts and the reweighting are my own."""
 import math
 import time
 from collections import deque
-from dataclasses import dataclass
 from typing import Callable
+
+from sqlalchemy import Connection
+from sqlalchemy import ForeignKey
+from sqlalchemy import event
+from sqlalchemy.orm import Mapped
+from sqlalchemy.orm import Mapper
+from sqlalchemy.orm import mapped_column
 
 from ..core.apt import Runway
 from ..core.apt import opposite_end
+from ..core.database import Base
 from ..core.units import M_TO_FT
 from ..core.units import MS_TO_KT
 
@@ -78,43 +85,72 @@ HARD_FPM = 600
 HARD_G = 2.6
 
 
-@dataclass
-class Touchdown:
-    # Descent rate at first contact, fpm, positive down
-    vs_fpm: float
-    # Peak normal load after contact
-    g: float
-    # Times back in the air before settling
-    bounces: int
-    lat: float
-    lon: float
-    # Filled by locate(): runway end name (27L), distance past its threshold
-    # and off the centreline (positive right), ft
-    icao: str | None = None
-    runway: str | None = None
-    past_threshold_ft: float | None = None
-    off_centre_ft: float | None = None
-    # Seconds from FLOAT_AGL_M to touchdown
-    float_s: float = 0.0
-    # Pitch rate at touchdown, deg/s and rad/s, for the flare
-    flare_q: float = 0.0
-    flare_qrad: float = 0.0
-    # Pitch rate when all wheels came down, deg/s
-    nose_rate: float = 0.0
-    pitch: float | None = None
-    bank: float | None = None
-    groundspeed_kt: float | None = None
-    # Filled after locate(): Vapp for the runway and its METAR headwind, kt
-    vapp: float | None = None
-    headwind: float | None = None
-    # Heading less ground track at contact, deg, positive nose right
-    crab: float | None = None
-    # Sim wind at contact, from deg true and kt, and its components along and
-    # across the track, kt, crosswind positive from the right
-    wind_dir: float | None = None
-    wind_kt: float | None = None
-    wind_head_kt: float | None = None
-    wind_cross_kt: float | None = None
+class Touchdown(Base):
+    __tablename__ = "touchdowns"
+
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"),
+        primary_key=True,
+        init=False,
+        repr=False,
+    )
+    vs_fpm: Mapped[float] = mapped_column(
+        comment="Descent rate at first contact, fpm, positive down"
+    )
+    g: Mapped[float] = mapped_column(comment="Peak normal load after contact")
+    bounces: Mapped[int] = mapped_column(
+        comment="Times back in the air before settling"
+    )
+    lat: Mapped[float]
+    lon: Mapped[float]
+    # Filled by locate()
+    icao: Mapped[str | None] = mapped_column(default=None)
+    runway: Mapped[str | None] = mapped_column(
+        default=None, comment="Runway end name, 27L"
+    )
+    past_threshold_ft: Mapped[float | None] = mapped_column(default=None)
+    off_centre_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Positive right of the centreline"
+    )
+    float_s: Mapped[float] = mapped_column(
+        default=0.0, comment="Seconds from FLOAT_AGL_M to touchdown"
+    )
+    flare_q: Mapped[float] = mapped_column(
+        default=0.0, comment="Pitch rate at touchdown, deg/s"
+    )
+    flare_qrad: Mapped[float] = mapped_column(
+        default=0.0, comment="Pitch rate at touchdown, rad/s"
+    )
+    nose_rate: Mapped[float] = mapped_column(
+        default=0.0, comment="Pitch rate when all wheels came down, deg/s"
+    )
+    pitch: Mapped[float | None] = mapped_column(default=None)
+    bank: Mapped[float | None] = mapped_column(default=None)
+    groundspeed_kt: Mapped[float | None] = mapped_column(default=None)
+    # Filled after locate()
+    vapp: Mapped[float | None] = mapped_column(
+        default=None, comment="VAPP for the runway, kt"
+    )
+    headwind: Mapped[float | None] = mapped_column(
+        default=None, comment="Headwind on the runway from its METAR, kt"
+    )
+    crab: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Heading less ground track at contact, deg, positive nose right",
+    )
+    wind_dir: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim wind at contact, from deg true"
+    )
+    wind_kt: Mapped[float | None] = mapped_column(default=None)
+    wind_head_kt: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim wind along the track"
+    )
+    wind_cross_kt: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim wind across the track, positive from the right"
+    )
+    saved_score: Mapped[int | None] = mapped_column(
+        "score", init=False, repr=False, default=None, comment="score when it was saved"
+    )
 
     @property
     def flare(self) -> tuple[str, int]:
@@ -285,6 +321,11 @@ class Touchdown:
                 f"{self.icao} RW{self.runway} {self.point_text}, {self.centre_text}"
             )
         return " · ".join(parts)
+
+
+@event.listens_for(Touchdown, "before_insert")
+def _save_score(_mapper: Mapper, _connection: Connection, touchdown: Touchdown):
+    touchdown.saved_score = touchdown.score
 
 
 def compare(previous: "Touchdown", current: "Touchdown") -> dict[str, tuple[int, int]]:

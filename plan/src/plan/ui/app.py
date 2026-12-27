@@ -307,7 +307,8 @@ class UI:
     def open_replay(self, flight_id: int | None, at: float | None = None):
         """The flight's landing replay in a full-window popup, at a time in
         the replay when given"""
-        if flight_id is None or not self._flight_log.store.has_landing(flight_id):
+        flight = flight_id and self._flight_log.store.flight(flight_id)
+        if not flight or not flight.has_replay:
             ui.notify("The replay is saved once the rollout ends")
             return
         # Made on the page, not in the popup it's opened from: the touchdown

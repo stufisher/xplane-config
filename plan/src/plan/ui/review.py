@@ -241,7 +241,7 @@ def register(review: Review):
     ):
         """A flight, on the tab in the URL, which follows the tab picked;
         its earlier and later flights are those of the log's filter"""
-        flight = review.store.flight(flight_id)
+        flight = review.store.flight(flight_id, load_tracks=True)
         if flight is None:
             return HTMLResponse("No such flight", status_code=404)
         find = _parse_find(review, route, q, replay, unstable, missed, landing)
@@ -282,11 +282,10 @@ def register(review: Review):
     @ui.page("/flight/{flight_id}/replay")
     def replay_page(flight_id: int, at: float | None = None):
         """The replay framed in a page with a way back to its flight"""
-        if review.store.flight(flight_id) is None or not review.store.has_landing(
-            flight_id
-        ):
+        flight = review.store.flight(flight_id)
+        if flight is None or not flight.has_replay:
             return HTMLResponse("No landing replay for this flight", status_code=404)
-        label = review.replays.label(flight_id)
+        label = review.replays.label(flight)
         _page_setup(f"Replay {label}", "log")
         _fill_window()
         with ui.row().classes("w-full items-center no-wrap gap-2 px-2 py-1"):

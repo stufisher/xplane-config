@@ -20,11 +20,11 @@ PATHS = XPlanePaths(root=ROOT)
 def main(db=None):
     """db defaults to the app's own flights.sqlite"""
     store = FlightStore(db)
-    ids = [r[0] for r in store._db.execute("SELECT id FROM flights ORDER BY id")]
-    for flight_id in ids:
-        flight = store.flight(flight_id)
-        if store.has_landing(flight_id):
+    for listed in reversed(store.flights()):
+        if listed.has_replay:
             continue
+        flight_id = listed.id
+        flight = store.flight(flight_id, load_replays=True)
         icao = flight.diverted_to or flight.arr
         if not icao or not flight.arr_runway:
             print(f"{flight_id}: no arrival runway, skipped")
@@ -43,7 +43,9 @@ def main(db=None):
             print(f"{flight_id}: {icao} {flight.arr_runway} not in apt.dat, skipped")
             continue
         recording = recording_on(end, other, end.elevation)
-        store.save_landing(flight_id, 1, recording)
+        recording.approach = 1
+        flight.replays.append(recording)
+        store.save(flight)
         print(
             f"{flight_id} {flight.dep}-{icao} RW{end.name}: {len(recording.samples)} samples"
         )
