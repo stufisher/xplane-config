@@ -1,0 +1,38 @@
+name: docker
+
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+    # Tags build whatever changed
+    paths: ["plan/**", ".github/workflows/docker.yml"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        env:
+          # main or the tag
+          REF: ${{ github.ref_name }}
+        run: docker build --build-arg REF="$REF" -t plan plan
+
+      - name: Check it starts
+        run: |
+          docker run --rm plan --help
+          docker run --rm -e REVIEW=1 plan --help
+
+      - name: Push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/stufisher/plan:${{ github.ref_name }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag plan "$IMAGE"
+          docker push "$IMAGE"
