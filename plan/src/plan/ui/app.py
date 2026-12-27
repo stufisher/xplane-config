@@ -36,6 +36,7 @@ from ..fuel.panel import FuelPanel
 from ..landing.dialog import LandingDialog
 from ..log.dialog import FlightLogDialog
 from ..log.recorder import FlightRecorder
+from ..log.store import create_tables
 from ..map.metar_dots import DOTS_ROUTE
 from ..map.metar_dots import MetarDots
 from ..map.metar_dots import metar_reports
@@ -762,7 +763,15 @@ def main(reload: bool = False, show: bool = True):
         default=8080,
         help="Port --review listens on (default: 8080)",
     )
+    parser.add_argument(
+        "--create",
+        action="store_true",
+        help="Create the flight log's missing tables and exit",
+    )
     args = parser.parse_args()
+    if args.create:
+        create_tables()
+        return
     if args.review:
         sim_options = [
             option

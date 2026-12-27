@@ -111,6 +111,9 @@ pip install -e .
 plan-ui --xplane-dir "~/X-Plane 12" [--window-size WxH] [--host 127.0.0.1] [--rest-port 8086] [--rest] [--offline]
 ```
 
+`plan-ui --create` creates the flight log's missing tables and exits. The app also
+does this when it starts, with a warning.
+
 `--offline` mocks the sim with the aircraft at the departure gate. Set
 `PLAN_OFFLINE_AT=descent` to put it in the air 40 NM before the arrival instead.
 

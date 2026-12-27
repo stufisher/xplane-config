@@ -1,5 +1,6 @@
 """Flights recorded by the flight log, kept in SQLite beside NiceGUI's storage"""
 
+import logging
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,7 @@ from sqlalchemy import or_
 from sqlalchemy import select
 from sqlalchemy import true
 from sqlalchemy import union
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import aliased
@@ -53,6 +55,8 @@ from ..touchdown.replay import LandingRecording
 from ..touchdown.touchdown import FAIR_SHARE
 from ..touchdown.touchdown import GOOD_SHARE
 from ..touchdown.touchdown import Touchdown
+
+logger = logging.getLogger(__name__)
 
 DB_FILE = "flights.sqlite"
 DAY_S = 86400
@@ -538,7 +542,9 @@ def _foreign_keys_on(connection: sqlite3.Connection, _record: ConnectionPoolEntr
     connection.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY, True)
 
 
-def _engine(path: str | Path, read_only: bool = False) -> Engine:
+def _engine(path: str | Path | None, mode: str) -> Engine:
+    """mode as SQLite's: ro, rw, or rwc to create the file; path defaults to
+    the app's own log"""
     if str(path) == ":memory:":
         # The database is its connection, so every thread shares the one
         engine = create_engine(
@@ -546,18 +552,33 @@ def _engine(path: str | Path, read_only: bool = False) -> Engine:
             poolclass=StaticPool,
             connect_args={"check_same_thread": False},
         )
-    elif read_only:
+    else:
         engine = create_engine(
             URL.create(
                 "sqlite",
-                database=Path(path).resolve().as_uri(),
-                query={"mode": "ro", "uri": "true"},
+                database=Path(path or DATA_DIR / DB_FILE).resolve().as_uri(),
+                query={"mode": mode, "uri": "true"},
             )
         )
-    else:
-        engine = create_engine(URL.create("sqlite", database=str(path)))
     event.listen(engine, "connect", _foreign_keys_on)
     return engine
+
+
+def create_tables(path: str | Path | None = None):
+    """Creates the tables the database lacks, leaving the others as they are"""
+    if path is None:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+    engine = _engine(path, "rwc")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+
+
+def _missing_tables(engine: Engine) -> set[str]:
+    try:
+        return Base.metadata.tables.keys() - set(inspect(engine).get_table_names())
+    except OperationalError:
+        # No database to open
+        return set(Base.metadata.tables)
 
 
 class FlightStore:
@@ -565,15 +586,12 @@ class FlightStore:
     for the track and replays, which raise unless asked for"""
 
     def __init__(self, path: str | Path | None = None, read_only: bool = False):
-        if path is None:
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
-            path = DATA_DIR / DB_FILE
-        engine = _engine(path)
-        # The tables are created before any read-only use
-        Base.metadata.create_all(engine)
-        if read_only:
-            engine.dispose()
-            engine = _engine(path, read_only=True)
+        engine = _engine(path, "ro" if read_only else "rw")
+        if str(path) == ":memory:":
+            Base.metadata.create_all(engine)
+        elif missing := _missing_tables(engine):
+            logger.warning(f"Flight log: creating missing {', '.join(sorted(missing))}")
+            create_tables(path)
         # Objects stay readable once their session is closed
         self._session = sessionmaker(engine, expire_on_commit=False)
 
