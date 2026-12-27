@@ -17,8 +17,6 @@ from sqlalchemy.orm.interfaces import ORMOption
 from .database import mariadb_url
 from .database import open_mariadb
 from .database import open_sqlite
-from .flight import Flight
-from .flight import fix_off_block
 from .queries import LIST_ORDER
 from .queries import Landing
 from .queries import ListFilter
@@ -26,7 +24,9 @@ from .queries import LogTotals
 from .queries import RouteFlown
 from .queries import filter_conditions
 from .queries import totals_query
-from .touchdown import Touchdown
+from .tables.flight import Flight
+from .tables.flight import fix_off_block
+from .tables.touchdown import Touchdown
 
 
 class FlightStore:

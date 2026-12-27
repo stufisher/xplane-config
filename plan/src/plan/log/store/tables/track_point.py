@@ -3,8 +3,8 @@ from sqlalchemy import Index
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
 
-from .base import TABLE_OPTIONS
-from .base import Base
+from ..base import TABLE_OPTIONS
+from ..base import Base
 
 
 class TrackPoint(Base):

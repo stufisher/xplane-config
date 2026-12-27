@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 
 from ...core.paths import DATA_DIR
 from .base import Base
-from .flight import Flight
+from .tables.flight import Flight
 
 logger = logging.getLogger(__name__)
 

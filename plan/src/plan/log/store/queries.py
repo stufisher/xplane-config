@@ -18,9 +18,9 @@ from sqlalchemy import union
 
 from ...touchdown.grades import FAIR_SHARE
 from ...touchdown.grades import GOOD_SHARE
-from .flight import Flight
-from .gate import Gate
-from .touchdown import Touchdown
+from .tables.flight import Flight
+from .tables.gate import Gate
+from .tables.touchdown import Touchdown
 
 
 @dataclass

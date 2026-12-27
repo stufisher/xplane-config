@@ -5,7 +5,7 @@ from sqlalchemy.orm import foreign
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 
-from .base import Base
+from ..base import Base
 from .landing_sample import LandingSample
 
 

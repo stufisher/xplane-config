@@ -9,14 +9,14 @@ from sqlalchemy.orm import column_property
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 
-from ...checklist.model import AuditItem
-from .base import TABLE_OPTIONS
-from .base import Base
-from .expressions import DAY_S
-from .expressions import LATE_OFF_BLOCK_S
-from .expressions import at_off_block
-from .expressions import missed_count
-from .expressions import span
+from ....checklist.model import AuditItem
+from ..base import TABLE_OPTIONS
+from ..base import Base
+from ..expressions import DAY_S
+from ..expressions import LATE_OFF_BLOCK_S
+from ..expressions import at_off_block
+from ..expressions import missed_count
+from ..expressions import span
 from .gate import Gate
 from .landing_recording import LandingRecording
 from .touchdown import Touchdown
