@@ -41,6 +41,7 @@ from ..touchdown.replays import Replays
 from ..touchdown.replays import replay_frame
 from .style import ECAM_CYAN
 from .style import PRIMARY_COLOUR
+from .update import Updater
 
 # The header's sections: (label, icon, URL)
 SECTIONS = {
@@ -53,6 +54,9 @@ SECTIONS = {
 HEADER_PX = 48
 # The weather map starts on Europe
 WEATHER_CENTRE, WEATHER_ZOOM = (50, 10), 5
+
+# Shared by every browser's update button
+_updater = Updater()
 
 
 class Review:
@@ -112,6 +116,7 @@ def _page_setup(title: str, section: str):
                 ui.button(label, icon=icon).props(
                     f'flat no-caps href="{url}" color={"secondary" if key == section else "grey-5"}'
                 ).classes("review-section-current" if key == section else "")
+            _updater.build().props("dense").classes("review-update ml-auto")
 
 
 def _query(find: ListFilter | None, **more: str | None) -> str:
@@ -403,5 +408,6 @@ def register(review: Review):
 def run(paths: XPlanePaths, host: str, port: int):
     download_missing()
     register(Review(paths))
+    _updater.check()
     # No root: a URL with no page gets a 404
     ui.run(host=host, port=port, reload=False, show=False, title="Flight log")

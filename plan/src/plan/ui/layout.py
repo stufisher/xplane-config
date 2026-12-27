@@ -131,6 +131,7 @@ def plan_bar(app: "UI", open_help: Callable[[], ui.dialog]):
             planner_button.tooltip("Plans table and new plans")
             help_button = ui.button(icon="help_outline", on_click=open_help)
             help_button.tooltip("Flying a 3° approach")
+            app.updater.build()
     return plan_select, spinner
 
 

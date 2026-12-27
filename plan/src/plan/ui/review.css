@@ -40,7 +40,7 @@
     .review-header-sections > .q-btn:first-child {
         margin-left: -8px;
     }
-    .review-header-sections .q-icon {
+    .review-header-sections > .q-btn:not(.review-update) .q-icon {
         display: none;
     }
     .responsive .nicegui-row.no-wrap.items-stretch {
