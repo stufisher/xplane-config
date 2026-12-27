@@ -5,7 +5,6 @@ import time
 from typing import Callable
 from typing import Iterable
 
-from ..approach.gate import Gate
 from ..approach.gate import stable
 from ..approach.monitor import ApproachMonitor
 from ..checklist import phase
@@ -29,12 +28,14 @@ from ..fuel import drefs as fuel_drefs
 from ..fuel.model import FuelPlan
 from ..planner.generate import Generator
 from ..takeoff.airframe import a20n
-from ..touchdown.replay import LandingRecording
+from ..touchdown.scoring import score
 from ..touchdown.synthetic import recording_on
-from ..touchdown.touchdown import Touchdown
 from .store import DAY_S
 from .store import Flight
 from .store import FlightStore
+from .store import Gate
+from .store import LandingRecording
+from .store import Touchdown
 from .store import TrackPoint
 from .store import fix_off_block
 
@@ -641,6 +642,7 @@ def _offline_flight(
     **more,
 ) -> Flight:
     off_z = out_z + 12 * 60
+    touchdown.score = score(touchdown)
     return Flight(
         date=date,
         dep=dep,

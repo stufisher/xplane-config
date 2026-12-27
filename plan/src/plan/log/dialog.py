@@ -16,17 +16,16 @@ from nicegui import events
 from nicegui import run
 from nicegui import ui
 
-from ..approach.gate import Gate
 from ..approach.view import approach_part
 from ..approach.view import gates_html
 from ..briefing.weather import metar_summary
 from ..checklist.model import AuditItem
 from ..core.types import Board
 from ..map.route_map import RouteMap
+from ..touchdown import scoring
+from ..touchdown.grades import share_grade
 from ..touchdown.review import LandingsReview
 from ..touchdown.score import landing_detail_html
-from ..touchdown.touchdown import Touchdown
-from ..touchdown.touchdown import share_grade
 from ..ui.style import BETTER_COLOUR
 from ..ui.style import ECAM_CYAN
 from ..ui.style import NOTE_COLOUR
@@ -38,8 +37,10 @@ from .recorder import MANUAL_APPROACH_FT
 from .store import DAY_S
 from .store import Flight
 from .store import FlightStore
+from .store import Gate
 from .store import Landing
 from .store import ListFilter
+from .store import Touchdown
 from .store import TrackPoint
 
 # (icao, runway 27L) -> its heading, as Generator.runway_heading gives it
@@ -138,10 +139,10 @@ def _list_row(
                         "Stable" if flight.stable else "Unstable",
                         PART_COLOURS["good" if flight.stable else "fair"],
                     )
-                if touchdown and touchdown.saved_score is not None:
+                if touchdown and touchdown.score is not None:
                     _chip(
-                        f"{touchdown.saved_score}/100",
-                        PART_COLOURS.get(share_grade(touchdown.saved_score, 100)),
+                        f"{touchdown.score}/100",
+                        PART_COLOURS.get(share_grade(touchdown.score, 100)),
                     )
                 if replay:
                     # Opens the replay without opening the flight
@@ -1325,7 +1326,7 @@ def _tiles(
             "Landing",
             f"{touchdown.score}/100",
             f"{touchdown.vs_fpm:.0f} fpm · {touchdown.g:.2f} g",
-            PART_COLOURS.get(touchdown.score_grade),
+            PART_COLOURS.get(scoring.score_grade(touchdown)),
             tab=takeoff_landing,
         )
     else:
@@ -1674,30 +1675,32 @@ def _takeoff_and_landing(
                     ("Landing weight", _t(flight.landing_weight_kg)),
                     (
                         "Touchdown",
-                        touchdown.point_text
+                        scoring.point_text(touchdown)
                         if touchdown and touchdown.runway
                         else None,
                     ),
                     (
                         "Centreline",
-                        touchdown.centre_text
+                        scoring.centre_text(touchdown)
                         if touchdown and touchdown.runway
                         else None,
                     ),
                     (
                         "Crab",
-                        touchdown.crab_text
+                        scoring.crab_text(touchdown)
                         if touchdown and touchdown.crab is not None
                         else None,
                     ),
-                    ("Wind", touchdown.wind_text if touchdown else None),
+                    ("Wind", scoring.wind_text(touchdown) if touchdown else None),
                 ]
             )
             if touchdown:
                 with ui.row().classes("items-baseline gap-2"):
                     ui.label("Score").classes("text-grey-6")
-                    ui.label(f"{touchdown.score}/100 {touchdown.rating}").style(
-                        f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
+                    ui.label(
+                        f"{touchdown.score}/100 {scoring.rating(touchdown)}"
+                    ).style(
+                        f"color: {PART_COLOURS.get(scoring.score_grade(touchdown), 'inherit')}"
                     )
                     ui.button(
                         "Breakdown",

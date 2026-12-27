@@ -1,14 +1,15 @@
 from html import escape
 
-from ..approach.gate import Gate
 from ..approach.view import approach_detail_html
 from ..approach.view import approach_part
+from ..log.store import Gate
+from ..log.store import Touchdown
 from ..ui.style import BETTER_COLOUR
 from ..ui.style import WORSE_COLOUR
 from ..ui.style import coloured
-from .touchdown import Touchdown
-from .touchdown import compare
-from .touchdown import share_grade
+from . import scoring
+from .grades import share_grade
+from .scoring import compare
 
 
 def _change_arrow(change: tuple[int, int] | None) -> str:
@@ -30,7 +31,11 @@ def landing_detail_html(
     green when better and red when worse; then groundspeed against Vapp,
     and the approach gates, which aren't scored"""
     changes = compare(previous, touchdown) if previous else {}
-    before = {name: points for name, points, _ in previous.parts} if previous else {}
+    before = (
+        {name: points for name, points, _ in scoring.parts(previous)}
+        if previous
+        else {}
+    )
     measured = {
         "Float": lambda t: round(t.float_s, 1),
         "Flare": lambda t: round(abs(t.flare_q), 1),
@@ -47,17 +52,19 @@ def landing_detail_html(
         "Touchdown rate": f"{touchdown.vs_fpm:.0f} fpm",
         "Peak G": f"{touchdown.g:.2f} g",
         "Float": f"{touchdown.float_s:.1f} s",
-        "Flare": f"{touchdown.flare[0]} ({touchdown.flare_q:+.1f}°/s)",
+        "Flare": f"{scoring.flare(touchdown)[0]} ({touchdown.flare_q:+.1f}°/s)",
         "Nose lowering": f"{abs(touchdown.nose_rate):.1f}°/s",
     }
     if touchdown.runway:
-        values["Touchdown point"] = f"RW{touchdown.runway} {touchdown.point_text}"
-        values["Centreline"] = touchdown.centre_text
+        values["Touchdown point"] = (
+            f"RW{touchdown.runway} {scoring.point_text(touchdown)}"
+        )
+        values["Centreline"] = scoring.centre_text(touchdown)
     if touchdown.crab is not None:
-        values["Crab"] = touchdown.crab_text
+        values["Crab"] = scoring.crab_text(touchdown)
     cell = 'style="padding: 2px 8px"'
     rows = []
-    for name, points, out_of in touchdown.parts:
+    for name, points, out_of in scoring.parts(touchdown):
         if name in keys:
             change = changes.get(keys[name])
         elif previous:
@@ -88,7 +95,7 @@ def landing_detail_html(
     score_change = changes.get("score")
     head = (
         f'<div style="font-size: 1.6em; font-weight: bold">'
-        f"{coloured(f'{touchdown.score}/100 {touchdown.rating}', touchdown.score_grade)}"
+        f"{coloured(f'{touchdown.score}/100 {scoring.rating(touchdown)}', scoring.score_grade(touchdown))}"
         f"{_change_arrow(score_change)}</div>"
     )
     extras = []
@@ -97,9 +104,9 @@ def landing_detail_html(
     if touchdown.bank is not None:
         extras.append(f"Bank {touchdown.bank:+.1f}°")
     if touchdown.bounces:
-        extras.append(touchdown.bounces_text)
-    if touchdown.wind_text:
-        extras.append(f"Wind {touchdown.wind_text}")
+        extras.append(scoring.bounces_text(touchdown))
+    if scoring.wind_text(touchdown):
+        extras.append(f"Wind {scoring.wind_text(touchdown)}")
     return (
         f"{head}<table>{''.join(rows)}</table>"
         f"<div>At touchdown: {' · '.join(extras)}</div>"
@@ -121,17 +128,22 @@ def landing_html(
         return _change_arrow(changes.get(key))
 
     parts = [
-        coloured(f"<b>{touchdown.score}/100</b>", touchdown.score_grade)
+        coloured(f"<b>{touchdown.score}/100</b>", scoring.score_grade(touchdown))
         + arrow("score"),
-        coloured(f"{touchdown.vs_fpm:.0f} fpm {touchdown.grade}", touchdown.vs_grade)
+        coloured(
+            f"{touchdown.vs_fpm:.0f} fpm {scoring.grade(touchdown)}",
+            scoring.vs_grade(touchdown),
+        )
         + arrow("vs"),
-        coloured(f"{touchdown.g:.2f} g", touchdown.g_grade) + arrow("g"),
+        coloured(f"{touchdown.g:.2f} g", scoring.g_grade(touchdown)) + arrow("g"),
     ]
     if touchdown.bounces:
-        parts.append(touchdown.bounces_text)
+        parts.append(scoring.bounces_text(touchdown))
     if touchdown.runway:
-        point = coloured(touchdown.point_text, touchdown.point_grade)
-        centre = coloured(touchdown.centre_text, touchdown.centre_grade)
+        point = coloured(scoring.point_text(touchdown), scoring.point_grade(touchdown))
+        centre = coloured(
+            scoring.centre_text(touchdown), scoring.centre_grade(touchdown)
+        )
         parts.append(
             f"{escape(touchdown.icao)} RW{escape(touchdown.runway)} {point}{arrow('point')}, "
             f"{centre}{arrow('centre')}"

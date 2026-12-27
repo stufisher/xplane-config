@@ -3,16 +3,17 @@ from typing import Callable
 
 from nicegui import ui
 
-from ..approach.gate import Gate
 from ..approach.view import approach_live_html
 from ..core.plan import Plan
 from ..core.types import MetarLookup
+from ..log.store import Gate
+from ..log.store import Touchdown
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
+from . import scoring
 from .score import landing_detail_html
 from .score import landing_html
-from .touchdown import Touchdown
 from .touchdown import locate
 
 logger = logging.getLogger(__name__)
@@ -111,10 +112,11 @@ class LandingScore:
             if planned:
                 touchdown.vapp = planned.speeds.vapp
                 touchdown.headwind = planned.speeds.headwind
+        touchdown.score = scoring.score(touchdown)
         self.previous, self.last = self.last, touchdown
         self.last_gates, self._gates = self._gates, []
         self._showing_approach = False
-        logger.info(f"Landing: {touchdown.text()}")
+        logger.info(f"Landing: {scoring.text(touchdown)}")
         self._line.set_content(landing_html(touchdown, self.previous, self.last_gates))
         self._row.set_visibility(True)
         self.show(close_after=LANDING_POPUP_S)

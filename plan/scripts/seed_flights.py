@@ -18,8 +18,9 @@ from plan.core.fms import parse_procedure
 from plan.core.xplane import XPlanePaths
 from plan.log.store import Flight
 from plan.log.store import FlightStore
+from plan.log.store import Touchdown
 from plan.log.store import TrackPoint
-from plan.touchdown.touchdown import Touchdown
+from plan.touchdown.scoring import score
 
 ROOT = os.environ.get("XPLANE_ROOT", "/workspace/plans/data/X-Plane 12")
 PATHS = XPlanePaths(root=ROOT)
@@ -470,6 +471,7 @@ def build(spec):
         wind_head_kt=wind_kt * math.cos(rel),
         wind_cross_kt=wind_kt * math.sin(rel),
     )
+    touchdown.score = score(touchdown)
     flight.touchdown, flight.track = touchdown, track
     return flight
 

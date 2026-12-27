@@ -40,6 +40,8 @@ from ..log.dialog import FlightLogDialog
 from ..log.recorder import FlightRecorder
 from ..log.store import DB_FILE
 from ..log.store import FlightLogError
+from ..log.store import LandingRecording
+from ..log.store import Touchdown
 from ..log.store import copy_log
 from ..log.store import create_tables
 from ..map.metar_dots import DOTS_ROUTE
@@ -67,10 +69,8 @@ from ..route.tracker import DivertTracker
 from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
 from ..touchdown.popup import LandingScore
-from ..touchdown.replay import LandingRecording
 from ..touchdown.replays import Replays
 from ..touchdown.replays import replay_frame
-from ..touchdown.touchdown import Touchdown
 from .layout import Controls
 from .layout import build_page
 from .review import run as run_review

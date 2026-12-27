@@ -11,6 +11,7 @@ from ..log.store import FlightStore
 from ..log.store import ListFilter
 from ..planner.generate import Generator
 from ..ui.style import PART_COLOURS
+from . import scoring
 from .replay_view import ReplayData
 from .replay_view import render_page
 from .replay_view import replay_data
@@ -147,7 +148,7 @@ class Replays:
         if touchdown:
             data["score"] = {
                 "value": touchdown.score,
-                "rating": touchdown.rating,
-                "colour": PART_COLOURS[touchdown.score_grade],
+                "rating": scoring.rating(touchdown),
+                "colour": PART_COLOURS[scoring.score_grade(touchdown)],
             }
         return data

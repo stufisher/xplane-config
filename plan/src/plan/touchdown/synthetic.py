@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING
 from ..core.apt import Runway
 from ..core.units import FT_TO_M
 from ..core.units import KT_TO_MS
+from ..log.store import LandingRecording
+from ..log.store import LandingSample
 from .geometry import GEAR_X_M
 from .geometry import MAINS
 from .geometry import REF_HEIGHT_M
 from .geometry import lowest_main
 from .geometry import wheel_z
-from .replay import LandingRecording
-from .replay import LandingSample
 from .touchdown import _offsets
 
 if TYPE_CHECKING:

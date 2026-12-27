@@ -2,9 +2,9 @@
 
 from html import escape
 
+from ..log.store import Gate
 from ..ui.style import ECAM_CYAN
 from ..ui.style import PART_COLOURS
-from .gate import Gate
 from .gate import checks
 from .gate import failures
 from .gate import first_failure

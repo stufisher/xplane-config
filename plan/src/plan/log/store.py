@@ -38,6 +38,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm import column_property
+from sqlalchemy.orm import foreign
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import selectinload
@@ -49,15 +50,12 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql.compiler import SQLCompiler
 from sqlalchemy.sql.functions import FunctionElement
 
-from ..approach.gate import Gate
 from ..checklist.model import AuditItem
 from ..core.database import TABLE_OPTIONS
 from ..core.database import Base
 from ..core.paths import DATA_DIR
-from ..touchdown.replay import LandingRecording
-from ..touchdown.touchdown import FAIR_SHARE
-from ..touchdown.touchdown import GOOD_SHARE
-from ..touchdown.touchdown import Touchdown
+from ..touchdown.grades import FAIR_SHARE
+from ..touchdown.grades import GOOD_SHARE
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +130,241 @@ class TrackPoint(Base):
     gs_kt: Mapped[int | None] = mapped_column(default=None)
     fob_kg: Mapped[int | None] = mapped_column(default=None)
     ias_kt: Mapped[int | None] = mapped_column(default=None)
+
+
+class Gate(Base):
+    """The aircraft as it passed a gate; None for what the sim didn't send"""
+
+    __tablename__ = "approach_gates"
+
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"),
+        primary_key=True,
+        init=False,
+        repr=False,
+    )
+    approach: Mapped[int] = mapped_column(
+        primary_key=True, comment="1, then 2 after a go-around, ..."
+    )
+    gate_ft: Mapped[int] = mapped_column(primary_key=True)
+    z: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim zulu seconds of the day"
+    )
+    airport: Mapped[str | None] = mapped_column(default=None)
+    runway: Mapped[str | None] = mapped_column(default=None)
+    landing_conf: Mapped[str | None] = mapped_column(
+        default=None, comment="Planned landing config, 3 or FULL"
+    )
+    height_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Above airport elevation, as measured at the sample"
+    )
+    agl_ft: Mapped[float | None] = mapped_column(default=None)
+    ias_kt: Mapped[float | None] = mapped_column(default=None)
+    vapp_kt: Mapped[float | None] = mapped_column(default=None)
+    vls_kt: Mapped[float | None] = mapped_column(default=None)
+    vs_fpm: Mapped[float | None] = mapped_column(default=None)
+    flap_lever: Mapped[float | None] = mapped_column(default=None)
+    gear_down: Mapped[bool | None] = mapped_column(default=None)
+    gear_lever_down: Mapped[bool | None] = mapped_column(default=None)
+    bank_deg: Mapped[float | None] = mapped_column(default=None)
+    gs_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="None off an ILS"
+    )
+    loc_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="None off an ILS"
+    )
+    stable: Mapped[bool | None] = mapped_column(
+        default=None, comment="Worked out once when recorded"
+    )
+
+
+class Touchdown(Base):
+    __tablename__ = "touchdowns"
+
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"),
+        primary_key=True,
+        init=False,
+        repr=False,
+    )
+    vs_fpm: Mapped[float] = mapped_column(
+        comment="Descent rate at first contact, fpm, positive down"
+    )
+    g: Mapped[float] = mapped_column(comment="Peak normal load after contact")
+    bounces: Mapped[int] = mapped_column(
+        comment="Times back in the air before settling"
+    )
+    lat: Mapped[float]
+    lon: Mapped[float]
+    # Filled by touchdown.locate()
+    icao: Mapped[str | None] = mapped_column(default=None)
+    runway: Mapped[str | None] = mapped_column(
+        default=None, comment="Runway end name, 27L"
+    )
+    past_threshold_ft: Mapped[float | None] = mapped_column(default=None)
+    off_centre_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Positive right of the centreline"
+    )
+    float_s: Mapped[float] = mapped_column(
+        default=0.0, comment="Seconds from FLOAT_AGL_M to touchdown"
+    )
+    flare_q: Mapped[float] = mapped_column(
+        default=0.0, comment="Pitch rate at touchdown, deg/s"
+    )
+    flare_qrad: Mapped[float] = mapped_column(
+        default=0.0, comment="Pitch rate at touchdown, rad/s"
+    )
+    nose_rate: Mapped[float] = mapped_column(
+        default=0.0, comment="Pitch rate when all wheels came down, deg/s"
+    )
+    pitch: Mapped[float | None] = mapped_column(default=None)
+    bank: Mapped[float | None] = mapped_column(default=None)
+    groundspeed_kt: Mapped[float | None] = mapped_column(default=None)
+    # Filled after locate()
+    vapp: Mapped[float | None] = mapped_column(
+        default=None, comment="VAPP for the runway, kt"
+    )
+    headwind: Mapped[float | None] = mapped_column(
+        default=None, comment="Headwind on the runway from its METAR, kt"
+    )
+    crab: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Heading less ground track at contact, deg, positive nose right",
+    )
+    wind_dir: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim wind at contact, from deg true"
+    )
+    wind_kt: Mapped[float | None] = mapped_column(default=None)
+    wind_head_kt: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim wind along the track"
+    )
+    wind_cross_kt: Mapped[float | None] = mapped_column(
+        default=None, comment="Sim wind across the track, positive from the right"
+    )
+    score: Mapped[int | None] = mapped_column(
+        default=None, comment="Out of 100, worked out once when recorded"
+    )
+
+
+class LandingSample(Base):
+    """One sample as the sim gives it; None for what it didn't send"""
+
+    __tablename__ = "landing_samples"
+    __table_args__ = (
+        Index("landing_samples_flight", "flight_id", "approach"),
+        TABLE_OPTIONS,
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False, repr=False)
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"), init=False, repr=False
+    )
+    approach: Mapped[int] = mapped_column(init=False, repr=False)
+    t: Mapped[float] = mapped_column(comment="Seconds from the first sample")
+    lat: Mapped[float]
+    lon: Mapped[float]
+    alt_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Above mean sea level"
+    )
+    agl_ft: Mapped[float | None] = mapped_column(
+        default=None, comment="Above the ground"
+    )
+    pitch: Mapped[float | None] = mapped_column(default=None)
+    bank: Mapped[float | None] = mapped_column(default=None)
+    heading: Mapped[float | None] = mapped_column(default=None, comment="Degrees true")
+    track: Mapped[float | None] = mapped_column(default=None, comment="Degrees true")
+    ias_kt: Mapped[float | None] = mapped_column(default=None)
+    gs_kt: Mapped[float | None] = mapped_column(default=None)
+    vs_fpm: Mapped[float | None] = mapped_column(default=None)
+    g: Mapped[float | None] = mapped_column(default=None)
+    flap: Mapped[float | None] = mapped_column(
+        default=None, comment="Flap lever, 0 to 4 (FULL)"
+    )
+    spoiler_l: Mapped[float | None] = mapped_column(
+        default=None, comment="One panel per wing as ToLiss animates it"
+    )
+    spoiler_r: Mapped[float | None] = mapped_column(
+        default=None, comment="One panel per wing as ToLiss animates it"
+    )
+    speedbrake_lever: Mapped[float | None] = mapped_column(
+        default=None, comment="-0.5 armed"
+    )
+    thr1: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Thrust lever ratio, 0 MAX REV, then idle, CL, MCT at ToLiss's detents, 1 TOGA",
+    )
+    thr2: Mapped[float | None] = mapped_column(default=None, comment="As thr1")
+    ap: Mapped[int | None] = mapped_column(default=None)
+    gear_lever: Mapped[int | None] = mapped_column(default=None, comment="1 down")
+    gear_ind_n: Mapped[int | None] = mapped_column(
+        default=None, comment="0 up, 1 in transit, 2 down and locked"
+    )
+    gear_ind_l: Mapped[int | None] = mapped_column(
+        default=None, comment="As gear_ind_n"
+    )
+    gear_ind_r: Mapped[int | None] = mapped_column(
+        default=None, comment="As gear_ind_n"
+    )
+    door_n: Mapped[float | None] = mapped_column(
+        default=None, comment="Non zero while open"
+    )
+    door_l: Mapped[float | None] = mapped_column(
+        default=None, comment="Non zero while open"
+    )
+    door_r: Mapped[float | None] = mapped_column(
+        default=None, comment="Non zero while open"
+    )
+    strut0: Mapped[float | None] = mapped_column(
+        default=None, comment="Nose strut compression, m; reads 0"
+    )
+    strut1: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Left main strut compression, m; non zero while the wheel carries weight",
+    )
+    strut2: Mapped[float | None] = mapped_column(
+        default=None,
+        comment="Right main strut compression, m; non zero while the wheel carries weight",
+    )
+    gs_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="NAV1 deviation; None without a glideslope received"
+    )
+    loc_dev_dots: Mapped[float | None] = mapped_column(
+        default=None, comment="NAV1 deviation; None without a glideslope received"
+    )
+
+
+class LandingRecording(Base):
+    """A recorded landing approach"""
+
+    __tablename__ = "landing_replays"
+
+    flight_id: Mapped[int] = mapped_column(
+        ForeignKey("flights.id", ondelete="CASCADE"),
+        primary_key=True,
+        init=False,
+        repr=False,
+    )
+    approach: Mapped[int] = mapped_column(
+        primary_key=True, init=False, comment="As Gate.approach"
+    )
+    samples: Mapped[list[LandingSample]] = relationship(
+        primaryjoin=lambda: and_(
+            LandingRecording.flight_id == foreign(LandingSample.flight_id),
+            LandingRecording.approach == foreign(LandingSample.approach),
+        ),
+        order_by=LandingSample.id,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+        repr=False,
+    )
+    # Monotonic time of first contact, to match it with the touchdown logged
+    contact_at: float | None = None
+    thr_idle: Mapped[float | None] = mapped_column(
+        default=None, comment="ToLiss's detent on the lever ratio"
+    )
+    thr_cl: Mapped[float | None] = mapped_column(default=None, comment="As thr_idle")
+    thr_mct: Mapped[float | None] = mapped_column(default=None, comment="As thr_idle")
 
 
 _LastGate = aliased(Gate)
@@ -439,7 +672,7 @@ LIST_ORDER = (Flight.date.desc(), Flight.departed_z.desc(), Flight.id.desc())
 
 # A touchdown's score in each grade, as share_grade() grades it out of 100:
 # the share is divided out as it is there, so a score on a bound grades the same
-SCORE_SHARE = Touchdown.saved_score / 100.0
+SCORE_SHARE = Touchdown.score / 100.0
 GRADES = {
     "good": SCORE_SHARE >= GOOD_SHARE,
     "fair": and_(SCORE_SHARE >= FAIR_SHARE, SCORE_SHARE < GOOD_SHARE),
@@ -497,7 +730,7 @@ def _mean(column: ColumnElement) -> ColumnElement[float]:
 
 def _totals() -> Select:
     """LogTotals' fields over the whole log"""
-    score = Touchdown.saved_score
+    score = Touchdown.score
     visited = union(select(Flight.dep.label("icao")), select(Flight.landed_at))
     visited = visited.subquery()
     # One row per approach with gates, stable when all its gates are
@@ -799,7 +1032,7 @@ class FlightStore:
                 Flight.date,
                 Flight.dep,
                 Flight.landed_at,
-                Touchdown.saved_score,
+                Touchdown.score,
                 Touchdown.vs_fpm,
                 Touchdown.g,
                 Flight.stable,

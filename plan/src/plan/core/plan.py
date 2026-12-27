@@ -13,6 +13,8 @@ from ..fuel import drefs as fuel_drefs
 from ..fuel.loading import Loading
 from ..ground import drefs as ground_drefs
 from ..ground.services import GroundServices
+from ..log.store import LandingRecording
+from ..log.store import Touchdown
 from ..takeoff.to import CG_DREF
 from ..takeoff.to import WEIGHT_DREF
 from ..takeoff.to import FlexVSpeeds
@@ -20,8 +22,6 @@ from ..takeoff.to import TOCalculator
 from ..touchdown import drefs as touchdown_drefs
 from ..touchdown import replay_drefs
 from ..touchdown.replay import LandingRecorder
-from ..touchdown.replay import LandingRecording
-from ..touchdown.touchdown import Touchdown
 from ..touchdown.touchdown import TouchdownMonitor
 from . import location
 from .apt import APT
