@@ -1,5 +1,5 @@
-"""plan-ui --review: the flight log as a read-only web server for normal
-browsers, with no sim connection. Every route is its own page build, so
+"""plan-ui --review: the flight log and a route planner as a web server for
+normal browsers, with no sim connection. Every route is its own page build, so
 several browsers can use it at once."""
 
 import json
@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 from fastapi.responses import HTMLResponse
 from nicegui import app
+from nicegui import events
 from nicegui import run as run_off_ui
 from nicegui import ui
 
@@ -36,6 +37,8 @@ from ..map.weather_layer import WeatherLayer
 from ..map.weather_tiles import TILE_ROUTE
 from ..map.weather_tiles import WeatherTiles
 from ..planner.generate import Generator
+from ..planner.route_picker import PANEL_STYLE
+from ..planner.route_picker import RoutePicker
 from ..route.divert import Divert
 from ..touchdown.replays import Replays
 from ..touchdown.replays import replay_frame
@@ -48,22 +51,22 @@ SECTIONS = {
     "log": ("Flight log", "list_alt", "/"),
     "landings": ("Landings", "flight_land", "/landings"),
     "charts": ("Charts", "map", "/charts"),
-    "weather": ("Weather", "thunderstorm", "/weather"),
+    "planner": ("Planner", "route", "/planner"),
 }
 # The header's height in px, which full-window pages leave room for
 HEADER_PX = 48
-# The weather map starts on Europe
-WEATHER_CENTRE, WEATHER_ZOOM = (50, 10), 5
+# The planner map starts on Europe
+PLANNER_CENTRE, PLANNER_ZOOM = (50, 10), 5
 
 # Shared by every browser's update button
 _updater = Updater()
 
 
 class Review:
-    """What every browser shares, all read-only"""
+    """What every browser shares"""
 
     def __init__(self, paths: XPlanePaths):
-        self.store = FlightStore(read_only=True)
+        self.store = FlightStore()
         self.generator = Generator(paths)
         self.replays = Replays(self.store, self.generator, paths)
         # For its ILS data, read once
@@ -74,6 +77,8 @@ class Review:
         self.weather.live = True
         self.weather_tiles = WeatherTiles()
         self.metar_dots = MetarDots()
+        # Airports a route can be planned from or to
+        self.plannable = frozenset(self.generator.plannable(small=True))
 
     def refresh_weather(self) -> bool:
         """Fetch the live weather when due; False without live METARs. Slow,
@@ -332,11 +337,11 @@ def register(review: Review):
             lambda *picked: ui.navigate.history.replace(_charts_url(*picked)),
         )
 
-    @ui.page("/weather")
-    def weather_page():
-        """The live weather on a map filling the window, starting on the
-        precipitation"""
-        _page_setup("Weather", "weather")
+    @ui.page("/planner")
+    def planner_page():
+        """Routes planned between airports picked on a map of the live weather,
+        which fills the window and starts on the precipitation"""
+        _page_setup("Planner", "planner")
         script = Path(__file__).parent.parent / "map" / "metar_dots.js"
         ui.add_head_html(f"<script>{script.read_text()}</script>")
         _fill_window()
@@ -348,7 +353,14 @@ def register(review: Review):
                 review.generator,
                 _utc_now(),
                 _charts_url(icao),
+                pick_event if icao in review.plannable else None,
             )
+
+        def picked(e: events.GenericEventArguments):
+            end, icao = e.args
+            if end in ("dep", "arr") and icao in review.plannable:
+                picker.set_end(end, icao)
+                leaflet.run_map_method("closePopup")
 
         async def open_details(icao: str):
             at = review.generator.positions([icao]).get(icao)
@@ -369,20 +381,27 @@ def register(review: Review):
             PRECIP,
             open_details,
         )
+        picker = RoutePicker(review.store, review.generator)
         with ui.element("div").classes("relative flex flex-col no-wrap flex-1 w-full"):
-            leaflet = ui.leaflet(center=WEATHER_CENTRE, zoom=WEATHER_ZOOM)
+            leaflet = ui.leaflet(center=PLANNER_CENTRE, zoom=PLANNER_ZOOM)
             leaflet.classes("flex-1")
             layer.build(leaflet)
+            picker.build(leaflet)
+            pick_event = f"route_end_{leaflet.id}"
+            ui.on(pick_event, picked)
             with (
-                ui.row()
-                .classes("items-center gap-2 px-3 py-1 rounded")
-                .style(
-                    f"{OVER_MAP}; top: 10px; left: 50%; transform: translateX(-50%); "
-                    "background: #1d1d1dd9; color: #eee"
-                ) as loading
+                ui.column()
+                .classes("items-center gap-2")
+                .style(f"{OVER_MAP}; top: 10px; left: 50%; transform: translateX(-50%)")
             ):
-                ui.spinner()
-                ui.label("Loading live weather")
+                picker.bar()
+                with (
+                    ui.row()
+                    .classes("items-center gap-2 px-3 py-1 rounded")
+                    .style(PANEL_STYLE) as loading
+                ):
+                    ui.spinner()
+                    ui.label("Loading live weather")
 
         async def update():
             ready = await run_off_ui.io_bound(review.refresh_weather)

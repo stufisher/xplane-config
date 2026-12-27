@@ -1,5 +1,7 @@
 """Saves and reads the flights the log records"""
 
+from datetime import UTC
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +11,7 @@ from sqlalchemy import func
 from sqlalchemy import inspect
 from sqlalchemy import select
 from sqlalchemy import union
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.attributes import set_committed_value
@@ -26,6 +29,7 @@ from .queries import filter_conditions
 from .queries import totals_query
 from .tables.flight import Flight
 from .tables.flight import fix_off_block
+from .tables.planned_route import PlannedRoute
 from .tables.touchdown import Touchdown
 
 
@@ -33,14 +37,13 @@ class FlightStore:
     """Sessions never leave the store: what it returns is fully loaded, but
     for the track and replays, which raise unless asked for"""
 
-    def __init__(self, path: str | Path | None = None, read_only: bool = False):
+    def __init__(self, path: str | Path | None = None):
         """path: a SQLite log; by default PLAN_DB_URL's MariaDB, or the app's
-        own SQLite log without one. read_only is for SQLite: on MariaDB the
-        user's rights decide."""
+        own SQLite log without one"""
         if path is None and mariadb_url():
             engine = open_mariadb()
         else:
-            engine = open_sqlite(path, read_only)
+            engine = open_sqlite(path)
         # Objects stay readable once their session is closed
         self._session = sessionmaker(engine, expire_on_commit=False)
 
@@ -154,6 +157,10 @@ class FlightStore:
         with self._session() as db:
             return [RouteFlown(*row) for row in db.execute(query)]
 
+    def times_flown(self) -> dict[tuple[str, str | None], int]:
+        """(departure, where it landed) -> flights, for each route flown"""
+        return {(r.dep, r.dest): r.flights for r in self.routes()}
+
     def recent_missed(self, limit: int) -> list[int]:
         """Checklist items missed on the last flights with a checklist
         record, oldest first"""
@@ -183,3 +190,32 @@ class FlightStore:
         )
         with self._session() as db:
             return [Landing(*row) for row in db.execute(query)]
+
+    def planned_routes(
+        self, limit: int | None = None, offset: int = 0
+    ) -> list[PlannedRoute]:
+        """Newest first"""
+        return self._scalars(
+            select(PlannedRoute)
+            .order_by(PlannedRoute.created.desc(), PlannedRoute.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+    def planned_route_count(self) -> int:
+        return self._scalars(select(func.count(PlannedRoute.id)))[0]
+
+    def add_planned_route(self, dep: str, arr: str, block_min: int) -> bool:
+        """False when the route is already planned"""
+        # To the second, as MariaDB keeps it
+        now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+        try:
+            with self._session.begin() as db:
+                db.add(PlannedRoute(dep, arr, block_min, now))
+        except IntegrityError:
+            return False
+        return True
+
+    def delete_planned_route(self, route_id: int):
+        with self._session.begin() as db:
+            db.execute(delete(PlannedRoute).where(PlannedRoute.id == route_id))

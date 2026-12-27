@@ -42,17 +42,33 @@ def temperature_text(metar: Metar) -> str:
     return f"{temp:.0f}°C{dew}"
 
 
+def pick_buttons(icao: str, event: str) -> str:
+    """HTML buttons that emit event with "dep" or "arr" and the ICAO"""
+    return "".join(
+        f"<button onclick=\"emitEvent('{event}', '{end}', '{escape(icao)}')\">"
+        f"{label}</button>"
+        for end, label in (("dep", "Set departure"), ("arr", "Set arrival"))
+    )
+
+
 def metar_popup(
-    icao: str, metar: Metar | None, generator: Generator, now: datetime, charts: str
+    icao: str,
+    metar: Metar | None,
+    generator: Generator,
+    now: datetime,
+    charts: str,
+    pick_event: str | None = None,
 ) -> str:
     """HTML of the airport and its METAR, with a link to its charts at the URL
-    charts; reads its runways from apt.dat, so it runs off the UI thread"""
+    charts, and pick_buttons for pick_event unless None; reads its runways from apt.dat, so it runs off the UI thread"""
     sim = (generator.sim_airports or {}).get(icao)
     name, city = sim[3:5] if sim else ("", generator.board(icao)[1])
     # Many airports are named after their city
     place = [name] if city.lower() in name.lower() else [name, city]
     title = f"<b>{escape(icao)}</b> {escape(' · '.join(filter(None, place)))}"
     link = f'<a href="{escape(charts)}">Charts</a>'
+    if pick_event:
+        link = f'<div class="metar-links">{pick_buttons(icao, pick_event)}{link}</div>'
     if metar is None:
         return f"<div>{title}</div><div>No current METAR</div>{link}"
 
