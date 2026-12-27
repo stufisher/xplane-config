@@ -16,10 +16,10 @@ from ..approach.gate import MAX_BANK_DEG
 from ..approach.gate import MAX_SINK_FPM
 from ..approach.gate import VAPP_ABOVE_KT
 from ..approach.gate import VAPP_BELOW_KT
-from ..approach.gate import Gate
 from ..approach.gate import checks as gate_checks
 from ..core.units import FT_TO_M
 from ..core.units import KT_TO_FPM
+from ..log.store import Gate
 from .geometry import wheel_z
 
 if TYPE_CHECKING:

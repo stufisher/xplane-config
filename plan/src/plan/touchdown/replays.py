@@ -6,14 +6,20 @@ from fastapi.responses import JSONResponse
 from nicegui import ui
 
 from ..core.xplane import XPlanePaths
+from ..log.store import Flight
 from ..log.store import FlightStore
+from ..log.store import ListFilter
 from ..planner.generate import Generator
 from ..ui.style import PART_COLOURS
+from . import scoring
 from .replay_view import ReplayData
 from .replay_view import render_page
 from .replay_view import replay_data
 from .review import LandingsReview
 from .review import review
+
+# Other landings on the runway offered as the ghost, at most
+MAX_OTHERS = 20
 
 
 def replay_frame(flight_id: int, at: float | None = None):
@@ -57,11 +63,12 @@ class Replays:
         data["start_t"] = at
         # Other landings on the same runway the ghost can fly, newest first
         data["others"] = [
-            {"id": other, "label": self.label(other)}
-            for other in self._store.landing_flights(
-                data["icao"], data["runway"]["name"]
+            {"id": other.id, "label": self.label(other)}
+            for other in self._store.flights(
+                ListFilter(runway=(data["icao"], data["runway"]["name"]), replay=True),
+                MAX_OTHERS,
             )
-            if other != flight_id
+            if other.id != flight_id
         ]
         return HTMLResponse(render_page(data))
 
@@ -76,23 +83,20 @@ class Replays:
     def review(self, count: int) -> LandingsReview:
         """The common faults of the last count landings with a replay"""
         landings = []
-        for flight_id in self._store.replay_flights(count):
-            data = self._data(flight_id, None, terrain=False)
+        for flight in self._store.flights(ListFilter(replay=True), count):
+            data = self._data(flight.id, None, terrain=False)
             if not isinstance(data, str):
                 landings.append(
                     {
-                        "id": flight_id,
-                        "label": self.label(flight_id),
+                        "id": flight.id,
+                        "label": self.label(flight),
                         "debrief": data["debrief"],
                     }
                 )
         return review(landings)
 
-    def label(self, flight_id: int) -> str:
+    def label(self, flight: Flight) -> str:
         """e.g. "2026-12-13 1432Z · A123 · 338 fpm"; the runway is the replay's own"""
-        flight = self._store.flight(flight_id)
-        if flight is None:
-            return f"Flight {flight_id}"
         # Several landings can share a date and flight number; the landing time tells them apart
         on = flight.on_z
         landed = (
@@ -110,9 +114,13 @@ class Replays:
         self, flight_id: int, approach: int | None, terrain: bool = True
     ) -> ReplayData | str:
         """The viewer's data for a flight's landing, or why there is none"""
-        store = self._store
-        flight, found = store.flight(flight_id), store.landing(flight_id, approach)
-        if flight is None or found is None:
+        flight = self._store.flight(flight_id, load_replays=True)
+        replays = [
+            r
+            for r in (flight.replays if flight else ())
+            if approach in (None, r.approach)
+        ]
+        if not replays:
             return "No landing replay for this flight"
         touchdown = flight.touchdown
         icaos = [touchdown.icao if touchdown else None, flight.diverted_to, flight.arr]
@@ -127,7 +135,7 @@ class Replays:
             wind = (touchdown.wind_head_kt, touchdown.wind_cross_kt)
         data = replay_data(
             self._paths,
-            found[1],
+            replays[-1],
             icaos,
             touchdown.vapp if touchdown else None,
             wind,
@@ -140,7 +148,7 @@ class Replays:
         if touchdown:
             data["score"] = {
                 "value": touchdown.score,
-                "rating": touchdown.rating,
-                "colour": PART_COLOURS[touchdown.score_grade],
+                "rating": scoring.rating(touchdown),
+                "colour": PART_COLOURS[scoring.score_grade(touchdown)],
             }
         return data

@@ -17,7 +17,7 @@ from ..map.route_map import remove_layers
 from ..ui.style import ECAM_CYAN
 from .store import Flight
 from .store import FlightStore
-from .store import TrackPoint
+from .store import ListFilter
 
 # ICAOs -> ICAO: (lat, lon), as Generator.positions gives them
 Positions = Callable[[Iterable[str]], dict[str, LatLon]]
@@ -106,15 +106,6 @@ def route_lines(store: FlightStore, positions: Positions) -> list[RouteLine]:
     return sorted(lines, key=lambda line: line.flights)
 
 
-def route_tracks(
-    store: FlightStore, dep: str, dest: str
-) -> list[tuple[Flight, list[TrackPoint]]]:
-    """Each flight on the route with its track, newest first"""
-    return [
-        (flight, store.track(flight.id)) for flight in store.route_flights(dep, dest)
-    ]
-
-
 def _mix(low: float, high: float, t: float):
     return low + (high - low) * t
 
@@ -154,9 +145,7 @@ class OverviewMap:
         self._name = name
         self._lines: list[RouteLine] = []
         # (route, its flights with their tracks) while one route is shown
-        self._shown: tuple[RouteLine, list[tuple[Flight, list[TrackPoint]]]] | None = (
-            None
-        )
+        self._shown: tuple[RouteLine, list[Flight]] | None = None
         # Called with the route shown, (dep, where its flights landed), or
         # None for all of them
         self.on_route = None
@@ -205,8 +194,12 @@ class OverviewMap:
 
     async def _show(self, index: int):
         line = self._lines[index]
-        tracks = await run.io_bound(route_tracks, self._store, line.dep, line.dest)
-        self._shown = (line, tracks)
+        flights = await run.io_bound(
+            self._store.flights,
+            ListFilter(route=(line.dep, line.dest)),
+            load_tracks=True,
+        )
+        self._shown = (line, flights)
         self._draw()
         if self.on_route:
             self.on_route((line.dep, line.dest))
@@ -216,7 +209,7 @@ class OverviewMap:
         self._layers = []
         self._back.set_visibility(self._shown is not None)
         if self._shown:
-            line, tracks = self._shown
+            line, _ = self._shown
             route = (
                 f"{line.dep} local"
                 if line.dep == line.dest
@@ -312,14 +305,12 @@ class OverviewMap:
             self._layers.append(dot)
         return list(airports.values())
 
-    def _draw_tracks(
-        self, line: RouteLine, tracks: list[tuple[Flight, list[TrackPoint]]]
-    ) -> list[LatLon]:
+    def _draw_tracks(self, line: RouteLine, flights: list[Flight]) -> list[LatLon]:
         """Each flight's track in its own colour; returns the tracks' points.
         Without any recorded track, the route line stands in."""
         points = []
-        for n, (flight, track) in enumerate(t for t in tracks if len(t[1]) > 1):
-            latlngs = [(p.lat, p.lon) for p in track]
+        for n, flight in enumerate(f for f in flights if len(f.track) > 1):
+            latlngs = [(p.lat, p.lon) for p in flight.track]
             line_layer = self.leaflet.generic_layer(
                 name="polyline",
                 args=[

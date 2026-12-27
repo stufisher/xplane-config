@@ -13,11 +13,13 @@ dependencies = [
   "nicegui",
   "numpy",
   "pillow",
+  "sqlalchemy>=2.1",
   "websockets"
 ]
 
 [project.optional-dependencies]
 dev = ["ruff>=0.16.0"]
+mariadb = ["pymysql"]
 
 [project.scripts]
 plan-ui = "plan.ui:main"
@@ -41,11 +43,6 @@ select = [
 ]
 ignore = [
     "E501", # line too long
-]
-
-[tool.ruff.lint.per-file-ignores]
-"src/plan/log/store.py" = [
-    "S608", # queries are built from the module's own names, values are parameters
 ]
 
 [tool.ruff.lint.isort]

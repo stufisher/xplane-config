@@ -12,6 +12,7 @@ from ..core.plan import VLS_DREF
 from ..core.plan import Plan
 from ..core.types import ArrivalLookup
 from ..core.units import M_TO_FT
+from ..log.store import Gate
 from ..planner.generate import Generator
 from ..planner.generate_view import planned_landing
 from ..takeoff.airframe import a20n
@@ -20,7 +21,6 @@ from ..touchdown.drefs import BANK_DREF
 from ..touchdown.drefs import VS_DREF
 from . import drefs
 from .gate import GATES_FT
-from .gate import Gate
 from .gate import stable
 
 logger = logging.getLogger(__name__)

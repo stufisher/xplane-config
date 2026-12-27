@@ -25,6 +25,8 @@ from ..core.earth_nav import read_ils
 from ..core.units import FT_TO_M
 from ..core.units import M_TO_FT
 from ..core.xplane import XPlanePaths
+from ..log.store import LandingRecording
+from ..log.store import LandingSample
 from .debrief import LIMITS
 from .debrief import Contact
 from .debrief import DebriefItem
@@ -36,8 +38,6 @@ from .geometry import MAINS
 from .geometry import REF_HEIGHT_M
 from .geometry import lowest_main
 from .geometry import wheel_z
-from .replay import LandingRecording
-from .replay import LandingSample
 from .synthetic import simulate
 from .touchdown import _offsets
 from .touchdown import runway_at

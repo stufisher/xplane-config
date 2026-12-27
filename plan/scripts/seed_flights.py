@@ -9,7 +9,6 @@ to yesterday, instead of the fixed ones
 
 import argparse
 import datetime
-import json
 import math
 import os
 import random
@@ -19,8 +18,9 @@ from plan.core.fms import parse_procedure
 from plan.core.xplane import XPlanePaths
 from plan.log.store import Flight
 from plan.log.store import FlightStore
+from plan.log.store import Touchdown
 from plan.log.store import TrackPoint
-from plan.touchdown.touchdown import Touchdown
+from plan.touchdown.scoring import score
 
 ROOT = os.environ.get("XPLANE_ROOT", "/workspace/plans/data/X-Plane 12")
 PATHS = XPlanePaths(root=ROOT)
@@ -444,7 +444,7 @@ def build(spec):
         max_alt_ft=float(round(r["max_alt"])),
         max_gs_kt=float(round(r["max_gs"])),
         anti_ice=bool(r["anti_ice"]),
-        checklist_json=json.dumps(found),
+        checklist=found,
     )
     wind_dir, wind_kt = spec["wind_at"]
     rel = math.radians(wind_dir - r["a_hdg"])
@@ -471,7 +471,9 @@ def build(spec):
         wind_head_kt=wind_kt * math.cos(rel),
         wind_cross_kt=wind_kt * math.sin(rel),
     )
-    return flight, touchdown, track
+    touchdown.score = score(touchdown)
+    flight.touchdown, flight.track = touchdown, track
+    return flight
 
 
 def _metar(icao, day, z, wind_dir, wind_kt, rng):
@@ -574,15 +576,13 @@ def main(db=None, specs=SPECS):
     """db defaults to the app's own flights.sqlite"""
     store = FlightStore(db)
     for spec in specs:
-        flight, touchdown, track = build(spec)
+        flight = build(spec)
         store.save(flight)
-        store.save_touchdown(flight.id, touchdown)
-        store.add_points(flight.id, track)
         print(
-            f"{flight.id} {flight.date} {flight.dep}-{flight.arr} {len(track)} pts "
+            f"{flight.id} {flight.date} {flight.dep}-{flight.arr} {len(flight.track)} pts "
             f"block {(flight.in_z - flight.out_z) / 60:.0f} min, FL{flight.cruise_fl}, "
             f"max {flight.max_alt_ft:.0f} ft, trip {flight.trip_used_kg:.0f}/{flight.trip_planned_kg:.0f} kg, "
-            f"score {touchdown.score}"
+            f"score {flight.touchdown.score}"
         )
 
 

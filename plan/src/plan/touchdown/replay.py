@@ -4,12 +4,13 @@ replay works out the runway frame."""
 
 import time
 from collections import deque
-from dataclasses import dataclass
 
 from ..approach import drefs as approach_drefs
 from ..core.types import DrefLookup
 from ..core.units import M_TO_FT
 from ..core.units import MS_TO_KT
+from ..log.store import LandingRecording
+from ..log.store import LandingSample
 from . import drefs as touchdown_drefs
 from . import replay_drefs as drefs
 
@@ -25,67 +26,6 @@ END_GS_KT = 30
 END_CONTACT_S = 90
 # At most this many samples, 10 min; the oldest go first
 MAX_SAMPLES = 6000
-
-
-@dataclass
-class LandingSample:
-    """One sample as the sim gives it; None for what it didn't send"""
-
-    # Seconds from the first sample
-    t: float
-    lat: float
-    lon: float
-    # Above mean sea level and above the ground, ft
-    alt_ft: float | None = None
-    agl_ft: float | None = None
-    # Degrees; heading and track true
-    pitch: float | None = None
-    bank: float | None = None
-    heading: float | None = None
-    track: float | None = None
-    ias_kt: float | None = None
-    gs_kt: float | None = None
-    vs_fpm: float | None = None
-    g: float | None = None
-    # Flap lever, 0 to 4 (FULL)
-    flap: float | None = None
-    # One spoiler panel per wing as ToLiss animates it, and the speedbrake
-    # lever, -0.5 armed
-    spoiler_l: float | None = None
-    spoiler_r: float | None = None
-    speedbrake_lever: float | None = None
-    # Thrust lever ratio, 0 MAX REV, then idle, CL, MCT at ToLiss's detents, 1 TOGA
-    thr1: float | None = None
-    thr2: float | None = None
-    ap: int | None = None
-    # Gear lever, 1 down; indicators 0 up, 1 in transit, 2 down and locked;
-    # doors non zero while open
-    gear_lever: int | None = None
-    gear_ind_n: int | None = None
-    gear_ind_l: int | None = None
-    gear_ind_r: int | None = None
-    door_n: float | None = None
-    door_l: float | None = None
-    door_r: float | None = None
-    # Strut compression, m: 1 the left main, 2 the right; 0, the nose, reads 0.
-    # Non zero while the wheel carries weight
-    strut0: float | None = None
-    strut1: float | None = None
-    strut2: float | None = None
-    # NAV1 deviations, dots; None without a glideslope received
-    gs_dev_dots: float | None = None
-    loc_dev_dots: float | None = None
-
-
-@dataclass
-class LandingRecording:
-    samples: list[LandingSample]
-    # Monotonic time of first contact, to match it with the touchdown logged
-    contact_at: float | None = None
-    # ToLiss's thrust lever detents on the lever ratio
-    thr_idle: float | None = None
-    thr_cl: float | None = None
-    thr_mct: float | None = None
 
 
 def _round(value: float | None, digits: int) -> float | None:

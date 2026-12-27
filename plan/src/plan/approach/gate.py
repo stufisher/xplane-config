@@ -7,6 +7,8 @@ and FSF ALAR Briefing Note 7.1 for the gates and landing configuration.
 
 from dataclasses import dataclass
 
+from ..log.store import Gate
+
 # Gate heights above airport elevation, ft: IMC, then VMC
 GATES_FT = (1000, 500)
 # Speed band around VAPP, kt
@@ -19,37 +21,6 @@ MAX_GS_DOTS = 1
 MAX_LOC_DOTS = 0.25
 # FlapLeverRatio × 4 by its lever position name
 FLAP_NAMES = {0: "0", 1: "1", 2: "2", 3: "3", 4: "FULL"}
-
-
-@dataclass
-class Gate:
-    """The aircraft as it passed a gate; None for what the sim didn't send.
-    gs_dev_dots and loc_dev_dots are None off an ILS"""
-
-    # 1, then 2 after a go-around, ...
-    approach: int
-    gate_ft: int
-    # Sim zulu seconds of the day
-    z: float | None = None
-    airport: str | None = None
-    runway: str | None = None
-    # Planned landing config, 3 or FULL
-    landing_conf: str | None = None
-    # Above airport elevation, as measured at the sample
-    height_ft: float | None = None
-    agl_ft: float | None = None
-    ias_kt: float | None = None
-    vapp_kt: float | None = None
-    vls_kt: float | None = None
-    vs_fpm: float | None = None
-    flap_lever: float | None = None
-    gear_down: bool | None = None
-    gear_lever_down: bool | None = None
-    bank_deg: float | None = None
-    gs_dev_dots: float | None = None
-    loc_dev_dots: float | None = None
-    # Worked out once when recorded
-    stable: bool | None = None
 
 
 @dataclass(frozen=True)

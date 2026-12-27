@@ -9,6 +9,7 @@ from ..core.plan import Plan
 from ..core.types import ArrivalLookup
 from ..core.types import MetarLookup
 from ..core.weather import metar_wind
+from ..log.store import Touchdown
 from ..planner.generate import Generator
 from ..planner.generate import RunwayChange
 from ..planner.generate_view import CHANGE_COLOUR
@@ -16,7 +17,6 @@ from ..planner.generate_view import approach_text
 from ..planner.generate_view import planned_landing
 from ..planner.generate_view import runway_change_text
 from ..takeoff.airframe import a20n
-from ..touchdown.touchdown import Touchdown
 from ..ui.text import arrival_fields
 from .landing_view import landing_svg
 

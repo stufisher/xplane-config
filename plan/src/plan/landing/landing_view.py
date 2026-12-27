@@ -3,6 +3,7 @@
 from html import escape
 
 from ..core.weather import wind_components
+from ..log.store import Touchdown
 from ..planner.generate_view import BRAKE_COLOURS
 from ..planner.generate_view import PlannedLanding
 from ..takeoff.view import INK
@@ -18,8 +19,8 @@ from ..takeoff.view import WIND_Y
 from ..takeoff.view import _text
 from ..takeoff.view import _windsock
 from ..takeoff.view import runway_drawing
-from ..touchdown.touchdown import TDZ_FT
-from ..touchdown.touchdown import Touchdown
+from ..touchdown import scoring
+from ..touchdown.scoring import TDZ_FT
 
 CRITICAL = BRAKE_COLOURS[""]
 # Landing grade colours: smooth, firm and hard
@@ -94,7 +95,7 @@ def _touchdown(touchdown: Touchdown, planned: PlannedLanding) -> str:
     length = planned.runway.length_ft
     length_px = RWY_BOTTOM - RWY_TOP
     tdz_y = RWY_BOTTOM - length_px * min(TDZ_FT / length, 1)
-    colour = LANDING_COLOURS[touchdown.grade]
+    colour = LANDING_COLOURS[scoring.grade(touchdown)]
     y = RWY_BOTTOM - length_px * min(max(touchdown.past_threshold_ft / length, 0), 1)
     offset = max(min(touchdown.off_centre_ft / RUNWAY_WIDTH_FT, 0.5), -0.5)
     x = RWY_CENTER + offset * RWY_WIDTH

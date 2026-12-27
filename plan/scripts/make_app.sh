@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build Plan.app in the current directory, a macOS launcher that activates a conda env
-# and starts plan-ui.
+# and starts plan-ui in Terminal.
 # Run on the Mac from a shell where conda works:
 #   make_app.sh [-e conda_env] [-i icon.png] [-s WIDTHxHEIGHT] [-- plan-ui args...]
 # e.g. make_app.sh -e plan -- --xplane-dir "~/X-Plane 12"
@@ -50,11 +50,17 @@ if curl -s -o /dev/null "\$URL"; then
         --user-data-dir="\$(mktemp -d /tmp/chrome-kiosk-XXXXXX)" \\
         --no-first-run --no-default-browser-check --window-size=${SIZE/x/,}
 fi
+# macOS blocks apps from the local network, but not what Terminal runs
+exec open -a Terminal "\$(dirname "\$0")/../Resources/Plan.command"
+EOF
+
+cat >"$APP/Contents/Resources/Plan.command" <<EOF
+#!/bin/bash
 source "$CONDA_BASE/etc/profile.d/conda.sh"
 conda activate "$ENV_NAME"
-exec plan-ui $ARGS>>"\$HOME/Library/Logs/plan-ui.log" 2>&1
+exec plan-ui $ARGS
 EOF
-chmod +x "$APP/Contents/MacOS/Plan"
+chmod +x "$APP/Contents/MacOS/Plan" "$APP/Contents/Resources/Plan.command"
 
 ICON_KEY=
 if [[ -n "$ICON_PNG" ]]; then
@@ -83,4 +89,4 @@ cat >"$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "Built $APP (conda env $ENV_NAME, log ~/Library/Logs/plan-ui.log)"
+echo "Built $APP (conda env $ENV_NAME)"

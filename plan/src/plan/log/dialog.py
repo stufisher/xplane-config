@@ -16,17 +16,16 @@ from nicegui import events
 from nicegui import run
 from nicegui import ui
 
-from ..approach.gate import Gate
 from ..approach.view import approach_part
 from ..approach.view import gates_html
 from ..briefing.weather import metar_summary
 from ..checklist.model import AuditItem
 from ..core.types import Board
 from ..map.route_map import RouteMap
+from ..touchdown import scoring
+from ..touchdown.grades import share_grade
 from ..touchdown.review import LandingsReview
 from ..touchdown.score import landing_detail_html
-from ..touchdown.touchdown import Touchdown
-from ..touchdown.touchdown import share_grade
 from ..ui.style import BETTER_COLOUR
 from ..ui.style import ECAM_CYAN
 from ..ui.style import NOTE_COLOUR
@@ -37,10 +36,11 @@ from .overview import overview_map
 from .recorder import MANUAL_APPROACH_FT
 from .store import DAY_S
 from .store import Flight
-from .store import FlightRow
 from .store import FlightStore
+from .store import Gate
 from .store import Landing
 from .store import ListFilter
+from .store import Touchdown
 from .store import TrackPoint
 
 # (icao, runway 27L) -> its heading, as Generator.runway_heading gives it
@@ -104,7 +104,7 @@ def _chip(text: str, colour: str | None = None):
 
 
 def _list_row(
-    row: FlightRow,
+    flight: Flight,
     board: Board,
     open_detail: Callable[[], None],
     selected: Collection[int],
@@ -115,7 +115,7 @@ def _list_row(
     with tags for missed checklist items, whether its last approach was
     stable and the landing score, and a replay button when it has one; then
     when, how long and trip fuel"""
-    flight, missed = row.flight, row.missed
+    touchdown = flight.touchdown
     with ui.item(on_click=open_detail).classes("w-full px-2"):
         # Ticking the box doesn't open the flight
         if on_select:
@@ -132,17 +132,17 @@ def _list_row(
                     " ".join(filter(None, [flight.flight_no, _route(flight, board)]))
                 ).classes("text-subtitle2")
                 ui.space()
-                if missed:
-                    _chip(f"{missed} missed", NOTE_COLOUR)
-                if row.stable is not None:
+                if flight.missed:
+                    _chip(f"{flight.missed} missed", NOTE_COLOUR)
+                if flight.stable is not None:
                     _chip(
-                        "Stable" if row.stable else "Unstable",
-                        PART_COLOURS["good" if row.stable else "fair"],
+                        "Stable" if flight.stable else "Unstable",
+                        PART_COLOURS["good" if flight.stable else "fair"],
                     )
-                if row.score is not None:
+                if touchdown and touchdown.score is not None:
                     _chip(
-                        f"{row.score}/100",
-                        PART_COLOURS.get(share_grade(row.score, 100)),
+                        f"{touchdown.score}/100",
+                        PART_COLOURS.get(share_grade(touchdown.score, 100)),
                     )
                 if replay:
                     # Opens the replay without opening the flight
@@ -216,24 +216,24 @@ def _flight_list(
 
     @ui.refreshable
     def rows():
-        listed = store.rows((shown["page"] - 1) * size, size, shown["find"])
+        listed = store.flights(shown["find"], size, (shown["page"] - 1) * size)
         if not listed and shown["find"]:
             ui.label("No flights match").classes("text-grey-6 q-pa-md")
             return
         with ui.list().props("separator").classes("w-full"):
             month = None
-            for row in listed:
-                if review and _month(row.flight.date) != month:
-                    month = _month(row.flight.date)
+            for flight in listed:
+                if review and _month(flight.date) != month:
+                    month = _month(flight.date)
                     ui.item_label(month).props("header").classes("review-month")
                 _list_row(
-                    row,
+                    flight,
                     board,
-                    lambda i=row.flight.id: open_detail(i),
+                    lambda i=flight.id: open_detail(i),
                     selected,
                     on_select,
-                    (lambda i=row.flight.id: replay(i))
-                    if replay and store.has_landing(row.flight.id)
+                    (lambda i=flight.id: replay(i))
+                    if replay and flight.has_replay
                     else None,
                 )
 
@@ -433,7 +433,7 @@ def flight_page(
     get buttons and the arrow keys calling open_flight with them. tab is
     the tab shown first, and on_tab gets each tab picked. runway_heading
     gives the true heading of an ICAO code's runway."""
-    has_replay = replay and store.has_landing(flight.id)
+    has_replay = replay and flight.has_replay
     newer, older = neighbours
     with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
         with ui.row().classes("w-full items-center gap-1"):
@@ -606,7 +606,9 @@ class FlightLogDialog:
                     _totals(
                         self._store,
                         lambda flight_id, chart: self._detail(
-                            self._store.flight(flight_id), dialog, chart
+                            self._store.flight(flight_id, load_tracks=True),
+                            dialog,
+                            chart,
                         ),
                         self.show_review if self._review and self._replay else None,
                     )
@@ -661,7 +663,7 @@ class FlightLogDialog:
             refresh_rows = _flight_list(
                 self._store,
                 self._board,
-                lambda i: self._detail(self._store.flight(i), dialog),
+                lambda i: self._detail(self._store.flight(i, load_tracks=True), dialog),
                 self._replay,
                 selected,
                 select,
@@ -688,7 +690,7 @@ class FlightLogDialog:
         ):
             replay = (
                 (lambda: self._replay(flight.id))
-                if self._replay and self._store.has_landing(flight.id)
+                if self._replay and flight.has_replay
                 else None
             )
             _flight_body(
@@ -767,9 +769,7 @@ def _flight_body(
         with ui.tab_panel(fuel).classes("p-0"):
             _fuel_and_load(flight)
         with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
-            _takeoff_and_landing(
-                flight, board, runway_heading, store.gates(flight.id), replay
-            )
+            _takeoff_and_landing(flight, board, runway_heading, replay)
         with ui.tab_panel(checklist).classes("p-0"):
             _checklist(flight.checklist)
     with tiles:
@@ -1326,7 +1326,7 @@ def _tiles(
             "Landing",
             f"{touchdown.score}/100",
             f"{touchdown.vs_fpm:.0f} fpm · {touchdown.g:.2f} g",
-            PART_COLOURS.get(touchdown.score_grade),
+            PART_COLOURS.get(scoring.score_grade(touchdown)),
             tab=takeoff_landing,
         )
     else:
@@ -1372,7 +1372,7 @@ def _overview(flight: Flight, store: FlightStore, editable: bool = False):
 
     @ui.refreshable
     def body():
-        track = store.track(flight.id)
+        track = flight.track
         if len(track) < 2:
             ui.label("No track recorded").classes("text-grey-6")
             return
@@ -1390,7 +1390,7 @@ def _overview(flight: Flight, store: FlightStore, editable: bool = False):
                 chart = _profile_chart(track, brush=editable)
         if bar:
             with bar:
-                _crop_bar(flight, store, track, chart, body.refresh)
+                _crop_bar(flight, store, chart, body.refresh)
         _link_hover(track_map, chart, track)
 
     body()
@@ -1409,13 +1409,13 @@ def _overview(flight: Flight, store: FlightStore, editable: bool = False):
 def _crop_bar(
     flight: Flight,
     store: FlightStore,
-    track: list[TrackPoint],
     chart: ui.echart,
     cropped: Callable[[], Any],
 ):
     """Edit, then a range dragged across the profile chart and Save, which
     after a confirm drops the track points outside it; cropped is called
     once they are gone"""
+    track = flight.track
     minutes = _minutes(track)
     picked = {"range": None}
 
@@ -1488,7 +1488,8 @@ def _crop_bar(
         sure.open()
 
     def crop(sure: ui.dialog, first: int, last: int):
-        store.crop_track(flight.id, first, last)
+        flight.track = track[first : last + 1]
+        store.save(flight)
         sure.close()
         cropped()
 
@@ -1619,7 +1620,6 @@ def _takeoff_and_landing(
     flight: Flight,
     board: Board,
     runway_heading: RunwayHeading,
-    gates: list[Gate],
     replay: Callable[[], None] | None = None,
 ):
     """Side by side, each with its airport's METAR; the approach gates
@@ -1627,7 +1627,7 @@ def _takeoff_and_landing(
     speeds = (
         f"{flight.v1} / {flight.vr} / {flight.v2}" if flight.v1 is not None else "-"
     )
-    touchdown = flight.touchdown
+    touchdown, gates = flight.touchdown, flight.gates
     with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
         with _card(
             f"Takeoff {_join(_place(flight.dep, board), flight.dep_runway and f'RW{flight.dep_runway}')}"
@@ -1675,30 +1675,32 @@ def _takeoff_and_landing(
                     ("Landing weight", _t(flight.landing_weight_kg)),
                     (
                         "Touchdown",
-                        touchdown.point_text
+                        scoring.point_text(touchdown)
                         if touchdown and touchdown.runway
                         else None,
                     ),
                     (
                         "Centreline",
-                        touchdown.centre_text
+                        scoring.centre_text(touchdown)
                         if touchdown and touchdown.runway
                         else None,
                     ),
                     (
                         "Crab",
-                        touchdown.crab_text
+                        scoring.crab_text(touchdown)
                         if touchdown and touchdown.crab is not None
                         else None,
                     ),
-                    ("Wind", touchdown.wind_text if touchdown else None),
+                    ("Wind", scoring.wind_text(touchdown) if touchdown else None),
                 ]
             )
             if touchdown:
                 with ui.row().classes("items-baseline gap-2"):
                     ui.label("Score").classes("text-grey-6")
-                    ui.label(f"{touchdown.score}/100 {touchdown.rating}").style(
-                        f"color: {PART_COLOURS.get(touchdown.score_grade, 'inherit')}"
+                    ui.label(
+                        f"{touchdown.score}/100 {scoring.rating(touchdown)}"
+                    ).style(
+                        f"color: {PART_COLOURS.get(scoring.score_grade(touchdown), 'inherit')}"
                     )
                     ui.button(
                         "Breakdown",
