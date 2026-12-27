@@ -153,6 +153,42 @@ port 8080, so give the review server another `--port` to run both.
 
 <img src="docs/screenshots/review.png" alt="Review server" width="800">
 
+### Docker
+
+GitHub builds an image from `main` and from each tag, with the same name:
+
+```sh
+docker pull ghcr.io/stufisher/plan:main
+```
+
+To build it yourself, from the repository root. It clones `main` from GitHub, or another
+branch or tag with `--build-arg REF=name`, and `--no-cache` makes a rebuild clone again:
+
+```sh
+docker build --no-cache -t plan plan
+```
+
+Review server:
+
+```sh
+docker run -d --name plan-review -p 8080:8080 -e REVIEW=1 \
+  -e PLAN_DB_URL="mariadb+pymysql://user:password@host/plan" \
+  -v "$HOME/X-Plane 12:/xplane:ro" -v plan-data:/data ghcr.io/stufisher/plan:main
+```
+
+Leave out `REVIEW` to run the full app, which needs to write plans to the X-Plane folder,
+so mount it without `:ro`. Open it at <http://localhost:8080>.
+
+| Variable | |
+|---|---|
+| `REVIEW` | `1` runs the review server |
+| `PLAN_DB_URL` | MariaDB flight log, otherwise SQLite in `/data` |
+| `XPLANE_FOLDER` | X-Plane folder inside the container (default: `/xplane`) |
+| `XPLANE_HOST` | machine running X-Plane (default: `host.docker.internal`) |
+
+Arguments after the image name go to `plan-ui`, such as `--migrate`. After using the update
+button, `docker restart` the container; recreating it goes back to the image's version.
+
 ### Command line generator
 
 ```sh
