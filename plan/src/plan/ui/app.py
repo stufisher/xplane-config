@@ -773,7 +773,7 @@ def _main(reload: bool, show: bool):
     parser.add_argument(
         "--review",
         action="store_true",
-        help="Serve the flight log read-only to other browsers, with no sim connection",
+        help="Serve the flight log and planner to other browsers, with no sim connection",
     )
     parser.add_argument(
         "--listen",
