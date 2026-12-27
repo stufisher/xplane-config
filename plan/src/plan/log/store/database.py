@@ -69,7 +69,13 @@ def _mariadb() -> Engine:
     if not url:
         raise FlightLogError("Set PLAN_DB_URL to the MariaDB server's URL")
     # The server closes idle connections, so each is checked before use
-    return create_engine(url, pool_pre_ping=True)
+    engine = create_engine(url, pool_pre_ping=True)
+    # Never the whole URL, which has the password
+    server = f"{engine.url.host}:{engine.url.port or 3306}"
+    logger.info(f"Flight log database: connecting to MariaDB at {server}")
+    engine.connect().close()
+    logger.info("Flight log database: connected")
+    return engine
 
 
 def create_tables():
@@ -98,6 +104,7 @@ def open_sqlite(path: str | Path | None = None, read_only: bool = False) -> Engi
     if str(path) == ":memory:":
         schema.create(engine)
         return engine
+    logger.info(f"Flight log database: opening {path or DATA_DIR / DB_FILE}")
     try:
         exists = schema.has_tables(engine)
     except OperationalError:
