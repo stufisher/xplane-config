@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -24,7 +25,9 @@ from ..core.weather import is_wet
 from ..core.weather import metar_temp
 from ..core.weather import metar_wind
 from ..core.weather import wind_components
+from ..log.store import PlannedRoute
 from ..map.route_map import RouteMap
+from ..map.route_map import Segments
 from ..route.divert import Brake
 from ..route.divert import RunwayEnd
 from ..route.divert import Speeds
@@ -49,6 +52,8 @@ AUTO = "Auto"
 PLAN_BATCH = 5
 # Route map beside each table
 MAP_WIDTH = "260px"
+# Planned routes on a page of their table
+PLANNED_PAGE = 10
 
 
 def hours_minutes(minutes: float) -> str:
@@ -282,8 +287,8 @@ def sort_rows(rows: list[dict[str, Any]], hardest_first: bool) -> list[dict[str,
 
 
 class PlannerDialog:
-    """Existing plans on one tab, with weather and runway difficulty, and a
-    generator for new plans on the other."""
+    """Tabs of the existing plans, with weather and runway difficulty, the
+    routes planned on the review server, and a generator for new plans."""
 
     def __init__(
         self,
@@ -295,6 +300,8 @@ class PlannerDialog:
         metar: MetarLookup,
         winds: Callable[[], Winds | None],
         stations: Callable[[], dict[str, LatLon]],
+        flown: Callable[[], dict[tuple[str, str | None], int]],
+        planned_routes: Callable[[], list[PlannedRoute]],
         on_select: Callable[[str], None],
         on_generated: Callable[[str], None],
     ):
@@ -303,6 +310,8 @@ class PlannerDialog:
         location() gives the aircraft (lat, lon) or None,
         metar(icao) the latest METAR or None, winds() the Winds or None,
         stations() maps METAR stations to (lat, lon),
+        flown() maps (departure, where it landed) ICAOs to the flights logged,
+        planned_routes() lists the routes planned, newest first,
         on_select(path) loads an existing plan and on_generated(path) runs
         after a save."""
         self._generator = generator
@@ -316,6 +325,8 @@ class PlannerDialog:
         self._auto_cruise = None
         self._winds = winds
         self._stations = stations
+        self._flown = flown
+        self._planned_routes = planned_routes
         self._location = location
         self._metar = metar
         self._on_select = on_select
@@ -332,16 +343,19 @@ class PlannerDialog:
             ),
         ):
             with ui.row().classes("w-full items-center no-wrap"):
-                with ui.tabs().classes("flex-1") as tabs:
+                with ui.tabs().classes("flex-1") as self._tabs:
                     plans_tab = ui.tab("Plans")
-                    new_tab = ui.tab("New plan")
+                    planned_tab = ui.tab("Planned")
+                    self._new_tab = ui.tab("New plan")
                 ui.button(icon="close", on_click=self._dialog.close).props(
                     "flat round dense"
                 ).tooltip("Close")
-            with ui.tab_panels(tabs, value=plans_tab).classes("w-full"):
+            with ui.tab_panels(self._tabs, value=plans_tab).classes("w-full"):
                 with ui.tab_panel(plans_tab).classes("p-1"):
                     self._build_plans()
-                with ui.tab_panel(new_tab).classes("p-1"):
+                with ui.tab_panel(planned_tab).classes("p-1"):
+                    self._build_planned()
+                with ui.tab_panel(self._new_tab).classes("p-1"):
                     self._build_generate()
 
     async def open(self):
@@ -412,6 +426,12 @@ class PlannerDialog:
                         "sortable": True,
                     },
                     {
+                        "name": "flown",
+                        "label": "Flown",
+                        "field": "flown",
+                        "sortable": True,
+                    },
+                    {
                         "name": "dep_wx",
                         "label": "Dep weather",
                         "field": "dep_wx",
@@ -471,7 +491,11 @@ class PlannerDialog:
         self._plans_table.on("row-click", self._preview_plan)
 
     def _plan_row(
-        self, plan: FMSPlan, winds: Winds | None, stations: dict[str, LatLon]
+        self,
+        plan: FMSPlan,
+        winds: Winds | None,
+        stations: dict[str, LatLon],
+        flown: dict[tuple[str, str | None], int],
     ) -> dict[str, Any]:
         """Table row for an existing plan, judged on its planned runways and
         the weather along its route."""
@@ -539,6 +563,7 @@ class PlannerDialog:
             "nm": round(distance) if distance else "",
             "time": hours_minutes(minutes) if distance else "",
             "minutes": minutes,
+            "flown": flown.get((plan.ADEP, plan.ADES), 0),
             "dep_wx": weather_text(weather[0]),
             "dep_wx_colour": severity_colour(weather[0].score),
             "arr_wx": weather_text(weather[1]),
@@ -572,7 +597,13 @@ class PlannerDialog:
     async def _load_plans(self):
         def setup():
             # Reading the plan folder and the weather is slow, keep it off the UI
-            return self._plans(), self._winds(), self._stations()
+            return (
+                self._plans(),
+                self._winds(),
+                self._stations(),
+                self._flown(),
+                self._planned_routes(),
+            )
 
         def progress(done: int, total: int, text: str):
             self._plans_progress.set_value(done / total if total else 0)
@@ -584,13 +615,15 @@ class PlannerDialog:
         rows = []
         try:
             with busy(self._plans_table, self._plans_refresh):
-                plans, winds, stations = await run.io_bound(setup)
+                plans, winds, stations, flown, planned = await run.io_bound(setup)
+                self._show_planned(planned, plans, flown)
                 # Small batches so the bar moves while the rows are worked out
                 for start in range(0, len(plans), PLAN_BATCH):
                     batch = plans[start : start + PLAN_BATCH]
                     rows += await run.io_bound(
                         lambda batch=batch: [
-                            self._plan_row(plan, winds, stations) for plan in batch
+                            self._plan_row(plan, winds, stations, flown)
+                            for plan in batch
                         ]
                     )
                     progress(len(rows), len(plans), f"{len(rows)} / {len(plans)} plans")
@@ -651,6 +684,132 @@ class PlannerDialog:
             return
         self._dialog.close()
         self._on_select(e.selection[0]["path"])
+
+    # Planned routes
+
+    def _build_planned(self):
+        with ui.row().classes("w-full no-wrap gap-2"):
+            self._planned_table = (
+                ui.table(
+                    columns=[
+                        {
+                            "name": name,
+                            "label": label,
+                            "field": name,
+                            "align": align,
+                            "sortable": sortable,
+                        }
+                        for name, label, align, sortable in (
+                            ("dep", "From", "left", True),
+                            ("arr", "To", "left", True),
+                            ("nm", "nm", "right", True),
+                            ("time", "Block", "right", True),
+                            ("flown", "Flown", "right", True),
+                            ("created", "Created", "left", False),
+                            ("path", "FMS plan", "left", False),
+                        )
+                    ],
+                    rows=[],
+                    row_key="id",
+                    pagination=PLANNED_PAGE,
+                )
+                .props('dense no-data-label="No planned routes"')
+                .classes("flex-1 min-w-0")
+            )
+            self._planned_map = RouteMap()
+            self._planned_map.leaflet.style(f"width: {MAP_WIDTH}; height: 320px")
+        self._planned_table.add_slot(
+            "body-cell-flown",
+            """<q-td :props="props">
+                <span v-if="props.value" class="text-positive">
+                    <q-icon name="flight" /> {{ props.value }}×
+                </span>
+            </q-td>""",
+        )
+        self._planned_table.add_slot(
+            "body-cell-path",
+            """<q-td :props="props">
+                <q-btn dense flat no-caps color="secondary"
+                       :icon="props.value ? 'file_open' : 'add'"
+                       :label="props.value ? 'Load' : 'Create'"
+                       @click.stop="$parent.$emit('fms_plan', props.row)" />
+            </q-td>""",
+        )
+        self._planned_table.on("fms_plan", lambda e: self._use_planned(e.args))
+        self._planned_table.on(
+            "row-click",
+            lambda e: self._planned_map.show(
+                self._straight_line([e.args[1]["adep"], e.args[1]["ades"]])
+            ),
+        )
+
+    def _show_planned(
+        self,
+        routes: list[PlannedRoute],
+        plans: list[FMSPlan],
+        flown: dict[tuple[str, str | None], int],
+    ):
+        paths = {}
+        for plan in plans:
+            ends = (plan.ADEP, plan.ADES)
+            # The generator's own file is used before others for the route
+            generated = os.path.basename(self._generator.plan_path(*ends))
+            if ends not in paths or os.path.basename(plan.file_path) == generated:
+                paths[ends] = plan.file_path
+
+        def place(icao: str) -> str:
+            iata, city = self._generator.board(icao)
+            return f"{' '.join(filter(None, (city, iata)))} ({icao})".strip()
+
+        rows = []
+        for route in routes:
+            ends = (route.dep, route.arr)
+            distance = self._generator.distance_nm(*ends)
+            rows.append(
+                {
+                    "id": route.id,
+                    "adep": route.dep,
+                    "ades": route.arr,
+                    "dep": place(route.dep),
+                    "arr": place(route.arr),
+                    "nm": round(distance) if distance else "",
+                    "time": hours_minutes(route.block_min),
+                    "flown": flown.get(ends, 0),
+                    "created": f"{route.created:%d %b %Y}",
+                    # None without an FMS plan
+                    "path": paths.get(ends),
+                }
+            )
+        self._planned_table.rows = rows
+        self._planned_table.update()
+
+    async def _use_planned(self, row: dict[str, Any]):
+        """Loads the route's plan, or starts a new one without any"""
+        if row["path"]:
+            self._dialog.close()
+            self._on_select(row["path"])
+        else:
+            await self._start_plan(row["adep"], row["ades"])
+
+    async def _start_plan(self, adep: str, ades: str):
+        """The new plan tab with both airports filled in, ready to generate"""
+        self._tabs.value = self._new_tab
+        # Loosens the filters only until they offer both airports
+        for box, value in (
+            (self._major, False),
+            (self._scheduled_only, False),
+            (self._small, True),
+        ):
+            if adep in self._departure.options and ades in self._arrival.options:
+                break
+            box.value = value
+            await self._filter_changed()
+        self._departure.value = adep
+        if self._arrival.value == ades:
+            await self._find()
+        else:
+            # Its change handler finds it
+            self._arrival.value = ades
 
     # New plan
 
@@ -848,9 +1007,13 @@ class PlannerDialog:
             self._dep_rwy.set_options([AUTO], value=AUTO)
 
     def _show_route(self):
-        """Departure and the chosen destination joined by a straight line"""
+        """Departure and the chosen destination"""
         adep = (self._departure.value or "").strip().upper()
         icaos = [icao for icao in (adep, self._destination) if icao]
+        self._new_map.show(self._straight_line(icaos))
+
+    def _straight_line(self, icaos: Sequence[str]) -> Segments:
+        """The airports joined by a straight line"""
         positions = self._generator.positions(icaos)
         points = [
             SimpleNamespace(name=icao, latitude=lat, longitude=lon)
@@ -858,7 +1021,7 @@ class PlannerDialog:
             if icao in positions
             for lat, lon in [positions[icao]]
         ]
-        self._new_map.show([("ENRT", points)] if points else [])
+        return [("ENRT", points)] if points else []
 
     def _update_range_label(self):
         value = self._range.value

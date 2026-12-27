@@ -566,6 +566,11 @@ class Generator:
             return [i for i in pool if self._airports[i].get("type") == "large_airport"]
         return pool
 
+    def plannable(self, small: bool = False) -> list[str]:
+        """Every airport plans can be made for, scheduled service or not; small
+        adds small airfields"""
+        return self._pool(False, small)
+
     def airport_choices(
         self, scheduled_only: bool = True, small: bool = False, major: bool = False
     ) -> dict[str, str]:

@@ -99,7 +99,7 @@
     border-bottom: 1px solid #333;
 }
 
-/* Weather page: the airport details a click on a METAR dot opens */
+/* Planner page: the airport details a click on a METAR dot opens */
 .metar-popup .leaflet-popup-content-wrapper,
 .metar-popup .leaflet-popup-tip {
     background: #1d1d1d;
@@ -116,4 +116,17 @@
 }
 .metar-popup .leaflet-popup-content a {
     color: var(--q-secondary);
+}
+.metar-popup .metar-links {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+.metar-popup .metar-links button {
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: var(--q-primary);
+    color: #fff;
+    cursor: pointer;
 }

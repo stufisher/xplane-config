@@ -11,7 +11,7 @@ WORKDIR /app
 RUN git clone --branch "$REF" https://github.com/stufisher/xplane-config . \
     && pip install --no-cache-dir -e "./plan[mariadb]"
 
-# REVIEW: 1 serves the flight log read-only, with no sim connection
+# REVIEW: 1 serves the flight log and planner, with no sim connection
 # PLAN_DB_URL: the MariaDB flight log's URL, empty for SQLite in /data
 # XPLANE_HOST: the machine running X-Plane, not used by REVIEW
 ENV REVIEW="" \

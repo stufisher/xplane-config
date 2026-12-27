@@ -367,6 +367,8 @@ class UI:
             metar=self._plan.weather.metar,
             winds=self._plan.weather.winds_aloft,
             stations=self.metar_stations,
+            flown=self._flight_log.store.times_flown,
+            planned_routes=self._flight_log.store.planned_routes,
             on_select=self.show_plan,
             on_generated=self.plan_generated,
         )
@@ -771,7 +773,7 @@ def _main(reload: bool, show: bool):
     parser.add_argument(
         "--review",
         action="store_true",
-        help="Serve the flight log read-only to other browsers, with no sim connection",
+        help="Serve the flight log and planner to other browsers, with no sim connection",
     )
     parser.add_argument(
         "--listen",

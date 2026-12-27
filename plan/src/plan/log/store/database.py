@@ -43,7 +43,7 @@ def mariadb_url() -> str | None:
 
 
 def _sqlite(path: str | Path | None = None, mode: str = "rw") -> Engine:
-    """mode is ro, rw, or rwc to create the file; path defaults to the app's
+    """mode is rw, or rwc to create the file; path defaults to the app's
     own log"""
     if str(path) == ":memory:":
         # The database is its connection, so every thread shares the one
@@ -98,9 +98,9 @@ def migrate_tables():
         open_sqlite()
 
 
-def open_sqlite(path: str | Path | None = None, read_only: bool = False) -> Engine:
+def open_sqlite(path: str | Path | None = None) -> Engine:
     """The SQLite log, first created or brought up to date"""
-    engine = _sqlite(path, "ro" if read_only else "rw")
+    engine = _sqlite(path)
     if str(path) == ":memory:":
         schema.create(engine)
         return engine

@@ -15,6 +15,7 @@ from .tables.flight import fix_off_block
 from .tables.gate import Gate
 from .tables.landing_recording import LandingRecording
 from .tables.landing_sample import LandingSample
+from .tables.planned_route import PlannedRoute
 from .tables.touchdown import Touchdown
 from .tables.track_point import TrackPoint
 
@@ -29,6 +30,7 @@ __all__ = [
     "LandingRecording",
     "LandingSample",
     "ListFilter",
+    "PlannedRoute",
     "Touchdown",
     "TrackPoint",
     "copy_log",
