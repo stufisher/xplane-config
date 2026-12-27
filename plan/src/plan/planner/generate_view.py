@@ -295,6 +295,7 @@ class PlannerDialog:
         metar: MetarLookup,
         winds: Callable[[], Winds | None],
         stations: Callable[[], dict[str, LatLon]],
+        flown: Callable[[], dict[tuple[str, str | None], int]],
         on_select: Callable[[str], None],
         on_generated: Callable[[str], None],
     ):
@@ -303,6 +304,7 @@ class PlannerDialog:
         location() gives the aircraft (lat, lon) or None,
         metar(icao) the latest METAR or None, winds() the Winds or None,
         stations() maps METAR stations to (lat, lon),
+        flown() maps (departure, where it landed) ICAOs to the flights logged,
         on_select(path) loads an existing plan and on_generated(path) runs
         after a save."""
         self._generator = generator
@@ -316,6 +318,7 @@ class PlannerDialog:
         self._auto_cruise = None
         self._winds = winds
         self._stations = stations
+        self._flown = flown
         self._location = location
         self._metar = metar
         self._on_select = on_select
@@ -412,6 +415,12 @@ class PlannerDialog:
                         "sortable": True,
                     },
                     {
+                        "name": "flown",
+                        "label": "Flown",
+                        "field": "flown",
+                        "sortable": True,
+                    },
+                    {
                         "name": "dep_wx",
                         "label": "Dep weather",
                         "field": "dep_wx",
@@ -471,7 +480,11 @@ class PlannerDialog:
         self._plans_table.on("row-click", self._preview_plan)
 
     def _plan_row(
-        self, plan: FMSPlan, winds: Winds | None, stations: dict[str, LatLon]
+        self,
+        plan: FMSPlan,
+        winds: Winds | None,
+        stations: dict[str, LatLon],
+        flown: dict[tuple[str, str | None], int],
     ) -> dict[str, Any]:
         """Table row for an existing plan, judged on its planned runways and
         the weather along its route."""
@@ -539,6 +552,7 @@ class PlannerDialog:
             "nm": round(distance) if distance else "",
             "time": hours_minutes(minutes) if distance else "",
             "minutes": minutes,
+            "flown": flown.get((plan.ADEP, plan.ADES), 0),
             "dep_wx": weather_text(weather[0]),
             "dep_wx_colour": severity_colour(weather[0].score),
             "arr_wx": weather_text(weather[1]),
@@ -572,7 +586,7 @@ class PlannerDialog:
     async def _load_plans(self):
         def setup():
             # Reading the plan folder and the weather is slow, keep it off the UI
-            return self._plans(), self._winds(), self._stations()
+            return self._plans(), self._winds(), self._stations(), self._flown()
 
         def progress(done: int, total: int, text: str):
             self._plans_progress.set_value(done / total if total else 0)
@@ -584,13 +598,14 @@ class PlannerDialog:
         rows = []
         try:
             with busy(self._plans_table, self._plans_refresh):
-                plans, winds, stations = await run.io_bound(setup)
+                plans, winds, stations, flown = await run.io_bound(setup)
                 # Small batches so the bar moves while the rows are worked out
                 for start in range(0, len(plans), PLAN_BATCH):
                     batch = plans[start : start + PLAN_BATCH]
                     rows += await run.io_bound(
                         lambda batch=batch: [
-                            self._plan_row(plan, winds, stations) for plan in batch
+                            self._plan_row(plan, winds, stations, flown)
+                            for plan in batch
                         ]
                     )
                     progress(len(rows), len(plans), f"{len(rows)} / {len(plans)} plans")

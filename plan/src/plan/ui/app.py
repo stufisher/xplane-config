@@ -367,6 +367,7 @@ class UI:
             metar=self._plan.weather.metar,
             winds=self._plan.weather.winds_aloft,
             stations=self.metar_stations,
+            flown=self._flight_log.store.times_flown,
             on_select=self.show_plan,
             on_generated=self.plan_generated,
         )
