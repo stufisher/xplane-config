@@ -5,11 +5,16 @@ from sqlalchemy import Text
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.orm import MappedAsDataclass
 
-# Text compares case-sensitively on MariaDB, as it does on SQLite
+# Text compares case-sensitively on MariaDB, as it does on SQLite. SQLAlchemy
+# reads the options of the URL's own scheme, mariadb:// or mysql://
 TABLE_OPTIONS = {
-    "mysql_engine": "InnoDB",
-    "mysql_charset": "utf8mb4",
-    "mysql_collate": "utf8mb4_bin",
+    f"{scheme}_{option}": value
+    for scheme in ("mariadb", "mysql")
+    for option, value in (
+        ("engine", "InnoDB"),
+        ("charset", "utf8mb4"),
+        ("collate", "utf8mb4_bin"),
+    )
 }
 
 

@@ -11,16 +11,12 @@ class LandingSample(Base):
     """One sample as the sim gives it; None for what it didn't send"""
 
     __tablename__ = "landing_samples"
-    __table_args__ = (
-        Index("landing_samples_flight", "flight_id", "approach"),
-        TABLE_OPTIONS,
-    )
+    __table_args__ = (Index("landing_samples_replay", "replay_id"), TABLE_OPTIONS)
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False, repr=False)
-    flight_id: Mapped[int] = mapped_column(
-        ForeignKey("flights.id", ondelete="CASCADE"), init=False, repr=False
+    replay_id: Mapped[int] = mapped_column(
+        ForeignKey("landing_replays.id", ondelete="CASCADE"), init=False, repr=False
     )
-    approach: Mapped[int] = mapped_column(init=False, repr=False)
     t: Mapped[float] = mapped_column(comment="Seconds from the first sample")
     lat: Mapped[float]
     lon: Mapped[float]

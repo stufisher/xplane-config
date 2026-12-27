@@ -1,10 +1,10 @@
 from sqlalchemy import ForeignKey
-from sqlalchemy import and_
+from sqlalchemy import UniqueConstraint
 from sqlalchemy.orm import Mapped
-from sqlalchemy.orm import foreign
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 
+from ..base import TABLE_OPTIONS
 from ..base import Base
 from .landing_sample import LandingSample
 
@@ -13,21 +13,14 @@ class LandingRecording(Base):
     """A recorded landing approach"""
 
     __tablename__ = "landing_replays"
+    __table_args__ = (UniqueConstraint("flight_id", "approach"), TABLE_OPTIONS)
 
+    id: Mapped[int] = mapped_column(primary_key=True, init=False, repr=False)
     flight_id: Mapped[int] = mapped_column(
-        ForeignKey("flights.id", ondelete="CASCADE"),
-        primary_key=True,
-        init=False,
-        repr=False,
+        ForeignKey("flights.id", ondelete="CASCADE"), init=False, repr=False
     )
-    approach: Mapped[int] = mapped_column(
-        primary_key=True, init=False, comment="As Gate.approach"
-    )
+    approach: Mapped[int] = mapped_column(init=False, comment="As Gate.approach")
     samples: Mapped[list[LandingSample]] = relationship(
-        primaryjoin=lambda: and_(
-            LandingRecording.flight_id == foreign(LandingSample.flight_id),
-            LandingRecording.approach == foreign(LandingSample.approach),
-        ),
         order_by=LandingSample.id,
         cascade="all, delete-orphan",
         passive_deletes=True,

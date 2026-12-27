@@ -129,8 +129,10 @@ export PLAN_DB_URL="mariadb+pymysql://user:password@host/plan"
 plan-ui --create
 ```
 
-`--create` adds only the tables that are missing. On MariaDB they are never created
-otherwise. `--review` uses the same URL, and only needs a user with `SELECT` rights.
+After an update that changes the tables, `plan-ui --migrate` brings them up to date;
+see [the migrations](src/plan/log/store/migrations/README.md). A SQLite log is created
+and migrated when the app starts, a MariaDB one only by these two commands.
+`--review` uses the same URL, and only needs a user with `SELECT` rights.
 
 To copy the flights from one to the other, into an empty log:
 

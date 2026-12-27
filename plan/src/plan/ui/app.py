@@ -44,6 +44,7 @@ from ..log.store import LandingRecording
 from ..log.store import Touchdown
 from ..log.store import copy_log
 from ..log.store import create_tables
+from ..log.store import migrate_tables
 from ..map.metar_dots import DOTS_ROUTE
 from ..map.metar_dots import MetarDots
 from ..map.metar_dots import metar_reports
@@ -778,11 +779,22 @@ def _main(reload: bool, show: bool):
     parser.add_argument(
         "--create",
         action="store_true",
-        help="Create the flight log's missing tables and exit",
+        help="Create the flight log database's tables and exit",
+    )
+    parser.add_argument(
+        "--migrate",
+        action="store_true",
+        help="Bring the flight log database's tables up to date and exit",
     )
     for option, text in (
-        ("--sqlite-to-mariadb", "a SQLite flight log to PLAN_DB_URL's MariaDB"),
-        ("--mariadb-to-sqlite", "PLAN_DB_URL's MariaDB flight log to a SQLite one"),
+        (
+            "--sqlite-to-mariadb",
+            "a SQLite flight log database to PLAN_DB_URL's MariaDB",
+        ),
+        (
+            "--mariadb-to-sqlite",
+            "PLAN_DB_URL's MariaDB flight log database to a SQLite one",
+        ),
     ):
         parser.add_argument(
             option,
@@ -795,6 +807,9 @@ def _main(reload: bool, show: bool):
     args = parser.parse_args()
     if args.create:
         create_tables()
+        return
+    if args.migrate:
+        migrate_tables()
         return
     if path := args.sqlite_to_mariadb or args.mariadb_to_sqlite:
         copied = copy_log(bool(args.sqlite_to_mariadb), path)

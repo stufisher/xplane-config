@@ -1,5 +1,5 @@
-"""Opens the flight log's database, SQLite or MariaDB, creates its tables and
-copies between the two"""
+"""Opens the flight log's database, SQLite or MariaDB, and copies between
+the two"""
 
 import logging
 import os
@@ -12,15 +12,17 @@ from sqlalchemy import create_engine
 from sqlalchemy import event
 from sqlalchemy import func
 from sqlalchemy import insert
-from sqlalchemy import inspect
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import ConnectionPoolEntry
 from sqlalchemy.pool import StaticPool
 
 from ...core.paths import DATA_DIR
+from . import schema
 from .base import Base
+from .schema import FlightLogError
 from .tables.flight import Flight
+from .tables.schema_version import SchemaVersion
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +34,6 @@ COPY_ROWS = 1000
 def _foreign_keys_on(connection: sqlite3.Connection, _record: ConnectionPoolEntry):
     """SQLite enforces foreign keys, and so the cascades, only when asked"""
     connection.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY, True)
-
-
-class FlightLogError(Exception):
-    """The database can't be used as it is; the message says what to do"""
 
 
 def mariadb_url() -> str | None:
@@ -74,51 +72,67 @@ def _mariadb() -> Engine:
     return create_engine(url, pool_pre_ping=True)
 
 
-def _create_sqlite_tables(path: str | Path | None):
-    if path is None:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-    engine = _sqlite(path, "rwc")
-    Base.metadata.create_all(engine)
-    engine.dispose()
-
-
 def create_tables():
-    """Creates the tables the app's database lacks, leaving the others as they
-    are"""
+    """Creates the tables of the app's log, which must not have any yet"""
     if mariadb_url():
-        Base.metadata.create_all(_mariadb())
+        engine = _mariadb()
     else:
-        _create_sqlite_tables(None)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        engine = _sqlite(mode="rwc")
+    if schema.has_tables(engine):
+        raise FlightLogError("The flight log database already has its tables")
+    schema.create(engine)
 
 
-def _missing_tables(engine: Engine) -> str:
-    """The names of the tables the database lacks, empty without any"""
-    present = inspect(engine).get_table_names()
-    return ", ".join(sorted(Base.metadata.tables.keys() - set(present)))
+def migrate_tables():
+    """Brings the tables of the app's log up to date"""
+    if mariadb_url():
+        schema.migrate(_mariadb_with_tables())
+    else:
+        open_sqlite()
 
 
 def open_sqlite(path: str | Path | None = None, read_only: bool = False) -> Engine:
-    """The SQLite log, first creating what it lacks"""
+    """The SQLite log, first created or brought up to date"""
     engine = _sqlite(path, "ro" if read_only else "rw")
     if str(path) == ":memory:":
-        Base.metadata.create_all(engine)
+        schema.create(engine)
         return engine
     try:
-        missing = _missing_tables(engine)
+        exists = schema.has_tables(engine)
     except OperationalError:
-        missing = "database"
-    if missing:
-        logger.warning(f"Flight log: creating missing {missing}")
-        _create_sqlite_tables(path)
+        exists = False
+    if not exists:
+        logger.warning("Flight log database: creating its tables")
+        if path is None:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+        writable = _sqlite(path, "rwc")
+        schema.create(writable)
+        writable.dispose()
+    elif schema.outstanding(engine):
+        writable = _sqlite(path)
+        schema.migrate(writable)
+        writable.dispose()
+    return engine
+
+
+def _mariadb_with_tables() -> Engine:
+    engine = _mariadb()
+    if not schema.has_tables(engine):
+        raise FlightLogError(
+            "The MariaDB flight log database has no tables: create them with plan-ui --create"
+        )
     return engine
 
 
 def open_mariadb() -> Engine:
-    """The MariaDB log, whose tables are only created by create_tables()"""
-    engine = _mariadb()
-    if missing := _missing_tables(engine):
+    """The MariaDB log, whose tables are only created by create_tables() and
+    changed by migrate_tables()"""
+    engine = _mariadb_with_tables()
+    if filenames := schema.outstanding(engine):
         raise FlightLogError(
-            f"The MariaDB flight log has no {missing}: create with plan-ui --create"
+            "The MariaDB flight log database is older than this app, and needs"
+            f" {', '.join(filenames)}: update it with plan-ui --migrate"
         )
     return engine
 
@@ -129,15 +143,22 @@ def copy_log(to_mariadb: bool, path: str | Path | None = None) -> int:
     to has to be empty."""
     if to_mariadb:
         if not Path(path or DATA_DIR / DB_FILE).exists():
-            raise FlightLogError(f"No flight log at {path or DATA_DIR / DB_FILE}")
+            raise FlightLogError(
+                f"No flight log database at {path or DATA_DIR / DB_FILE}"
+            )
         source, target = open_sqlite(path), open_mariadb()
     else:
         source, target = open_mariadb(), open_sqlite(path)
     count = select(func.count()).select_from(Flight.__table__)
     with source.connect() as read, target.begin() as write:
         if there := write.scalar(count):
-            raise FlightLogError(f"The log to copy to already has {there} flights")
+            raise FlightLogError(
+                f"The flight log database to copy to already has {there} flights"
+            )
         for table in Base.metadata.sorted_tables:
+            # Each database has its own
+            if table is SchemaVersion.__table__:
+                continue
             rows = read.execution_options(yield_per=COPY_ROWS).execute(select(table))
             for part in rows.mappings().partitions():
                 write.execute(insert(table), [dict(row) for row in part])

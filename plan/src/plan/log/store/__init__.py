@@ -2,12 +2,13 @@
 or in MariaDB"""
 
 from .database import DB_FILE
-from .database import FlightLogError
 from .database import copy_log
 from .database import create_tables
+from .database import migrate_tables
 from .expressions import DAY_S
 from .queries import Landing
 from .queries import ListFilter
+from .schema import FlightLogError
 from .store import FlightStore
 from .tables.flight import Flight
 from .tables.flight import fix_off_block
@@ -33,4 +34,5 @@ __all__ = [
     "copy_log",
     "create_tables",
     "fix_off_block",
+    "migrate_tables",
 ]
