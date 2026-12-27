@@ -761,6 +761,11 @@ def _main(reload: bool, show: bool):
         help="Mock the sim: aircraft at the departure gate, or set PLAN_OFFLINE_AT=descent for 40 NM before the arrival",
     )
     parser.add_argument(
+        "--keep-running",
+        action="store_true",
+        help="Run as a server: don't open a window, or exit when the last one closes",
+    )
+    parser.add_argument(
         "--review",
         action="store_true",
         help="Serve the flight log read-only to other browsers, with no sim connection",
@@ -865,10 +870,10 @@ def _main(reload: bool, show: bool):
     app.on_startup(ui_inst.startup)
     app.on_shutdown(ui_inst.shutdown)
     # The development server restarts itself, so only exit when run normally
-    if not reload:
+    if not reload and not args.keep_running:
         app.on_disconnect(exit_when_unused)
     try:
-        ui.run(ui_inst.page, reload=reload, show=show)
+        ui.run(ui_inst.page, reload=reload, show=show and not args.keep_running)
     except (asyncio.exceptions.CancelledError, KeyboardInterrupt):
         logger.info("Shutdown finished")
 
