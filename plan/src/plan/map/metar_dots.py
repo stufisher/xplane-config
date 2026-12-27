@@ -20,10 +20,12 @@ logger = logging.getLogger(__name__)
 
 DOTS_ROUTE = "/weather/metars/{version}.json"
 
-# ICAO, position and parsed METAR
-Report = tuple[str, LatLon, Metar]
+# ICAO, position and parsed METAR, None for an airport without a current one
+Report = tuple[str, LatLon, Metar | None]
 
-# Dot kinds, mildest first within each of rain, snow and CB; DRY is hollow
+# Dot kinds, mildest first within each of rain, snow and CB; DRY is hollow and
+# NO_METAR a fainter one
+NO_METAR = -1
 DRY = 0
 LIGHT_RAIN, MODERATE_RAIN, HEAVY_RAIN = 1, 2, 3
 LIGHT_SNOW, MODERATE_SNOW, HEAVY_SNOW = 4, 5, 6
@@ -89,6 +91,16 @@ def metar_reports(weather: WeatherSource, generator: Generator) -> list[Report]:
     return [(icao, at, metar) for icao, at, metar in reports if metar]
 
 
+def planner_reports(weather: WeatherSource, generator: Generator) -> list[Report]:
+    """metar_reports, and with None for a METAR the sim's other airports that
+    plans can be made for"""
+    reports = metar_reports(weather, generator)
+    reporting = {icao for icao, _, _ in reports}
+    sim = generator.sim_airports or {}
+    others = [i for i in generator.plannable() if i in sim and i not in reporting]
+    return reports + [(i, at, None) for i, at in generator.positions(others).items()]
+
+
 class MetarDots:
     """Serves the dots on the map"""
 
@@ -103,8 +115,10 @@ class MetarDots:
             [
                 round(lat, 4),
                 round(lon, 4),
-                dot_kind(metar),
-                metar.code.removeprefix("METAR "),
+                dot_kind(metar) if metar else NO_METAR,
+                metar.code.removeprefix("METAR ")
+                if metar
+                else f"{icao}: no current METAR",
                 icao,
             ]
             for icao, (lat, lon), metar in reports

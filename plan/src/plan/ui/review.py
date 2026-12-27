@@ -27,7 +27,7 @@ from ..log.store import FlightStore
 from ..log.store import ListFilter
 from ..map.metar_dots import DOTS_ROUTE
 from ..map.metar_dots import MetarDots
-from ..map.metar_dots import metar_reports
+from ..map.metar_dots import planner_reports
 from ..map.metar_popup import metar_popup
 from ..map.weather_layer import OVER_MAP
 from ..map.weather_layer import PRECIP
@@ -364,7 +364,7 @@ def register(review: Review):
             _utc_now,
             None,
             review.metar_dots,
-            lambda: metar_reports(review.weather, review.generator),
+            lambda: planner_reports(review.weather, review.generator),
             None,
             PRECIP,
             open_details,

@@ -1,6 +1,7 @@
 // METAR dots on the Leaflet map of the NiceGUI element elementId, from the
 // JSON at url: [[lat, lon, kind, METAR, ICAO], ...]; url null removes them. Kind 0 is
-// a hollow dot, only shown from hollowZoom. A click on a dot emits clickEvent
+// a hollow dot and -1, for no METAR, a fainter one, both only shown from
+// hollowZoom. A click on a dot emits clickEvent
 // with its ICAO, unless null.
 window.metarDots = async (elementId, url, colours, hollowZoom, clickEvent) => {
   const element = getElement(elementId);
@@ -30,14 +31,15 @@ window.metarDots = async (elementId, url, colours, hollowZoom, clickEvent) => {
     const dot = L.circleMarker([lat, lon], {
       renderer,
       pane: "metars",
-      radius: kind ? 6 : 3,
-      color: kind ? "#fff" : "#bbb",
-      weight: kind ? 1.5 : 1,
-      fillColor: colours[kind],
-      fillOpacity: kind ? 1 : 0.6,
+      radius: kind > 0 ? 6 : 3,
+      color: kind > 0 ? "#fff" : "#bbb",
+      opacity: kind < 0 ? 0.45 : 1,
+      weight: kind > 0 ? 1.5 : 1,
+      fillColor: colours[Math.max(kind, 0)],
+      fillOpacity: kind > 0 ? 1 : kind < 0 ? 0.2 : 0.6,
     })
       .bindTooltip(text, { direction: "top", className: "map-tooltip" })
-      .addTo(kind ? filled : hollow);
+      .addTo(kind > 0 ? filled : hollow);
     if (clickEvent) dot.on("click", () => emitEvent(clickEvent, icao));
   }
   const group = L.layerGroup([filled]);
