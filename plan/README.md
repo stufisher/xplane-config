@@ -111,14 +111,33 @@ pip install -e .
 plan-ui --xplane-dir "~/X-Plane 12" [--window-size WxH] [--host 127.0.0.1] [--rest-port 8086] [--rest] [--offline]
 ```
 
-`plan-ui --create` creates the flight log's missing tables and exits. The app also
-does this when it starts, with a warning.
-
 `--offline` mocks the sim with the aircraft at the departure gate. Set
 `PLAN_OFFLINE_AT=descent` to put it in the air 40 NM before the arrival instead.
 
 `plan-ui` talks to X-Plane over UDP by default. Use `--rest` to subscribe to datarefs
 over the REST websocket instead.
+
+### Flight log database
+
+The flight log is a SQLite file, `~/.plan-ui/flights.sqlite`, created when the app
+starts. To keep it in MariaDB instead, install the driver, give the
+database's URL and create the tables:
+
+```sh
+pip install -e ".[mariadb]"
+export PLAN_DB_URL="mariadb+pymysql://user:password@host/plan"
+plan-ui --create
+```
+
+`--create` adds only the tables that are missing. On MariaDB they are never created
+otherwise. `--review` uses the same URL, and only needs a user with `SELECT` rights.
+
+To copy the flights from one to the other, into an empty log:
+
+```sh
+plan-ui --sqlite-to-mariadb [FILE]
+plan-ui --mariadb-to-sqlite [FILE]
+```
 
 ### Review server
 

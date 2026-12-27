@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import logging
 import os
+import sys
 import uuid
 import webbrowser
 from datetime import timedelta
@@ -27,6 +28,7 @@ from ..core.apt import APT
 from ..core.fms import LOCAL_PREFIX
 from ..core.forecast import Storms
 from ..core.forecast import Turbulence
+from ..core.paths import DATA_DIR
 from ..core.places import download_missing
 from ..core.plan import Plan
 from ..core.weather import metar_wind
@@ -36,6 +38,9 @@ from ..fuel.panel import FuelPanel
 from ..landing.dialog import LandingDialog
 from ..log.dialog import FlightLogDialog
 from ..log.recorder import FlightRecorder
+from ..log.store import DB_FILE
+from ..log.store import FlightLogError
+from ..log.store import copy_log
 from ..log.store import create_tables
 from ..map.metar_dots import DOTS_ROUTE
 from ..map.metar_dots import MetarDots
@@ -714,6 +719,13 @@ def exit_when_unused():
 
 
 def main(reload: bool = False, show: bool = True):
+    try:
+        _main(reload, show)
+    except FlightLogError as e:
+        sys.exit(f"plan-ui: {e}")
+
+
+def _main(reload: bool, show: bool):
     parser = argparse.ArgumentParser(description="X-Plane flight plan UI")
     parser.add_argument(
         "--xplane-dir",
@@ -768,9 +780,25 @@ def main(reload: bool = False, show: bool = True):
         action="store_true",
         help="Create the flight log's missing tables and exit",
     )
+    for option, text in (
+        ("--sqlite-to-mariadb", "a SQLite flight log to PLAN_DB_URL's MariaDB"),
+        ("--mariadb-to-sqlite", "PLAN_DB_URL's MariaDB flight log to a SQLite one"),
+    ):
+        parser.add_argument(
+            option,
+            nargs="?",
+            const=DATA_DIR / DB_FILE,
+            type=Path,
+            metavar="FILE",
+            help=f"Copy {text}, which has to be empty, and exit (default: {DATA_DIR / DB_FILE})",
+        )
     args = parser.parse_args()
     if args.create:
         create_tables()
+        return
+    if path := args.sqlite_to_mariadb or args.mariadb_to_sqlite:
+        copied = copy_log(bool(args.sqlite_to_mariadb), path)
+        print(f"{copied} flights copied")
         return
     if args.review:
         sim_options = [

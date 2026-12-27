@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["ruff>=0.16.0"]
+mariadb = ["pymysql"]
 
 [project.scripts]
 plan-ui = "plan.ui:main"
