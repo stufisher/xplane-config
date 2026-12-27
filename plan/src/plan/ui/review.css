@@ -108,6 +108,11 @@
 .metar-popup td:first-child {
     padding-right: 10px;
     color: #999;
+    vertical-align: top;
+}
+.metar-popup .a320-ok {
+    color: #4caf50;
+    font-weight: bold;
 }
 .metar-popup .metar-raw {
     margin: 6px 0;
