@@ -3,6 +3,7 @@ normal browsers, with no sim connection. Every route is its own page build, so
 several browsers can use it at once."""
 
 import json
+import logging
 from datetime import datetime
 from datetime import timezone
 from pathlib import Path
@@ -45,6 +46,8 @@ from ..touchdown.replays import replay_frame
 from .style import ECAM_CYAN
 from .style import PRIMARY_COLOUR
 from .update import Updater
+
+logger = logging.getLogger(__name__)
 
 # The header's sections: (label, icon, URL)
 SECTIONS = {
@@ -364,10 +367,20 @@ def register(review: Review):
 
         async def open_details(icao: str):
             at = review.generator.positions([icao]).get(icao)
-            if at:
-                html = await run_off_ui.io_bound(details, icao)
-                args = json.dumps([leaflet.id, *at, html])[1:-1]
+            if not at:
+                return
+
+            def show(html: str | None):
+                args = json.dumps([leaflet.id, icao, *at, html])[1:-1]
                 leaflet.client.run_javascript(f"metarPopup({args})")
+
+            show(None)
+            try:
+                html = await run_off_ui.io_bound(details, icao)
+            except Exception:
+                logger.exception(f"Could not read the details of {icao}")
+                html = "Could not read the airport's details"
+            show(html)
 
         # Each browser gets its own layer, as it keeps its widgets and choices
         layer = WeatherLayer(
