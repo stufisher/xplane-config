@@ -189,13 +189,26 @@
     }
 }
 
-/* Charts page: the chart fills the window below the page header and the
-   chart's own controls */
-.charts-page .pan-zoom {
-    width: 100%;
-    height: calc(100vh - 190px);
+/* Charts page: the chart takes the height the controls leave below the
+   page header, however many rows they wrap to */
+.nicegui-content.charts-page {
+    min-height: calc(100dvh - 48px);
 }
+.charts-page > .nicegui-column,
+.charts-page .chart-image {
+    flex: 1 0 auto;
+}
+.charts-page .pan-zoom {
+    position: relative;
+    flex: 1 0 auto;
+    width: 100%;
+    height: auto;
+    min-height: 320px;
+}
+/* Out of the flow, so the chart's own size doesn't stretch the page */
 .charts-page .pan-zoom svg {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
 }
