@@ -33,15 +33,29 @@
 /* Review pages on narrow screens: side-by-side cards stack, and the
    flight's tiles go two to a row */
 @media (max-width: 767px) {
-    /* Labels alone, so that every section fits */
+    /* Icons above small labels, so that every section fits */
     .review-header-sections > .q-btn {
         padding: 0 8px;
     }
+    /* As tall as the header, so the current one's underline sits on its edge */
+    .review-header-sections > .q-btn:not(.review-update) {
+        align-self: stretch;
+    }
+    .review-header-sections > .q-btn:not(.review-update) .q-btn__content {
+        flex-flow: column nowrap;
+        font-size: 12px;
+        line-height: 16px;
+    }
+    /* Centred, with the update button after them when there is one */
     .review-header-sections > .q-btn:first-child {
-        margin-left: -8px;
+        margin-left: auto;
+    }
+    .review-header-sections > .q-btn:nth-last-child(2) {
+        margin-right: auto;
     }
     .review-header-sections > .q-btn:not(.review-update) .q-icon {
-        display: none;
+        margin: 0;
+        font-size: 20px;
     }
     .responsive .nicegui-row.no-wrap.items-stretch {
         flex-wrap: wrap;
