@@ -334,17 +334,22 @@ async def flight_log_page(
 
         heading()
         with ui.row().classes("w-full items-center gap-2"):
-            ui.input(
-                placeholder="City, IATA, ICAO, flight number or date",
+            search = ui.input(
                 value=current["find"].text,
                 on_change=lambda e: change(
                     text=e.value or "",
                     icaos=named_airports(store, board, e.value or ""),
                 ),
-            ).props("dense outlined clearable debounce=300").classes("flex-1").style(
-                "min-width: 200px"
-            ).add_slot("prepend", '<q-icon name="search" />')
-            with ui.row().classes("items-center gap-0"):
+            )
+            search.props("dense outlined clearable debounce=300")
+            search.classes("flight-search flex-1").style("min-width: 200px")
+            # The full hint doesn't fit a phone
+            search.props[":placeholder"] = (
+                "window.innerWidth < 768 ? 'Search flights'"
+                " : 'City, IATA, ICAO, flight number or date'"
+            )
+            search.add_slot("prepend", '<q-icon name="search" />')
+            with ui.row().classes("flight-filters items-center gap-0"):
                 for label, icon, key in FILTERS:
                     ui.chip(
                         label,
@@ -368,7 +373,9 @@ async def flight_log_page(
                     on_change=lambda e: change(grade=e.value or None),
                 ).props(
                     "dense outlined options-dense options-html display-value-html"
-                ).classes("q-ml-sm").add_slot(
+                    # On phones and tablets too, where it would be a wide dialog
+                    " behavior=menu"
+                ).classes("landing-filter").add_slot(
                     "prepend", '<q-icon name="flight_land" size="xs" />'
                 )
         show = _flight_list(store, board, open_detail, replay, height=None, review=True)
@@ -409,7 +416,7 @@ GRADES = {"good": "Good", "fair": "Average", "bad": "Poor"}
 FILTERS = (
     ("Replay", "3d_rotation", "replay"),
     ("Unstable", "warning", "unstable"),
-    ("Missed items", "checklist", "missed"),
+    ("Missed", "checklist", "missed"),
 )
 
 

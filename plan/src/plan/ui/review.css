@@ -30,6 +30,29 @@
     height: 260px !important;
 }
 
+/* The landing grade looks like the filter chips beside it */
+.landing-filter.q-field {
+    margin: 4px;
+}
+.landing-filter.q-field .q-field__control {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 8px 0 12px;
+    border-radius: 16px;
+    background: #212121;
+}
+.landing-filter.q-field .q-field__control::before,
+.landing-filter.q-field .q-field__control::after {
+    border: none;
+}
+.landing-filter.q-field .q-field__marginal {
+    height: 28px;
+}
+.landing-filter.q-field .q-field__native {
+    min-height: 28px;
+    padding: 0;
+}
+
 /* Review pages on narrow screens: side-by-side cards stack, and the
    flight's tiles go two to a row */
 @media (max-width: 767px) {
@@ -69,6 +92,49 @@
     }
     .responsive .flight-tiles > * {
         flex: 1 1 calc(50% - 8px);
+    }
+    /* The search has its own line, with the filters below it */
+    .flight-search {
+        flex: 1 1 100%;
+    }
+    /* The filters share the full width of one line */
+    .flight-filters {
+        width: 100%;
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+    .flight-filters > .q-chip,
+    .flight-filters > .landing-filter.q-field {
+        flex: 1 1 auto;
+        margin: 0;
+        font-size: 12px;
+    }
+    .flight-filters > .q-chip {
+        height: 32px;
+        padding: 0 4px;
+        justify-content: center;
+    }
+    .flight-filters > .q-chip .q-chip__content {
+        flex: 0 1 auto;
+    }
+    .flight-filters .q-icon {
+        font-size: 14px !important;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__control {
+        height: 32px;
+        padding: 0 8px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__marginal {
+        height: 32px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__native {
+        min-height: 32px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__prepend {
+        padding-right: 4px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__append {
+        padding-left: 2px;
     }
 }
 
