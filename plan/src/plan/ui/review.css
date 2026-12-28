@@ -136,6 +136,36 @@
     .flight-filters > .landing-filter.q-field .q-field__append {
         padding-left: 2px;
     }
+    /* A flight's route with its replay button, then when, then its tags */
+    .flight-row {
+        flex-flow: row wrap;
+        justify-content: flex-start;
+        align-items: center;
+        gap: 4px 6px;
+    }
+    .flight-row > .nicegui-row {
+        display: contents;
+    }
+    .flight-row .q-space,
+    .flight-row-more {
+        display: none !important;
+    }
+    .flight-row-title {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    .flight-row .q-btn {
+        order: 1;
+        align-self: flex-start;
+    }
+    .flight-row-when {
+        order: 2;
+        flex: 0 0 100%;
+        color: #9e9e9e;
+    }
+    .flight-row .log-chip {
+        order: 3;
+    }
     /* The airport and the approach or procedure each fill a line; the chart
        type, runway and Split share the next */
     .charts-page .chart-airport,

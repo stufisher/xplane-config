@@ -126,11 +126,12 @@ def _list_row(
                     value=flight.id in selected,
                     on_change=lambda e, i=flight.id: on_select(i, e.value),
                 ).props("dense")
-        with ui.item_section():
+        # The classes let the review pages lay the row out for phones
+        with ui.item_section().classes("flight-row"):
             with ui.row().classes("w-full items-baseline no-wrap gap-2"):
                 ui.label(
                     " ".join(filter(None, [flight.flight_no, _route(flight, board)]))
-                ).classes("text-subtitle2")
+                ).classes("flight-row-title text-subtitle2")
                 ui.space()
                 if flight.missed:
                     _chip(f"{flight.missed} missed", NOTE_COLOUR)
@@ -150,17 +151,19 @@ def _list_row(
                         "click.stop", replay
                     ).tooltip("Landing replay")
             with ui.row().classes("w-full items-baseline no-wrap gap-2 text-grey-6"):
-                ui.label(
+                with ui.label(
                     " · ".join(
                         [
                             flight.date or "-",
                             _times(flight),
                             f"block {_hm(flight.block_s)}",
-                            f"air {_hm(flight.air_s)}",
-                            f"trip {_t(flight.trip_used_kg)} of {_t(flight.trip_planned_kg)}",
                         ]
                     )
-                )
+                ).classes("flight-row-when"):
+                    ui.label(
+                        f" · air {_hm(flight.air_s)}"
+                        f" · trip {_t(flight.trip_used_kg)} of {_t(flight.trip_planned_kg)}"
+                    ).classes("flight-row-more").style("display: inline")
 
 
 def _breakdown(
