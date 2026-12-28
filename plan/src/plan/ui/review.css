@@ -243,6 +243,35 @@
     border-bottom: 1px solid #333;
 }
 
+/* Planner page on phones: the route picked goes below the list's button and
+   beside the map's own buttons, and the open list covers it */
+@media (max-width: 767px) {
+    .planner-top {
+        top: 50px !important;
+        left: 54px !important;
+        right: 10px;
+        transform: none !important;
+        /* The map still takes touches beside the loading message */
+        pointer-events: none;
+    }
+    .planner-top > * {
+        pointer-events: auto;
+    }
+    .planner-route {
+        width: 100%;
+        justify-content: space-between;
+        gap: 4px;
+        padding: 4px 8px;
+        font-size: 13px;
+    }
+    .planner-route .q-btn .on-left {
+        margin-right: 4px;
+    }
+    .planner-list {
+        z-index: 1001 !important;
+    }
+}
+
 /* Planner page: the airport details a click on a METAR dot opens */
 .metar-popup .leaflet-popup-content-wrapper,
 .metar-popup .leaflet-popup-tip {

@@ -47,7 +47,7 @@ class RoutePicker:
         self._leaflet = leaflet
         with (
             ui.column()
-            .classes("items-end gap-2")
+            .classes("planner-list items-end gap-2")
             .style(f"{OVER_MAP}; top: 10px; right: 10px; max-width: calc(100% - 64px)")
         ):
             ui.button("Planned", icon="list", on_click=self._toggle_list).props(
@@ -66,7 +66,9 @@ class RoutePicker:
         if not self._dep and not self._arr:
             return
         with (
-            ui.row().classes("items-center gap-3 px-3 py-1 rounded").style(PANEL_STYLE)
+            ui.row()
+            .classes("planner-route items-center gap-3 px-3 py-1 rounded")
+            .style(PANEL_STYLE)
         ):
             ui.label(f"{self._dep or '----'} → {self._arr or '----'}").classes(
                 "font-bold"

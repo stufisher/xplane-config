@@ -404,7 +404,7 @@ def register(review: Review):
             ui.on(pick_event, picked)
             with (
                 ui.column()
-                .classes("items-center gap-2")
+                .classes("planner-top items-center gap-2")
                 .style(f"{OVER_MAP}; top: 10px; left: 50%; transform: translateX(-50%)")
             ):
                 picker.bar()
