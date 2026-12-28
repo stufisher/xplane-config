@@ -1607,7 +1607,8 @@ def _parsed_metar(raw: str, date: str | None):
 def _metar(raw: str | None, heading_true: float | None, date: str | None):
     """The METAR as the weather boxes show it: time and hazard icons, then
     the notes and decoded weather coloured by how hard it is; the raw report
-    in a tooltip, or shown as it is when it won't parse"""
+    in a tooltip, or under them after a tap on the review pages, or shown as
+    it is when it won't parse"""
     metar = _parsed_metar(raw, date) if raw else None
     if metar is None:
         ui.label(raw or "No METAR").classes("font-mono text-xs text-grey-6").style(
@@ -1615,14 +1616,22 @@ def _metar(raw: str | None, heading_true: float | None, date: str | None):
         )
         return
     icon, text, colour = metar_summary(metar, heading_true)
-    with ui.column().classes("gap-0 w-full") as box:
+    with ui.column().classes("metar-box gap-0 w-full") as box:
         with ui.row().classes("items-center gap-2"):
             ui.icon("cloud").classes("text-grey-6")
             ui.label(f"{metar.time:%H:%M}Z" if metar.time else "METAR").classes(
                 "text-grey-6"
             )
             ui.label(icon).style(f"color: {colour}")
+            # The review pages show this and the raw report on touch screens
+            ui.icon("expand_more").classes("metar-box-more text-grey-6").style(
+                "display: none"
+            )
         ui.label(text).style(f"color: {colour}; white-space: normal")
+        ui.label(raw).classes("metar-box-raw font-mono text-xs text-grey-6").style(
+            "display: none; white-space: normal"
+        )
+    box.on("click", js_handler='(e) => e.currentTarget.classList.toggle("open")')
     box.tooltip(raw)
 
 

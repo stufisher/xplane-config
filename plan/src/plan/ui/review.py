@@ -98,7 +98,7 @@ def _utc_now() -> datetime:
 def _fill_window():
     """The page's content fills the window below the header"""
     ui.query(".nicegui-content").classes("p-0 gap-0 no-wrap").style(
-        f"height: calc(100vh - {HEADER_PX}px)"
+        f"height: calc(100dvh - {HEADER_PX}px)"
     )
 
 

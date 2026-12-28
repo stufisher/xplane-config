@@ -189,6 +189,18 @@
     }
 }
 
+/* Without a mouse to hover for its tooltip, a tap on a METAR shows the raw
+   report under it */
+@media (hover: none) {
+    .metar-box-more,
+    .metar-box.open .metar-box-raw {
+        display: block !important;
+    }
+    .metar-box.open .metar-box-more {
+        transform: rotate(180deg);
+    }
+}
+
 /* Charts page: the chart takes the height the controls leave below the
    page header, however many rows they wrap to */
 .nicegui-content.charts-page {

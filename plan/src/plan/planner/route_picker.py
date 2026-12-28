@@ -24,7 +24,7 @@ FIT_PADDING_PX = 80
 # Planned routes on a page of the list
 PAGE_ROUTES = 10
 # Leaves room for the page header, the list's button and pages, and the map's credits
-LIST_MAX_HEIGHT = "calc(100vh - 190px)"
+LIST_MAX_HEIGHT = "calc(100dvh - 190px)"
 
 
 class RoutePicker:
