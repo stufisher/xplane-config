@@ -26,11 +26,13 @@ from .weather_tiles import MAX_ZOOM
 from .weather_tiles import ONE_CLOUD_ALPHA
 from .weather_tiles import RAIN_COLOURS
 from .weather_tiles import SNOW_COLOURS
+from .weather_tiles import SNOW_DEPTH_COLOURS
 from .weather_tiles import TURB_COLOURS
 from .weather_tiles import WIND_COLOURS
 from .weather_tiles import CloudMap
 from .weather_tiles import Colours
 from .weather_tiles import PrecipMap
+from .weather_tiles import SnowMap
 from .weather_tiles import TurbulenceMap
 from .weather_tiles import WeatherMap
 from .weather_tiles import WeatherTiles
@@ -69,10 +71,11 @@ DEFAULT_LEVEL = 340
 TILE_OPTIONS = {
     # Left out of the style that inverts the background map
     "className": "weather-tiles",
-    # Above the background map, in the pane under the route
-    "zIndex": 2,
     "maxZoom": MAX_ZOOM,
 }
+# Stacking above the background map, in the pane under the route: lying snow is
+# under the weather
+SNOW_Z, WEATHER_Z = 2, 3
 SCALE_BLOCK_PX = 28
 # Seconds between checks for a new forecast
 UPDATE_S = 60
@@ -168,6 +171,8 @@ class WeatherLayer:
         # Shown with any layer or none; not offered when None
         self.route_wind = route_wind
         self._route_wind_on = False
+        # Shown with any layer or none too
+        self._snow_on = False
         # The layer each new map starts on
         self._start = start
         self._choice = start
@@ -182,16 +187,18 @@ class WeatherLayer:
         self._button = None
         self._radio = None
         self._key = None
-        # The layer's part of the key, and the route wind's
+        # The layer's part of the key, the route wind's and the snow depth's
         self._layer_key = None
         self._source = None
         # Layer, and level of cloud if any, -> its scale bars
         self._scales = {}
         self._route_key = None
         self._route_source = None
-        self._layers = []
-        # Version of the forecast on the map, None without one
-        self._version = None
+        self._snow_key = None
+        self._snow_source = None
+        self._snow_scale = None
+        # Stacking -> (version, map layer) of the forecasts on the map
+        self._layers = {}
         # Address of the METAR dots on the map, None without them
         self._dots_url = None
 
@@ -199,7 +206,7 @@ class WeatherLayer:
         self._choice = self._start
         self._level = AUTO if self._auto_level else DEFAULT_LEVEL
         self._cloud = ALL_CLOUD
-        self._route_wind_on = False
+        self._route_wind_on = self._snow_on = False
         self._button = ui.button(icon="layers", color=BUTTON_OFF).style(BUTTON_STYLE)
         self._button.props("dense text-color=grey-4")
         self._button.tooltip("Weather on the map")
@@ -229,6 +236,11 @@ class WeatherLayer:
                 self._route_wind_on = e.value
                 await self.update()
 
+            async def toggle_snow(e: events.ValueChangeEventArguments[bool | None]):
+                menu.close()
+                self._snow_on = e.value
+                await self.update()
+
             self._radio = ui.radio(
                 self._offered(), value=self._choice, on_change=choose
             )
@@ -255,8 +267,9 @@ class WeatherLayer:
                 .classes("mx-3 mb-2")
             )
             cloud.set_visibility(self._choice == CLOUD)
+            ui.separator()
+            ui.checkbox("Snow depth", on_change=toggle_snow).classes("pr-3")
             if self.route_wind:
-                ui.separator()
                 ui.checkbox("Route wind", on_change=toggle_route_wind).classes("pr-3")
 
     def _offered(self) -> dict[str, str]:
@@ -277,8 +290,7 @@ class WeatherLayer:
         """The layers button, and the forecast's time and scale above the
         map's credits"""
         self._leaflet = leaflet
-        self._layers = []
-        self._version = None
+        self._layers = {}
         self._dots_url = None
         # The dots are not among the map's saved layers, so they are drawn
         # again each time it initialises
@@ -300,6 +312,11 @@ class WeatherLayer:
             with ui.element("div") as self._route_key:
                 self._route_source = SourceRow()
                 ui.html(route_wind_scale(), sanitize=False)
+            with ui.element("div") as self._snow_key:
+                self._snow_source = SourceRow()
+                self._snow_scale = ui.html(
+                    scale_bar("Snow depth, cm", SNOW_DEPTH_COLOURS), sanitize=False
+                )
             with ui.element("div") as self._layer_key:
                 self._source = SourceRow()
                 self._scales = {
@@ -358,22 +375,30 @@ class WeatherLayer:
         clouds = self._weather.clouds(self._now())
         return CloudMap(clouds, self._cloud or None) if clouds else None, None
 
+    def _read_snow(self) -> SnowMap | None:
+        """The depth of lying snow, None without a forecast"""
+        depth = self._weather.snow_depth(self._now())
+        return SnowMap(depth) if depth else None
+
     def _flight_level(self) -> int:
         auto = self._auto_level() if self._auto_level else None
         return self._level or auto or DEFAULT_LEVEL
 
     async def update(self):
-        """Show the chosen layer's forecast and the route wind for now, redrawn
-        only when they change"""
+        """Show the chosen layer's forecast, the snow depth and the route wind
+        for now, redrawn only when they change"""
         self._offer_layers()
         self._updates += 1
         update, choice, auto = self._updates, self._choice, self._level == AUTO
         cloud, route_wind_on = self._cloud, self._route_wind_on
-        any_on = choice != OFF or route_wind_on
+        snow_on = self._snow_on
+        any_on = choice != OFF or route_wind_on or snow_on
         self._button.set_background_color(BUTTON_ON if any_on else BUTTON_OFF)
-        forecast = dots_url = winds = None
+        forecast = dots_url = winds = snow = None
         if route_wind_on:
             winds = await run.io_bound(self._weather.winds_aloft)
+        if snow_on:
+            snow = await run.io_bound(self._read_snow)
         if choice != OFF:
             read = {
                 PRECIP: self._read_precip,
@@ -391,7 +416,16 @@ class WeatherLayer:
             forecast_text(winds, self._now()) if winds else "No winds from X-Plane",
             winds is not None and winds.live,
         )
-        self._show(forecast)
+        self._snow_key.set_visibility(snow_on)
+        self._snow_source.set(
+            f"Snow depth · {forecast_text(snow, self._now())}"
+            if snow
+            else "No snow depth from X-Plane",
+            snow is not None and snow.live,
+        )
+        self._snow_scale.set_visibility(snow is not None)
+        self._show(snow, SNOW_Z)
+        self._show(forecast, WEATHER_Z)
         self._show_dots(dots_url)
         self._key.set_visibility(any_on)
         self._layer_key.set_visibility(choice != OFF)
@@ -416,19 +450,20 @@ class WeatherLayer:
         # The dots are live even when the forecast could not be fetched
         return f"{text}, live METARs" if self._weather.live else text
 
-    def _show(self, forecast: WeatherMap | None):
-        version = forecast.version if forecast else None
-        if version == self._version:
+    def _show(self, forecast: WeatherMap | None, z: int):
+        """Put the forecast on the map at a stacking, in place of any there"""
+        shown, layer = self._layers.get(z, (None, None))
+        if shown == (forecast.version if forecast else None):
             return
-        remove_layers(self._leaflet, self._layers)
-        self._layers = []
+        if layer:
+            remove_layers(self._leaflet, [layer])
+            del self._layers[z]
         if forecast:
-            self._layers.append(
-                self._leaflet.generic_layer(
-                    name="tileLayer", args=[self._tiles.add(forecast), TILE_OPTIONS]
-                )
+            options = {**TILE_OPTIONS, "zIndex": z}
+            layer = self._leaflet.generic_layer(
+                name="tileLayer", args=[self._tiles.add(forecast), options]
             )
-        self._version = version
+            self._layers[z] = (forecast.version, layer)
 
     def _show_dots(self, url: str | None):
         if url != self._dots_url:

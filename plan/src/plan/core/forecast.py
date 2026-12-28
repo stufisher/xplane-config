@@ -31,6 +31,7 @@ from .grib import MIDDLE_CLOUD
 from .grib import MOISTURE
 from .grib import PRECIP_RATE
 from .grib import PRESSURE
+from .grib import SNOW_DEPTH
 from .grib import TEMPERATURE
 from .grib import THERMAL
 from .grib import TURB_STEPS
@@ -38,6 +39,7 @@ from .grib import BlendedWinds
 from .grib import CloudCover
 from .grib import Grid
 from .grib import LiveGfs
+from .grib import Message
 from .grib import ScalarField
 from .grib import TurbulenceAloft
 from .grib import WindsAloft
@@ -53,12 +55,16 @@ MAX_GAP = timedelta(hours=9)
 FILE_TIME = re.compile(r"GRIB-(\d{4})-(\d\d)-(\d\d)-(\d\d)\.(\d\d)-ZULU-")
 # kg/m²/s of water is mm/s
 MM_PER_HOUR = 3600
+CM_PER_M = 100
+# File kind of the depth of lying snow
+SNOW = "snod-v2"
 # File kind -> (template, category, parameter) of its field
 KINDS = {
     "prcp": (INSTANT, MOISTURE, PRECIP_RATE),
     "cbcv-v2": (INSTANT, CLOUD, CB_COVER),
     "cbtp-v2": (INSTANT, MASS, HEIGHT),
     "temp-v2": (INSTANT, THERMAL, TEMPERATURE),
+    SNOW: (INSTANT, MOISTURE, SNOW_DEPTH),
 }
 # File kinds of several fields, read as WindsAloft, TurbulenceAloft and CloudCover
 WINDS, TURB, CLOUDS = "wind-v2", "turb-v2", "ccov"
@@ -117,6 +123,14 @@ class Forecast:
         return self.scale * sum(
             weight * field.sample(lats, lons) for weight, field in self.parts
         )
+
+
+def snow_field(message: Message) -> ScalarField:
+    """Snow depth with 0 at sea, as sampling would spread the missing values
+    there over the coast"""
+    field = ScalarField.decode(message)
+    field.values = np.nan_to_num(field.values)
+    return field
 
 
 def files_for(directory: str, kind: str, now: datetime):
@@ -287,6 +301,10 @@ class SimForecast:
         readable file"""
         return self._forecast("temp-v2", now)
 
+    def snow_depth(self, now: datetime) -> Forecast | None:
+        """Depth of lying snow, cm, at now (UTC), None without a readable file"""
+        return self._forecast(SNOW, now, CM_PER_M)
+
     def _forecast(self, kind: str, now: datetime, scale: float = 1) -> Forecast | None:
         found = self._read(kind, now)
         if found is None:
@@ -382,7 +400,8 @@ class SimForecast:
             if (message.template, message.category, message.parameter) != KINDS[kind]:
                 continue
             if LEVELS.get(kind) in (None, (message.level_type, message.level)):
-                return modified, ScalarField.decode(message)
+                decode = snow_field if kind == SNOW else ScalarField.decode
+                return modified, decode(message)
         raise ValueError(f"nothing to use in {os.path.basename(path)}")
 
 
@@ -392,20 +411,23 @@ class LiveFields:
 
     precipitation: Forecast
     temperature: Forecast
+    snow_depth: Forecast
     clouds: dict[int, Forecast]
     storms: Storms
 
 
 class LiveForecast(LiveGfs):
-    """Live precipitation, temperature, cloud, and CB estimated by NOAA's recipe"""
+    """Live precipitation, temperature, snow depth, cloud, and CB estimated by
+    NOAA's recipe"""
 
-    name, prefix, grid = "forecast", "weather", "0p25"
+    name, prefix, grid = "forecast", "forecast", "0p25"
     params = {
         name: "on"
         for name in (
             "var_PRATE",
             "var_CPRAT",
             "var_TMP",
+            "var_SNOD",
             "var_LCDC",
             "var_MCDC",
             "var_HCDC",
@@ -426,10 +448,13 @@ class LiveForecast(LiveGfs):
             for m in read_messages(path)
         }
 
-        def field(*key: int) -> ScalarField:
+        def message(*key: int) -> Message:
             if key not in messages:
                 raise ValueError(f"{key} missing in {os.path.basename(path)}")
-            return ScalarField.decode(messages[key])
+            return messages[key]
+
+        def field(*key: int) -> ScalarField:
+            return ScalarField.decode(message(*key))
 
         rain = field(INSTANT, MOISTURE, PRECIP_RATE, GROUND)
         valid = messages[INSTANT, MOISTURE, PRECIP_RATE, GROUND].valid
@@ -448,6 +473,9 @@ class LiveForecast(LiveGfs):
         return LiveFields(
             precipitation=forecast(rain, MM_PER_HOUR),
             temperature=forecast(field(INSTANT, THERMAL, TEMPERATURE, ABOVE_GROUND)),
+            snow_depth=forecast(
+                snow_field(message(INSTANT, MOISTURE, SNOW_DEPTH, GROUND)), CM_PER_M
+            ),
             clouds={
                 level: forecast(field(INSTANT, CLOUD, level, layer), 0.01)
                 for level, layer in CLOUD_LAYERS.items()
