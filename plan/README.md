@@ -59,9 +59,9 @@ X-Plane's own navdata.
   from aviationweather.gov and NOAA winds aloft.
 - **Weather layers**: shows forecast rain, snow and CB with their tops, cloud, wind or
   turbulence on the map, from X-Plane's real weather or live from NOAA (turbulence is
-  X-Plane's only). The rain and CB layer also has a dot for each airport's METAR. Snow
-  depth can be shown under any of them, and the route can be coloured by its head or
-  tailwind.
+  X-Plane's only). Each airport's METAR has a dot, coloured by its rain, snow and CB on
+  the rain and CB layer and by its wind on the wind layer. Snow depth can be shown under
+  any layer, and the route can be coloured by its head or tailwind.
 - **Divert**: lists nearby airports and their runways and ILS. It gives vectors onto
   the final approach, approach speeds, autobrake setting and a descent check.
 - **Flight log**: records each flight from the sim: block and air times, fuel, the

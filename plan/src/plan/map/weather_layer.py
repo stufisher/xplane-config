@@ -15,8 +15,12 @@ from ..core.grib import MIDDLE_CLOUD
 from ..core.grib import Winds
 from ..core.weather import WeatherSource
 from .metar_dots import DOT_COLOURS
+from .metar_dots import SURFACE_WIND_COLOURS
 from .metar_dots import MetarDots
 from .metar_dots import Report
+from .metar_dots import plain_kind
+from .metar_dots import precip_kind
+from .metar_dots import wind_kind
 from .route_map import remove_layers
 from .route_wind import RouteWind
 from .route_wind import route_wind_scale
@@ -79,7 +83,9 @@ SNOW_Z, WEATHER_Z = 2, 3
 SCALE_BLOCK_PX = 28
 # Seconds between checks for a new forecast
 UPDATE_S = 60
-# Map zoom from which airports reporting no precipitation or CB have a dot too
+# Layer -> what colours the METAR dots on it; they are plain on the others
+DOT_KINDS = {PRECIP: precip_kind, WIND: wind_kind}
+# Map zoom from which airports with nothing to colour their dot have one too
 HOLLOW_ZOOM = 7
 # Over the map, above Leaflet's own controls
 OVER_MAP = "position: absolute; z-index: 1000"
@@ -325,7 +331,8 @@ class WeatherLayer:
                         (PRECIP, None): scale_bar("Rain, mm/h", RAIN_COLOURS)
                         + scale_bar("Snow, mm/h of water", SNOW_COLOURS)
                         + scale_bar("CB cover, %", CB_COLOURS, 100),
-                        (WIND, None): scale_bar("Wind, kt", WIND_COLOURS),
+                        (WIND, None): scale_bar("Wind, kt", WIND_COLOURS)
+                        + scale_bar("Airport wind or gust, kt", SURFACE_WIND_COLOURS),
                         (TURB, None): scale_bar(
                             "Turbulence",
                             TURB_COLOURS,
@@ -349,31 +356,32 @@ class WeatherLayer:
                 }
         self._key.set_visibility(False)
 
-    def _read_precip(self) -> tuple[PrecipMap | None, str]:
-        """The forecast, None without one, and the address of the METAR dots"""
+    def _read_dots(self, choice: str) -> str:
+        """The address of the METAR dots to go with the layer"""
+        return self._dots.set(self._reports(), DOT_KINDS.get(choice, plain_kind))
+
+    def _read_precip(self) -> PrecipMap | None:
+        """The precipitation and CB, None without a forecast"""
         now = self._now()
         rain, storms = self._weather.precipitation(now), self._weather.storms(now)
-        forecast = None
-        if rain or storms:
-            forecast = PrecipMap(rain, self._weather.ground_temperature(now), storms)
-        return forecast, self._dots.set(self._reports())
+        if not rain and not storms:
+            return None
+        return PrecipMap(rain, self._weather.ground_temperature(now), storms)
 
-    def _read_wind(self) -> tuple[WindMap | None, None]:
-        """The winds at the level chosen, None without any, and no METAR dots"""
+    def _read_wind(self) -> WindMap | None:
+        """The winds at the level chosen, None without any"""
         winds = self._weather.winds_aloft()
-        return WindMap(winds, self._flight_level()) if winds else None, None
+        return WindMap(winds, self._flight_level()) if winds else None
 
-    def _read_turbulence(self) -> tuple[TurbulenceMap | None, None]:
+    def _read_turbulence(self) -> TurbulenceMap | None:
         """The turbulence at the level chosen, as _read_wind gives the winds"""
         turbulence = self._weather.turbulence(self._now())
-        return TurbulenceMap(
-            turbulence, self._flight_level()
-        ) if turbulence else None, None
+        return TurbulenceMap(turbulence, self._flight_level()) if turbulence else None
 
-    def _read_cloud(self) -> tuple[CloudMap | None, None]:
+    def _read_cloud(self) -> CloudMap | None:
         """The cloud at the levels chosen, as _read_wind gives the winds"""
         clouds = self._weather.clouds(self._now())
-        return CloudMap(clouds, self._cloud or None) if clouds else None, None
+        return CloudMap(clouds, self._cloud or None) if clouds else None
 
     def _read_snow(self) -> SnowMap | None:
         """The depth of lying snow, None without a forecast"""
@@ -394,7 +402,7 @@ class WeatherLayer:
         snow_on = self._snow_on
         any_on = choice != OFF or route_wind_on or snow_on
         self._button.set_background_color(BUTTON_ON if any_on else BUTTON_OFF)
-        forecast = dots_url = winds = snow = None
+        forecast = winds = snow = None
         if route_wind_on:
             winds = await run.io_bound(self._weather.winds_aloft)
         if snow_on:
@@ -406,7 +414,8 @@ class WeatherLayer:
                 WIND: self._read_wind,
                 TURB: self._read_turbulence,
             }[choice]
-            forecast, dots_url = await run.io_bound(read)
+            forecast = await run.io_bound(read)
+        dots_url = await run.io_bound(self._read_dots, choice)
         if update != self._updates:
             return
         if self.route_wind:
