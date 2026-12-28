@@ -44,6 +44,8 @@
   label { color: #aeb7c2; cursor: pointer; user-select: none; }
   #scrubRow { padding: 4px 10px 6px; background: #1c2026; border-bottom: 1px solid #2b3138; }
   #scrubber { width: 100%; height: 60px; display: block; cursor: pointer; }
+  /* A drag on these is theirs, not a page scroll */
+  #scrubber, #charts { touch-action: none; }
   #view { position: relative; overflow: hidden; }
   #view canvas { display: block; width: 100%; height: 100%; }
   .panel { position: absolute; background: rgba(16, 19, 23, 0.78); border: 1px solid #333b45;
@@ -69,6 +71,25 @@
     display: flex; justify-content: space-between; gap: 16px; }
   #summary h3 .score { font-size: 14px; }
   #summary div { white-space: pre; }
+  /* Narrow screens: the live figures are the main ones and the summary its
+     heading; a tap opens either in full, the summary over the figures */
+  @media (max-width: 767px) {
+    .panel { padding: 6px 8px; font-size: 11px; }
+    #hud { left: 6px; top: 6px; column-gap: 8px; pointer-events: auto; cursor: pointer; }
+    /* Redrawn as it plays, so taps go to the panel itself */
+    #hud * { pointer-events: none; }
+    #hud::after { content: "▾"; grid-column: 1 / 3; text-align: center; line-height: 10px; color: #8a94a0; }
+    #hud.open::after { content: "▴"; }
+    #hud:not(.open) :is(.more, .gear, .ev) { display: none; }
+    #summary { right: 6px; top: 6px; z-index: 1; min-width: 0; max-width: calc(100% - 12px);
+      box-sizing: border-box; overflow-x: auto; pointer-events: auto; cursor: pointer; }
+    #summary h3 { margin: 0; gap: 8px; align-items: baseline; }
+    #summary h3::after { content: "▾"; }
+    #summary.open { background: #101317; }
+    #summary.open h3 { margin-bottom: 4px; }
+    #summary.open h3::after { content: "▴"; }
+    #summary:not(.open) div { display: none; }
+  }
   #charts { border-top: 1px solid #2b3138; }
   #charts { width: 100%; height: 100%; display: block; cursor: crosshair; background: #101317; }
 </style>
@@ -113,7 +134,7 @@
   <tr><td>1 – 5</td><td>camera: chase, tower, side, gear close-up, free orbit</td></tr>
   <tr><td>Debrief</td><td>checks against the targets; click one to go to its moment</td></tr>
   <tr><td>Ghost</td><td>in ⚙: the ideal landing for this runway, Vapp and wind, or another of your landings; timed to touch down with you or placed at your distance along the runway</td></tr>
-  <tr><td>Wheel</td><td>zoom the camera</td></tr>
+  <tr><td>Wheel, pinch</td><td>zoom the camera</td></tr>
   <tr><td>Drag</td><td>orbit (free orbit camera)</td></tr>
   <tr><td>?</td><td>show / hide this help</td></tr>
 </table></div>
@@ -912,6 +933,48 @@ renderer.domElement.addEventListener("wheel", e => {
   requestRender();
 }, { passive: false });
 
+// Safari can scroll or zoom the page despite touch-action
+const keepTouches = el => el.addEventListener("touchmove", e => e.preventDefault(), { passive: false });
+const DRAG_ENDS = ["pointerup", "pointercancel", "lostpointercapture"];
+
+// Pinch zooms the fixed cameras; the free one's controls have their own
+{
+  const el = renderer.domElement, fingers = new Map();
+  const apart = () => {
+    const [a, b] = [...fingers.values()];
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  };
+  keepTouches(el);
+  el.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "touch") return;
+    // The first finger down, so any other still held was lifted unseen
+    if (e.isPrimary) fingers.clear();
+    if (fingers.size < 2) fingers.set(e.pointerId, e);
+  });
+  el.addEventListener("pointermove", e => {
+    if (!fingers.has(e.pointerId)) return;
+    const before = fingers.size === 2 ? apart() : 0;
+    fingers.set(e.pointerId, e);
+    if (!before || camMode === "free") return;
+    zoom[camMode] = THREE.MathUtils.clamp(zoom[camMode] * before / Math.max(1, apart()), 0.15, 8);
+    requestRender();
+  });
+  for (const end of DRAG_ENDS) el.addEventListener(end, e => fingers.delete(e.pointerId));
+}
+
+// Calls move with each move of e's pointer over el until it lifts
+function drag(el, e, move) {
+  const go = m => { if (m.pointerId === e.pointerId) move(m); };
+  const stop = m => {
+    if (m.pointerId !== e.pointerId) return;
+    el.removeEventListener("pointermove", go);
+    for (const end of DRAG_ENDS) el.removeEventListener(end, stop);
+  };
+  el.setPointerCapture(e.pointerId);
+  el.addEventListener("pointermove", go);
+  for (const end of DRAG_ENDS) el.addEventListener(end, stop);
+}
+
 // ---------- playback ----------
 // The moment asked for, else just before touchdown
 let t = DATA.start_t != null ? THREE.MathUtils.clamp(DATA.start_t, T0, T1)
@@ -949,6 +1012,9 @@ function seek(nt) {
 
 // ---------- HUD and touchdown summary ----------
 const hud = document.getElementById("hud");
+// Only narrow screens fold it, to these figures
+hud.addEventListener("click", () => hud.classList.toggle("open"));
+const MAIN_FIGURES = ["IAS", "V/S", "Height", "Pitch"];
 const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "—");
 const signed = (v, d = 0) => (v > 0 ? "+" : "") + fmt(v, d);
 function lastEvent(tt) {
@@ -1060,7 +1126,8 @@ function drawHud(st) {
     ["Spoilers", fmt(st.sb * 100) + " %"],
     ["Thrust", `<span class="trunc" title="${thrustText(st)}">${graded(thrustText(st), g("thrust"))}</span>`],
   ].filter(Boolean);
-  hud.innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("")
+  const more = k => (MAIN_FIGURES.includes(k) ? "" : " more");
+  hud.innerHTML = rows.map(([k, v]) => `<span class="k${more(k)}">${k}</span><span class="v${more(k)}">${v}</span>`).join("")
     + gearIndicator(st, ph)
     + `<div class="ev">${ev ? ev.label : "&nbsp;"}</div>`;
 }
@@ -1075,6 +1142,8 @@ const idealEst = () => (DATA.ideal && DATA.ideal.estimated.length ? ` (${DATA.id
 
 (function summary() {
   const box = document.getElementById("summary");
+  // Only narrow screens fold it
+  box.addEventListener("click", () => box.classList.toggle("open"));
   if (FIRST_TD == null) { box.innerHTML = "<h3>Touchdown</h3><div>no wheel contact</div>"; return; }
   const firsts = GEAR.map((n, k) => CONTACTS.find(c => c.k === k)).filter(Boolean).sort((a, b) => a.t - b.t);
   const order = firsts.map((c, n) => (n ? `${c.name} +${(c.t - FIRST_TD).toFixed(2)} s` : c.name)).join(", ");
@@ -1234,16 +1303,15 @@ function eventAt(e) {
   const tick = labelRects.find(l => Math.abs(l.tick - px) <= 3);
   return tick ? tick.ev : null;
 }
+keepTouches(scrub);
 scrub.addEventListener("pointerdown", e => {
-  scrub.setPointerCapture(e.pointerId);
+  // One finger scrubs
+  if (!e.isPrimary) return;
   setPlaying(false);
   const hit = eventAt(e);
   if (hit) { seek(hit.t - 3); return; }
   seek(scrubTime(e));
-  const move = m => seek(scrubTime(m));
-  const up = () => { scrub.removeEventListener("pointermove", move); scrub.removeEventListener("pointerup", up); };
-  scrub.addEventListener("pointermove", move);
-  scrub.addEventListener("pointerup", up);
+  drag(scrub, e, m => seek(scrubTime(m)));
 });
 scrub.addEventListener("pointermove", e => {
   if (e.buttons) return;
@@ -1372,8 +1440,9 @@ function drawCharts(st) {
     c.fillRect(X(t) - 0.5, CH_TOP, 1, h - CH_TOP);
   }
 }
+keepTouches(charts);
 charts.addEventListener("pointerdown", e => {
-  charts.setPointerCapture(e.pointerId);
+  if (!e.isPrimary) return;
   setPlaying(false);
   const go = m => {
     const r = charts.getBoundingClientRect();
@@ -1381,9 +1450,7 @@ charts.addEventListener("pointerdown", e => {
     seek(ta + (m.clientX - r.left - CH_LEFT) / (r.width - CH_LEFT - CH_RIGHT) * (tb - ta));
   };
   go(e);
-  const up = () => { charts.removeEventListener("pointermove", go); charts.removeEventListener("pointerup", up); };
-  charts.addEventListener("pointermove", go);
-  charts.addEventListener("pointerup", up);
+  drag(charts, e, go);
 });
 
 // ---------- render ----------

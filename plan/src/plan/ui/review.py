@@ -46,6 +46,7 @@ from ..touchdown.replays import replay_frame
 from .style import ECAM_CYAN
 from .style import PRIMARY_COLOUR
 from .update import Updater
+from .update import show_about
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ def _utc_now() -> datetime:
 def _fill_window():
     """The page's content fills the window below the header"""
     ui.query(".nicegui-content").classes("p-0 gap-0 no-wrap").style(
-        f"height: calc(100vh - {HEADER_PX}px)"
+        f"height: calc(100dvh - {HEADER_PX}px)"
     )
 
 
@@ -119,6 +120,13 @@ def _page_setup(title: str, section: str):
         with ui.row().classes(
             "review-header-sections w-full max-w-5xl h-full items-center no-wrap gap-1"
         ):
+            with (
+                ui.element("button")
+                .classes("review-logo")
+                .props('aria-label="About"')
+                .on("click", show_about)
+            ):
+                ui.icon("flight_takeoff")
             for key, (label, icon, url) in SECTIONS.items():
                 # Links, so a section can open in a new tab
                 ui.button(label, icon=icon).props(
@@ -404,7 +412,7 @@ def register(review: Review):
             ui.on(pick_event, picked)
             with (
                 ui.column()
-                .classes("items-center gap-2")
+                .classes("planner-top items-center gap-2")
                 .style(f"{OVER_MAP}; top: 10px; left: 50%; transform: translateX(-50%)")
             ):
                 picker.bar()

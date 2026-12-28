@@ -7,10 +7,18 @@
     padding-left: var(--nicegui-default-padding);
     padding-right: var(--nicegui-default-padding);
 }
-/* The first section's icon starts where the content does, past the
-   button's own side padding */
-.review-header-sections > .q-btn:first-child {
-    margin-left: -16px;
+/* The app's icon in the pages' own colours, the plane in the header's */
+.review-logo {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    width: 48px;
+    background: linear-gradient(var(--q-secondary), var(--q-primary));
+    color: #1d1d1d;
+    font-size: 22px;
+    cursor: pointer;
 }
 .review-section-current {
     box-shadow: inset 0 -2px 0 var(--q-secondary);
@@ -30,18 +38,52 @@
     height: 260px !important;
 }
 
+/* The landing grade looks like the filter chips beside it */
+.landing-filter.q-field {
+    margin: 4px;
+}
+.landing-filter.q-field .q-field__control {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 8px 0 12px;
+    border-radius: 16px;
+    background: #212121;
+}
+.landing-filter.q-field .q-field__control::before,
+.landing-filter.q-field .q-field__control::after {
+    border: none;
+}
+.landing-filter.q-field .q-field__marginal {
+    height: 28px;
+}
+.landing-filter.q-field .q-field__native {
+    min-height: 28px;
+    padding: 0;
+}
+
 /* Review pages on narrow screens: side-by-side cards stack, and the
    flight's tiles go two to a row */
 @media (max-width: 767px) {
-    /* Labels alone, so that every section fits */
+    /* Icons above small labels, so that every section fits */
     .review-header-sections > .q-btn {
         padding: 0 8px;
     }
-    .review-header-sections > .q-btn:first-child {
-        margin-left: -8px;
+    /* Equal shares of the width, and as tall as the header, so the current
+       one's underline sits on its edge */
+    .review-header-sections > .q-btn:not(.review-update) {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 0 4px;
+        align-self: stretch;
+    }
+    .review-header-sections > .q-btn:not(.review-update) .q-btn__content {
+        flex-flow: column nowrap;
+        font-size: 12px;
+        line-height: 16px;
     }
     .review-header-sections > .q-btn:not(.review-update) .q-icon {
-        display: none;
+        margin: 0;
+        font-size: 20px;
     }
     .responsive .nicegui-row.no-wrap.items-stretch {
         flex-wrap: wrap;
@@ -56,15 +98,134 @@
     .responsive .flight-tiles > * {
         flex: 1 1 calc(50% - 8px);
     }
+    /* The search has its own line, with the filters below it */
+    .flight-search {
+        flex: 1 1 100%;
+    }
+    /* The filters share the full width of one line */
+    .flight-filters {
+        width: 100%;
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+    .flight-filters > .q-chip,
+    .flight-filters > .landing-filter.q-field {
+        flex: 1 1 auto;
+        margin: 0;
+        font-size: 12px;
+    }
+    .flight-filters > .q-chip {
+        height: 32px;
+        padding: 0 4px;
+        justify-content: center;
+    }
+    .flight-filters > .q-chip .q-chip__content {
+        flex: 0 1 auto;
+    }
+    .flight-filters .q-icon {
+        font-size: 14px !important;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__control {
+        height: 32px;
+        padding: 0 8px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__marginal {
+        height: 32px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__native {
+        min-height: 32px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__prepend {
+        padding-right: 4px;
+    }
+    .flight-filters > .landing-filter.q-field .q-field__append {
+        padding-left: 2px;
+    }
+    /* A flight's route with its replay button, then when, then its tags */
+    .flight-row {
+        flex-flow: row wrap;
+        justify-content: flex-start;
+        align-items: center;
+        gap: 4px 6px;
+    }
+    .flight-row > .nicegui-row {
+        display: contents;
+    }
+    .flight-row .q-space,
+    .flight-row-more {
+        display: none !important;
+    }
+    .flight-row-title {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    .flight-row .q-btn {
+        order: 1;
+        align-self: flex-start;
+    }
+    .flight-row-when {
+        order: 2;
+        flex: 0 0 100%;
+        color: #9e9e9e;
+    }
+    .flight-row .log-chip {
+        order: 3;
+    }
+    /* The airport and the approach or procedure each fill a line; the chart
+       type, runway and Split share the next */
+    .charts-page .chart-airport,
+    .charts-page .chart-pick {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+    .charts-page .chart-kind,
+    .charts-page .chart-runway,
+    .charts-page .chart-layout {
+        order: 1;
+    }
+    .charts-page .chart-kind {
+        flex: 1 1 0;
+    }
+    /* A slot whose controls are all hidden leaves no gap */
+    .charts-page .chart-pick:not(:has(> :not(.hidden))),
+    .charts-page .chart-runway:not(:has(> :not(.hidden))),
+    .charts-page .chart-layout:not(:has(> :not(.hidden))) {
+        display: none;
+    }
 }
 
-/* Charts page: the chart fills the window below the page header and the
-   chart's own controls */
-.charts-page .pan-zoom {
-    width: 100%;
-    height: calc(100vh - 190px);
+/* Without a mouse to hover for its tooltip, a tap on a METAR shows the raw
+   report under it */
+@media (hover: none) {
+    .metar-box-more,
+    .metar-box.open .metar-box-raw {
+        display: block !important;
+    }
+    .metar-box.open .metar-box-more {
+        transform: rotate(180deg);
+    }
 }
+
+/* Charts page: the chart takes the height the controls leave below the
+   page header, however many rows they wrap to */
+.nicegui-content.charts-page {
+    min-height: calc(100dvh - 48px);
+}
+.charts-page > .nicegui-column,
+.charts-page .chart-image {
+    flex: 1 0 auto;
+}
+.charts-page .pan-zoom {
+    position: relative;
+    flex: 1 0 auto;
+    width: 100%;
+    height: auto;
+    min-height: 320px;
+}
+/* Out of the flow, so the chart's own size doesn't stretch the page */
 .charts-page .pan-zoom svg {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
 }
@@ -97,6 +258,35 @@
     z-index: 1;
     background: var(--q-dark-page);
     border-bottom: 1px solid #333;
+}
+
+/* Planner page on phones: the route picked goes below the list's button and
+   beside the map's own buttons, and the open list covers it */
+@media (max-width: 767px) {
+    .planner-top {
+        top: 50px !important;
+        left: 54px !important;
+        right: 10px;
+        transform: none !important;
+        /* The map still takes touches beside the loading message */
+        pointer-events: none;
+    }
+    .planner-top > * {
+        pointer-events: auto;
+    }
+    .planner-route {
+        width: 100%;
+        justify-content: space-between;
+        gap: 4px;
+        padding: 4px 8px;
+        font-size: 13px;
+    }
+    .planner-route .q-btn .on-left {
+        margin-right: 4px;
+    }
+    .planner-list {
+        z-index: 1001 !important;
+    }
 }
 
 /* Planner page: the airport details a click on a METAR dot opens */

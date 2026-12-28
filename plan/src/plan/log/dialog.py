@@ -126,11 +126,12 @@ def _list_row(
                     value=flight.id in selected,
                     on_change=lambda e, i=flight.id: on_select(i, e.value),
                 ).props("dense")
-        with ui.item_section():
+        # The classes let the review pages lay the row out for phones
+        with ui.item_section().classes("flight-row"):
             with ui.row().classes("w-full items-baseline no-wrap gap-2"):
                 ui.label(
                     " ".join(filter(None, [flight.flight_no, _route(flight, board)]))
-                ).classes("text-subtitle2")
+                ).classes("flight-row-title text-subtitle2")
                 ui.space()
                 if flight.missed:
                     _chip(f"{flight.missed} missed", NOTE_COLOUR)
@@ -150,17 +151,19 @@ def _list_row(
                         "click.stop", replay
                     ).tooltip("Landing replay")
             with ui.row().classes("w-full items-baseline no-wrap gap-2 text-grey-6"):
-                ui.label(
+                with ui.label(
                     " · ".join(
                         [
                             flight.date or "-",
                             _times(flight),
                             f"block {_hm(flight.block_s)}",
-                            f"air {_hm(flight.air_s)}",
-                            f"trip {_t(flight.trip_used_kg)} of {_t(flight.trip_planned_kg)}",
                         ]
                     )
-                )
+                ).classes("flight-row-when"):
+                    ui.label(
+                        f" · air {_hm(flight.air_s)}"
+                        f" · trip {_t(flight.trip_used_kg)} of {_t(flight.trip_planned_kg)}"
+                    ).classes("flight-row-more").style("display: inline")
 
 
 def _breakdown(
@@ -334,17 +337,22 @@ async def flight_log_page(
 
         heading()
         with ui.row().classes("w-full items-center gap-2"):
-            ui.input(
-                placeholder="City, IATA, ICAO, flight number or date",
+            search = ui.input(
                 value=current["find"].text,
                 on_change=lambda e: change(
                     text=e.value or "",
                     icaos=named_airports(store, board, e.value or ""),
                 ),
-            ).props("dense outlined clearable debounce=300").classes("flex-1").style(
-                "min-width: 200px"
-            ).add_slot("prepend", '<q-icon name="search" />')
-            with ui.row().classes("items-center gap-0"):
+            )
+            search.props("dense outlined clearable debounce=300")
+            search.classes("flight-search flex-1").style("min-width: 200px")
+            # The full hint doesn't fit a phone
+            search.props[":placeholder"] = (
+                "window.innerWidth < 768 ? 'Search flights'"
+                " : 'City, IATA, ICAO, flight number or date'"
+            )
+            search.add_slot("prepend", '<q-icon name="search" />')
+            with ui.row().classes("flight-filters items-center gap-0"):
                 for label, icon, key in FILTERS:
                     ui.chip(
                         label,
@@ -368,7 +376,9 @@ async def flight_log_page(
                     on_change=lambda e: change(grade=e.value or None),
                 ).props(
                     "dense outlined options-dense options-html display-value-html"
-                ).classes("q-ml-sm").add_slot(
+                    # On phones and tablets too, where it would be a wide dialog
+                    " behavior=menu"
+                ).classes("landing-filter").add_slot(
                     "prepend", '<q-icon name="flight_land" size="xs" />'
                 )
         show = _flight_list(store, board, open_detail, replay, height=None, review=True)
@@ -409,7 +419,7 @@ GRADES = {"good": "Good", "fair": "Average", "bad": "Poor"}
 FILTERS = (
     ("Replay", "3d_rotation", "replay"),
     ("Unstable", "warning", "unstable"),
-    ("Missed items", "checklist", "missed"),
+    ("Missed", "checklist", "missed"),
 )
 
 
@@ -859,12 +869,12 @@ def _totals(
     """The whole log at a glance: flights, time, distance, fuel, landings
     and checklists; open_detail(flight id, chart dialog) opens a flight from
     the landings chart, open_review the common faults. open_landings, when
-    given, opens the landings in place of the chart popup. Responsive: two
-    columns on narrow screens, three on wider ones."""
+    given, opens the landings in place of the chart popup. Responsive: one
+    column on phones, two on tablets, three on wider screens."""
     t = store.totals()
     diff, colour = _difference(t.trip_used_kg, t.trip_planned_kg)
     grid = (
-        ui.grid().classes("grid-cols-2 md:grid-cols-3")
+        ui.grid().classes("grid-cols-1 md:grid-cols-2 lg:grid-cols-3")
         if responsive
         else ui.grid(columns=3)
     )
@@ -1597,7 +1607,8 @@ def _parsed_metar(raw: str, date: str | None):
 def _metar(raw: str | None, heading_true: float | None, date: str | None):
     """The METAR as the weather boxes show it: time and hazard icons, then
     the notes and decoded weather coloured by how hard it is; the raw report
-    in a tooltip, or shown as it is when it won't parse"""
+    in a tooltip, or under them after a tap on the review pages, or shown as
+    it is when it won't parse"""
     metar = _parsed_metar(raw, date) if raw else None
     if metar is None:
         ui.label(raw or "No METAR").classes("font-mono text-xs text-grey-6").style(
@@ -1605,14 +1616,22 @@ def _metar(raw: str | None, heading_true: float | None, date: str | None):
         )
         return
     icon, text, colour = metar_summary(metar, heading_true)
-    with ui.column().classes("gap-0 w-full") as box:
+    with ui.column().classes("metar-box gap-0 w-full") as box:
         with ui.row().classes("items-center gap-2"):
             ui.icon("cloud").classes("text-grey-6")
             ui.label(f"{metar.time:%H:%M}Z" if metar.time else "METAR").classes(
                 "text-grey-6"
             )
             ui.label(icon).style(f"color: {colour}")
+            # The review pages show this and the raw report on touch screens
+            ui.icon("expand_more").classes("metar-box-more text-grey-6").style(
+                "display: none"
+            )
         ui.label(text).style(f"color: {colour}; white-space: normal")
+        ui.label(raw).classes("metar-box-raw font-mono text-xs text-grey-6").style(
+            "display: none; white-space: normal"
+        )
+    box.on("click", js_handler='(e) => e.currentTarget.classList.toggle("open")')
     box.tooltip(raw)
 
 

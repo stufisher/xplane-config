@@ -12,6 +12,7 @@ from nicegui import ui
 
 from .widgets import disable
 
+REPOSITORY_URL = "https://github.com/stufisher/xplane-config"
 GIT_OPTIONS = {
     "cwd": Path(__file__).parent,
     "capture_output": True,
@@ -30,6 +31,14 @@ def current_branch() -> str:
     """Empty when a commit is checked out rather than a branch"""
     return subprocess.run(
         ["git", "branch", "--show-current"],  # noqa: S607
+        **GIT_OPTIONS,
+    ).stdout.strip()
+
+
+def current_commit() -> str:
+    """The commit checked out and its date: 1ee44cc · 2026-12-28"""
+    return subprocess.run(
+        ["git", "log", "-1", "--format=%h · %cs"],  # noqa: S607
         **GIT_OPTIONS,
     ).stdout.strip()
 
@@ -70,6 +79,21 @@ def reason(error: Exception) -> str:
     if isinstance(error, subprocess.CalledProcessError) and error.stderr:
         return error.stderr.strip()
     return str(error)
+
+
+async def show_about():
+    """What the app is and which version is checked out"""
+    try:
+        commit = await run.io_bound(current_commit)
+    except GIT_ERRORS as e:
+        logger.info("Could not read the version: %s", reason(e))
+        commit = "unknown"
+    with _dialog("X-Plane EFB") as dialog:
+        ui.label("Flight planning companion and EFB for X-Plane 12")
+        ui.label(f"Version {commit}").classes("text-grey-6")
+        ui.link("GitHub", REPOSITORY_URL, new_tab=True).classes("text-secondary")
+        with ui.row().classes("w-full justify-end"):
+            ui.button("Close", on_click=dialog.close).props("flat no-caps")
 
 
 class Updater:
