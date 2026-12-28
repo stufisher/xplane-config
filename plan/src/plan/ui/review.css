@@ -126,7 +126,8 @@
 }
 .metar-popup .a320-ok {
     color: #4caf50;
-    font-weight: bold;
+    font-size: 16px;
+    vertical-align: middle;
 }
 .metar-popup .metar-raw {
     margin: 6px 0;

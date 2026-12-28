@@ -78,7 +78,8 @@ def lands_a320(runway: RunwayEnd, metar: Metar | None) -> bool:
 
 def runway_lines(icao: str, metar: Metar | None, generator: Generator) -> str:
     """HTML of each runway once, longest first, e.g. "09L/27R 8,202 ft asphalt",
-    with a green check when it is paved and an A320 can land on either end"""
+    with a green landing aircraft when it is paved and an A320 can land on either
+    end"""
     ends = generator.runway_ends(icao)
     runways = {}
     for end in runway_ends(generator, icao):
@@ -91,8 +92,11 @@ def runway_lines(icao: str, metar: Metar | None, generator: Generator) -> str:
         paved = ends[names[0]].surface not in SOFT_SURFACES
         text = f"{'/'.join(names)} {pair[0].length_ft:,} ft {surface or ''}".strip()
         ok = paved and any(lands_a320(end, metar) for end in pair)
-        check = ' <span class="a320-ok" title="OK for A320 landing">✓</span>'
-        lines.append(escape(text) + (check if ok else ""))
+        icon = (
+            ' <i class="material-icons a320-ok" title="OK for A320 landing">'
+            "flight_land</i>"
+        )
+        lines.append(escape(text) + (icon if ok else ""))
     return "<br>".join(lines)
 
 
