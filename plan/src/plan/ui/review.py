@@ -46,6 +46,7 @@ from ..touchdown.replays import replay_frame
 from .style import ECAM_CYAN
 from .style import PRIMARY_COLOUR
 from .update import Updater
+from .update import show_about
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,13 @@ def _page_setup(title: str, section: str):
         with ui.row().classes(
             "review-header-sections w-full max-w-5xl h-full items-center no-wrap gap-1"
         ):
+            with (
+                ui.element("button")
+                .classes("review-logo")
+                .props('aria-label="About"')
+                .on("click", show_about)
+            ):
+                ui.icon("flight_takeoff")
             for key, (label, icon, url) in SECTIONS.items():
                 # Links, so a section can open in a new tab
                 ui.button(label, icon=icon).props(

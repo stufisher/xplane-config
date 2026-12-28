@@ -7,10 +7,18 @@
     padding-left: var(--nicegui-default-padding);
     padding-right: var(--nicegui-default-padding);
 }
-/* The first section's icon starts where the content does, past the
-   button's own side padding */
-.review-header-sections > .q-btn:first-child {
-    margin-left: -16px;
+/* The app's icon in the pages' own colours, the plane in the header's */
+.review-logo {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    width: 48px;
+    background: linear-gradient(var(--q-secondary), var(--q-primary));
+    color: #1d1d1d;
+    font-size: 22px;
+    cursor: pointer;
 }
 .review-section-current {
     box-shadow: inset 0 -2px 0 var(--q-secondary);
@@ -60,21 +68,18 @@
     .review-header-sections > .q-btn {
         padding: 0 8px;
     }
-    /* As tall as the header, so the current one's underline sits on its edge */
+    /* Equal shares of the width, and as tall as the header, so the current
+       one's underline sits on its edge */
     .review-header-sections > .q-btn:not(.review-update) {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 0 4px;
         align-self: stretch;
     }
     .review-header-sections > .q-btn:not(.review-update) .q-btn__content {
         flex-flow: column nowrap;
         font-size: 12px;
         line-height: 16px;
-    }
-    /* Centred, with the update button after them when there is one */
-    .review-header-sections > .q-btn:first-child {
-        margin-left: auto;
-    }
-    .review-header-sections > .q-btn:nth-last-child(2) {
-        margin-right: auto;
     }
     .review-header-sections > .q-btn:not(.review-update) .q-icon {
         margin: 0;
