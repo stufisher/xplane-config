@@ -297,14 +297,18 @@ class WeatherLayer:
             self._radio.set_options(offered, value=self._choice)
 
     def build(self, leaflet: ui.leaflet):
-        """The layers button, and the forecast's time and scale above the
-        map's credits"""
+        """The layers button, the forecast's time and scale above the map's
+        credits, and a scale bar in nm"""
         self._leaflet = leaflet
         self._layers = {}
         self._dots_url = None
         # The dots are not among the map's saved layers, so they are drawn
         # again each time it initialises
         leaflet.on("init", self._draw_dots)
+        # Nor is the scale bar
+        leaflet.on(
+            "init", lambda: leaflet.client.run_javascript(f"nmScale({leaflet.id})")
+        )
         if self._on_dot:
             # Dot clicks come back as page-wide events
             self._dot_event = f"metar_dot_{leaflet.id}"

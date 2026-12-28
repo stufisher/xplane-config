@@ -30,6 +30,14 @@
     border: none !important;
 }
 
+/* Scale bar straight on the map, in greys to suit its dark background */
+.leaflet-control-scale .leaflet-control-scale-line {
+    background: none;
+    border-color: #7b7b7b;
+    color: #b2b2b2;
+    text-shadow: none;
+}
+
 /* Flight log list tags: missed items, stable and score */
 .log-chip {
     padding: 0 6px;

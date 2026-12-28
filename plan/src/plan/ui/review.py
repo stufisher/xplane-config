@@ -353,8 +353,9 @@ def register(review: Review):
         """Routes planned between airports picked on a map of the live weather,
         which fills the window and starts on the precipitation"""
         _page_setup("Planner", "planner")
-        script = Path(__file__).parent.parent / "map" / "metar_dots.js"
-        ui.add_head_html(f"<script>{script.read_text()}</script>")
+        map_dir = Path(__file__).parent.parent / "map"
+        for script in ("metar_dots.js", "nm_scale.js"):
+            ui.add_head_html(f"<script>{(map_dir / script).read_text()}</script>")
         _fill_window()
 
         def details(icao: str) -> str:
