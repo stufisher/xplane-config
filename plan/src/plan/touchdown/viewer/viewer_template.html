@@ -89,6 +89,9 @@
     #summary.open h3 { margin-bottom: 4px; }
     #summary.open h3::after { content: "▴"; }
     #summary:not(.open) div { display: none; }
+    /* Across the screen wherever its button is, and short enough to see the
+       replay move to the check tapped */
+    #debrief { left: 6px; right: 6px !important; width: auto; max-width: none; max-height: 50vh; }
   }
   #charts { border-top: 1px solid #2b3138; }
   #charts { width: 100%; height: 100%; display: block; cursor: crosshair; background: #101317; }
