@@ -136,6 +136,27 @@
     .flight-filters > .landing-filter.q-field .q-field__append {
         padding-left: 2px;
     }
+    /* The airport and the approach or procedure each fill a line; the chart
+       type, runway and Split share the next */
+    .charts-page .chart-airport,
+    .charts-page .chart-pick {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+    .charts-page .chart-kind,
+    .charts-page .chart-runway,
+    .charts-page .chart-layout {
+        order: 1;
+    }
+    .charts-page .chart-kind {
+        flex: 1 1 0;
+    }
+    /* A slot whose controls are all hidden leaves no gap */
+    .charts-page .chart-pick:not(:has(> :not(.hidden))),
+    .charts-page .chart-runway:not(:has(> :not(.hidden))),
+    .charts-page .chart-layout:not(:has(> :not(.hidden))) {
+        display: none;
+    }
 }
 
 /* Charts page: the chart fills the window below the page header and the

@@ -325,6 +325,7 @@ class ChartPanel:
                         label="Airport",
                     )
                     .props("dense")
+                    .classes("chart-airport")
                     .style("min-width: 260px")
                 )
                 airport_select.on(
@@ -338,12 +339,16 @@ class ChartPanel:
                 kind = (
                     ui.select(list(CHART_KINDS), value=start_kind, label="Chart")
                     .props("dense")
-                    .classes("shrink-0")
+                    .classes("chart-kind shrink-0")
                     .style("width: 110px")
                 )
                 # Fixed-width slots, so the header keeps its layout whichever
                 # controls the chart type shows
-                with ui.element("div").classes("shrink-0").style("width: 220px"):
+                with (
+                    ui.element("div")
+                    .classes("chart-pick shrink-0")
+                    .style("width: 220px")
+                ):
                     approach_select = (
                         ui.select({}, label="Approach").props("dense").classes("w-full")
                     )
@@ -353,13 +358,21 @@ class ChartPanel:
                         .props("dense")
                         .classes("w-full")
                     )
-                with ui.element("div").classes("shrink-0").style("width: 90px"):
+                with (
+                    ui.element("div")
+                    .classes("chart-runway shrink-0")
+                    .style("width: 90px")
+                ):
                     # The runway whose circuit the VFR chart shows, or whose
                     # SIDs or STARs are offered
                     runway_select = (
                         ui.select({}, label="Runway").props("dense").classes("w-full")
                     )
-                with ui.element("div").classes("shrink-0").style("width: 80px"):
+                with (
+                    ui.element("div")
+                    .classes("chart-layout shrink-0")
+                    .style("width: 80px")
+                ):
                     # Split gives the chart's text as HTML around its images,
                     # readable on small screens
                     layout = ui.switch("Split", value=self._split).props("dense")
