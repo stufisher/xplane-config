@@ -105,6 +105,20 @@
     background: #1d1d1d;
     color: #eee;
 }
+.metar-popup .metar-loading {
+    width: 24px;
+    height: 24px;
+    margin: 0 auto;
+    border: 3px solid #555;
+    border-top-color: var(--q-secondary);
+    border-radius: 50%;
+    animation: metar-loading 0.8s linear infinite;
+}
+@keyframes metar-loading {
+    to {
+        transform: rotate(360deg);
+    }
+}
 .metar-popup td:first-child {
     padding-right: 10px;
     color: #999;
@@ -112,7 +126,8 @@
 }
 .metar-popup .a320-ok {
     color: #4caf50;
-    font-weight: bold;
+    font-size: 16px;
+    vertical-align: middle;
 }
 .metar-popup .metar-raw {
     margin: 6px 0;

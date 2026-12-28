@@ -50,6 +50,13 @@ SNOW_COLOURS = [
     (0.5, 140, 195, 255, 190),
     (2.5, 240, 248, 255, 205),
 ]
+# Lying snow, cm; the first limit leaves out the model's traces
+SNOW_DEPTH_COLOURS = [
+    (1, 110, 130, 155, 110),
+    (5, 145, 170, 200, 145),
+    (20, 190, 210, 232, 180),
+    (50, 240, 246, 255, 210),
+]
 # Precipitation is snow at or below this near the ground, K (1°C)
 SNOW_K = 274.15
 # Fraction covered
@@ -186,7 +193,23 @@ class CloudMap:
         return image
 
 
-WeatherMap = PrecipMap | WindMap | TurbulenceMap | CloudMap
+class SnowMap:
+    """What the Snow depth layer draws"""
+
+    def __init__(self, depth: Forecast):
+        self._depth = depth
+        self.valid = depth.valid
+        self.runs = depth.runs
+        self.live = depth.live
+        self.version = f"snow_{depth.version}"
+
+    def draw(self, z: int, x: int, y: int) -> Image.Image:
+        return coloured(
+            self._depth.sample(*tile_positions(z, x, y)), SNOW_DEPTH_COLOURS
+        )
+
+
+WeatherMap = PrecipMap | WindMap | TurbulenceMap | CloudMap | SnowMap
 
 
 def tile_positions(

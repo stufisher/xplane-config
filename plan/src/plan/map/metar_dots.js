@@ -51,12 +51,20 @@ window.metarDots = async (elementId, url, colours, hollowZoom, clickEvent) => {
   map.metarDots = group.addTo(map);
 };
 
-// Open a popup of html on the map of the NiceGUI element elementId.
-window.metarPopup = (elementId, lat, lon, html) => {
+// Open an airport's popup on the map of the NiceGUI element elementId, with a
+// spinner while its html is null. Its html goes in that popup, and nowhere once
+// it is closed or another airport's is open.
+window.metarPopup = (elementId, icao, lat, lon, html) => {
   const element = getElement(elementId);
-  if (!element || !element.map) return;
-  L.popup({ className: "metar-popup", maxWidth: 320 })
-    .setLatLng([lat, lon])
-    .setContent(html)
-    .openOn(element.map);
+  const map = element && element.map;
+  if (!map) return;
+  if (html === null) {
+    map.metarPopup = L.popup({ className: "metar-popup", maxWidth: 320 })
+      .setLatLng([lat, lon])
+      .setContent('<div class="metar-loading"></div>')
+      .openOn(map);
+    map.metarPopup.icao = icao;
+  } else if (map.metarPopup?.icao === icao && map.hasLayer(map.metarPopup)) {
+    map.metarPopup.setContent(html);
+  }
 };

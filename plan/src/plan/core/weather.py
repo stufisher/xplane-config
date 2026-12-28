@@ -283,6 +283,11 @@ class WeatherSource:
         live = self._live_fields
         return live.temperature if live else self._sim_forecast.temperature(now)
 
+    def snow_depth(self, now: datetime):
+        """Forecast depth of lying snow, cm, as precipitation() gives the rain"""
+        live = self._live_fields
+        return live.snow_depth if live else self._sim_forecast.snow_depth(now)
+
     def storms(self, now: datetime):
         """Forecast CB cover and tops, as precipitation() gives the rain"""
         live = self._live_fields

@@ -34,6 +34,8 @@ MOISTURE, PRECIP_RATE = 1, 7
 # Category 1 too: the part of it from convection, under NOAA's own number as its
 # averages are
 CONVECTIVE_RATE = 196
+# Category 1 too: depth of lying snow, m, without a value at sea
+SNOW_DEPTH = 11
 # Category 6: cumulonimbus cover, a fraction; category 3: height
 CLOUD, CB_COVER = 6, 25
 # Category 6 too: cover of low, middle and high cloud, %
