@@ -859,12 +859,12 @@ def _totals(
     """The whole log at a glance: flights, time, distance, fuel, landings
     and checklists; open_detail(flight id, chart dialog) opens a flight from
     the landings chart, open_review the common faults. open_landings, when
-    given, opens the landings in place of the chart popup. Responsive: two
-    columns on narrow screens, three on wider ones."""
+    given, opens the landings in place of the chart popup. Responsive: one
+    column on phones, two on tablets, three on wider screens."""
     t = store.totals()
     diff, colour = _difference(t.trip_used_kg, t.trip_planned_kg)
     grid = (
-        ui.grid().classes("grid-cols-2 md:grid-cols-3")
+        ui.grid().classes("grid-cols-1 md:grid-cols-2 lg:grid-cols-3")
         if responsive
         else ui.grid(columns=3)
     )
