@@ -95,6 +95,8 @@ BUTTON_STYLE = (
 )
 # Black as the zoom buttons, and dark teal while a layer is on
 BUTTON_OFF, BUTTON_ON = "black", "primary"
+# Arrow on the key, pointing the way it will go
+KEY_OPEN, KEY_CLOSED = "chevron_left", "chevron_right"
 
 
 def forecast_text(forecast: WeatherMap | Winds, now: datetime) -> str:
@@ -193,6 +195,8 @@ class WeatherLayer:
         self._button = None
         self._radio = None
         self._key = None
+        # All of the key but its arrow
+        self._key_body = None
         # The layer's part of the key, the route wind's and the snow depth's
         self._layer_key = None
         self._source = None
@@ -308,13 +312,18 @@ class WeatherLayer:
         if self.route_wind:
             self.route_wind.build(leaflet)
         self._build_button()
-        with (
+        self._key = (
             ui.element("div")
-            .classes("left-2 bottom-6 px-2 py-1 rounded text-xs")
+            .classes(
+                "left-2 bottom-6 px-1 py-1 rounded text-xs flex no-wrap items-end gap-1"
+            )
             .style(
                 f"{OVER_MAP}; pointer-events: none; background: #1d1d1dd9; color: #eee"
-            ) as self._key
-        ):
+            )
+        )
+        with self._key:
+            self._build_key_button()
+        with self._key, ui.element("div").classes("pr-1") as self._key_body:
             with ui.element("div") as self._route_key:
                 self._route_source = SourceRow()
                 ui.html(route_wind_scale(), sanitize=False)
@@ -355,6 +364,19 @@ class WeatherLayer:
                     }.items()
                 }
         self._key.set_visibility(False)
+
+    def _build_key_button(self):
+        """The arrow that collapses the key to just itself, and opens it again"""
+
+        def toggle():
+            self._key_body.set_visibility(not self._key_body.visible)
+            button.set_icon(KEY_OPEN if self._key_body.visible else KEY_CLOSED)
+
+        button = ui.button(icon=KEY_OPEN, color=None, on_click=toggle)
+        button.props('flat dense size=sm aria-label="Show or hide the key"')
+        # The rest of the key lets the mouse through to the map
+        button.style("pointer-events: auto")
+        button.tooltip("Show or hide the key")
 
     def _read_dots(self, choice: str) -> str:
         """The address of the METAR dots to go with the layer"""
