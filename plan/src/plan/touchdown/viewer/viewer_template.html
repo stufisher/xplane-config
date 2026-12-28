@@ -69,6 +69,25 @@
     display: flex; justify-content: space-between; gap: 16px; }
   #summary h3 .score { font-size: 14px; }
   #summary div { white-space: pre; }
+  /* Narrow screens: the live figures are the main ones and the summary its
+     heading; a tap opens either in full, the summary over the figures */
+  @media (max-width: 767px) {
+    .panel { padding: 6px 8px; font-size: 11px; }
+    #hud { left: 6px; top: 6px; column-gap: 8px; pointer-events: auto; cursor: pointer; }
+    /* Redrawn as it plays, so taps go to the panel itself */
+    #hud * { pointer-events: none; }
+    #hud::after { content: "▾"; grid-column: 1 / 3; text-align: center; line-height: 10px; color: #8a94a0; }
+    #hud.open::after { content: "▴"; }
+    #hud:not(.open) :is(.more, .gear, .ev) { display: none; }
+    #summary { right: 6px; top: 6px; z-index: 1; min-width: 0; max-width: calc(100% - 12px);
+      box-sizing: border-box; overflow-x: auto; pointer-events: auto; cursor: pointer; }
+    #summary h3 { margin: 0; gap: 8px; align-items: baseline; }
+    #summary h3::after { content: "▾"; }
+    #summary.open { background: #101317; }
+    #summary.open h3 { margin-bottom: 4px; }
+    #summary.open h3::after { content: "▴"; }
+    #summary:not(.open) div { display: none; }
+  }
   #charts { border-top: 1px solid #2b3138; }
   #charts { width: 100%; height: 100%; display: block; cursor: crosshair; background: #101317; }
 </style>
@@ -949,6 +968,9 @@ function seek(nt) {
 
 // ---------- HUD and touchdown summary ----------
 const hud = document.getElementById("hud");
+// Only narrow screens fold it, to these figures
+hud.addEventListener("click", () => hud.classList.toggle("open"));
+const MAIN_FIGURES = ["IAS", "V/S", "Height", "Pitch"];
 const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "—");
 const signed = (v, d = 0) => (v > 0 ? "+" : "") + fmt(v, d);
 function lastEvent(tt) {
@@ -1060,7 +1082,8 @@ function drawHud(st) {
     ["Spoilers", fmt(st.sb * 100) + " %"],
     ["Thrust", `<span class="trunc" title="${thrustText(st)}">${graded(thrustText(st), g("thrust"))}</span>`],
   ].filter(Boolean);
-  hud.innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("")
+  const more = k => (MAIN_FIGURES.includes(k) ? "" : " more");
+  hud.innerHTML = rows.map(([k, v]) => `<span class="k${more(k)}">${k}</span><span class="v${more(k)}">${v}</span>`).join("")
     + gearIndicator(st, ph)
     + `<div class="ev">${ev ? ev.label : "&nbsp;"}</div>`;
 }
@@ -1075,6 +1098,8 @@ const idealEst = () => (DATA.ideal && DATA.ideal.estimated.length ? ` (${DATA.id
 
 (function summary() {
   const box = document.getElementById("summary");
+  // Only narrow screens fold it
+  box.addEventListener("click", () => box.classList.toggle("open"));
   if (FIRST_TD == null) { box.innerHTML = "<h3>Touchdown</h3><div>no wheel contact</div>"; return; }
   const firsts = GEAR.map((n, k) => CONTACTS.find(c => c.k === k)).filter(Boolean).sort((a, b) => a.t - b.t);
   const order = firsts.map((c, n) => (n ? `${c.name} +${(c.t - FIRST_TD).toFixed(2)} s` : c.name)).join(", ");
