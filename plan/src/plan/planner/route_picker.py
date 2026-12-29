@@ -170,7 +170,6 @@ class RoutePicker:
         # Deleting the last page's only route leaves it empty
         self._page = min(self._page, pages)
         routes = self._store.planned_routes(PAGE_ROUTES, (self._page - 1) * PAGE_ROUTES)
-        flown = self._store.times_flown()
         with self._list_panel:
             if not routes:
                 ui.label("No planned routes").classes("text-grey-5")
@@ -179,8 +178,8 @@ class RoutePicker:
                 .classes("w-full overflow-y-auto")
                 .style(f"max-height: {LIST_MAX_HEIGHT}")
             ):
-                for route in routes:
-                    self._list_row(route, flown.get((route.dep, route.arr), 0))
+                for route, flown in routes:
+                    self._list_row(route, flown)
             if pages > 1:
                 ui.pagination(
                     1,

@@ -933,9 +933,7 @@ def _totals(
             )
             if t.landings
             else None,
-            spark=_score_spark(
-                [landing.score for landing in store.landings()[-RECENT:]]
-            )
+            spark=_score_spark([landing.score for landing in store.landings(RECENT)])
             if responsive and t.landings > 1
             else None,
         )

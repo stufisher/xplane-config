@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Select
+from sqlalchemy import and_
 from sqlalchemy import delete
 from sqlalchemy import func
 from sqlalchemy import inspect
@@ -172,8 +173,8 @@ class FlightStore:
         )
         return self._scalars(query)[::-1]
 
-    def landings(self) -> list[Landing]:
-        """Scored landings, oldest first"""
+    def landings(self, limit: int | None = None) -> list[Landing]:
+        """Scored landings, or the last limit of them, oldest first"""
         query = (
             select(
                 Flight.id,
@@ -186,21 +187,32 @@ class FlightStore:
                 Flight.stable,
             )
             .join(Flight.touchdown)
-            .order_by(Flight.date, Flight.departed_z)
+            .order_by(*LIST_ORDER)
+            .limit(limit)
         )
         with self._session() as db:
-            return [Landing(*row) for row in db.execute(query)]
+            return [Landing(*row) for row in db.execute(query)][::-1]
 
     def planned_routes(
         self, limit: int | None = None, offset: int = 0
-    ) -> list[PlannedRoute]:
-        """Newest first"""
-        return self._scalars(
-            select(PlannedRoute)
+    ) -> list[tuple[PlannedRoute, int]]:
+        """Each with its number of flights, newest first"""
+        query = (
+            select(PlannedRoute, func.count(Flight.id))
+            .outerjoin(
+                Flight,
+                and_(
+                    Flight.dep == PlannedRoute.dep,
+                    Flight.landed_at == PlannedRoute.arr,
+                ),
+            )
+            .group_by(PlannedRoute.id)
             .order_by(PlannedRoute.created.desc(), PlannedRoute.id.desc())
             .limit(limit)
             .offset(offset)
         )
+        with self._session() as db:
+            return [(route, flights) for route, flights in db.execute(query)]
 
     def planned_route_count(self) -> int:
         return self._scalars(select(func.count(PlannedRoute.id)))[0]
