@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Select
+from sqlalchemy import and_
 from sqlalchemy import delete
 from sqlalchemy import func
 from sqlalchemy import inspect
@@ -193,14 +194,24 @@ class FlightStore:
 
     def planned_routes(
         self, limit: int | None = None, offset: int = 0
-    ) -> list[PlannedRoute]:
-        """Newest first"""
-        return self._scalars(
-            select(PlannedRoute)
+    ) -> list[tuple[PlannedRoute, int]]:
+        """Each with its number of flights, newest first"""
+        query = (
+            select(PlannedRoute, func.count(Flight.id))
+            .outerjoin(
+                Flight,
+                and_(
+                    Flight.dep == PlannedRoute.dep,
+                    Flight.landed_at == PlannedRoute.arr,
+                ),
+            )
+            .group_by(PlannedRoute.id)
             .order_by(PlannedRoute.created.desc(), PlannedRoute.id.desc())
             .limit(limit)
             .offset(offset)
         )
+        with self._session() as db:
+            return [(route, flights) for route, flights in db.execute(query)]
 
     def planned_route_count(self) -> int:
         return self._scalars(select(func.count(PlannedRoute.id)))[0]

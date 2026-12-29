@@ -301,7 +301,7 @@ class PlannerDialog:
         winds: Callable[[], Winds | None],
         stations: Callable[[], dict[str, LatLon]],
         flown: Callable[[], dict[tuple[str, str | None], int]],
-        planned_routes: Callable[[], list[PlannedRoute]],
+        planned_routes: Callable[[], list[tuple[PlannedRoute, int]]],
         on_select: Callable[[str], None],
         on_generated: Callable[[str], None],
     ):
@@ -311,7 +311,7 @@ class PlannerDialog:
         metar(icao) the latest METAR or None, winds() the Winds or None,
         stations() maps METAR stations to (lat, lon),
         flown() maps (departure, where it landed) ICAOs to the flights logged,
-        planned_routes() lists the routes planned, newest first,
+        planned_routes() lists the routes planned with their flights, newest first,
         on_select(path) loads an existing plan and on_generated(path) runs
         after a save."""
         self._generator = generator
@@ -616,7 +616,7 @@ class PlannerDialog:
         try:
             with busy(self._plans_table, self._plans_refresh):
                 plans, winds, stations, flown, planned = await run.io_bound(setup)
-                self._show_planned(planned, plans, flown)
+                self._show_planned(planned, plans)
                 # Small batches so the bar moves while the rows are worked out
                 for start in range(0, len(plans), PLAN_BATCH):
                     batch = plans[start : start + PLAN_BATCH]
@@ -745,9 +745,8 @@ class PlannerDialog:
 
     def _show_planned(
         self,
-        routes: list[PlannedRoute],
+        routes: list[tuple[PlannedRoute, int]],
         plans: list[FMSPlan],
-        flown: dict[tuple[str, str | None], int],
     ):
         paths = {}
         for plan in plans:
@@ -762,7 +761,7 @@ class PlannerDialog:
             return f"{' '.join(filter(None, (city, iata)))} ({icao})".strip()
 
         rows = []
-        for route in routes:
+        for route, flown in routes:
             ends = (route.dep, route.arr)
             distance = self._generator.distance_nm(*ends)
             rows.append(
@@ -774,7 +773,7 @@ class PlannerDialog:
                     "arr": place(route.arr),
                     "nm": round(distance) if distance else "",
                     "time": hours_minutes(route.block_min),
-                    "flown": flown.get(ends, 0),
+                    "flown": flown,
                     "created": f"{route.created:%d %b %Y}",
                     # None without an FMS plan
                     "path": paths.get(ends),
