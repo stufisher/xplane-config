@@ -11,6 +11,8 @@ import os
 from plan.core.apt import parse_airport_data
 from plan.core.xplane import XPlanePaths
 from plan.log.store import FlightStore
+from plan.planner.generate import Generator
+from plan.touchdown.replays import landing_checks
 from plan.touchdown.synthetic import recording_on
 
 ROOT = os.environ.get("XPLANE_ROOT", "/workspace/plans/data/X-Plane 12")
@@ -20,6 +22,7 @@ PATHS = XPlanePaths(root=ROOT)
 def main(db=None):
     """db defaults to the app's own flights.sqlite"""
     store = FlightStore(PATHS, db)
+    generator = Generator(PATHS)
     for listed in reversed(store.flights()):
         if listed.has_replay:
             continue
@@ -44,6 +47,7 @@ def main(db=None):
             continue
         recording = recording_on(end, other, end.elevation)
         recording.approach = 1
+        recording.checks = landing_checks(flight, recording, PATHS, generator)
         flight.replays.append(recording)
         store.save(flight)
         print(

@@ -2,6 +2,7 @@
 date with migrations/"""
 
 import logging
+import os
 import pkgutil
 from datetime import UTC
 from datetime import datetime
@@ -75,6 +76,12 @@ def outstanding(engine: Engine) -> list[str]:
 def migrate(engine: Engine, paths: XPlanePaths):
     """Runs the outstanding migrations, logging each in schema_version; paths
     for those that read the X-Plane files"""
+    # A migration that fails halfway has to be undone by hand
+    if not os.path.exists(paths.apt):
+        raise FlightLogError(
+            f"The flight log database's update needs X-Plane's files, and {paths.apt}"
+            " isn't there: give the X-Plane folder with --xplane-dir"
+        )
     SchemaVersion.__table__.create(engine, checkfirst=True)
     for filename in outstanding(engine):
         logger.warning(f"Flight log database: running migration {filename}")

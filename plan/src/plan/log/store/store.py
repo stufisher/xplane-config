@@ -13,6 +13,8 @@ from sqlalchemy import inspect
 from sqlalchemy import select
 from sqlalchemy import union
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import raiseload
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.attributes import set_committed_value
@@ -31,6 +33,7 @@ from .queries import filter_conditions
 from .queries import totals_query
 from .tables.flight import Flight
 from .tables.flight import fix_off_block
+from .tables.landing_recording import LandingRecording
 from .tables.planned_route import PlannedRoute
 from .tables.touchdown import Touchdown
 
@@ -103,7 +106,9 @@ class FlightStore:
         if load_tracks:
             options.append(selectinload(Flight.track))
         if load_replays:
-            options.append(selectinload(Flight.replays))
+            options.append(
+                selectinload(Flight.replays).joinedload(LandingRecording.gates)
+            )
         with self._session() as db:
             found = db.scalars(query.options(*options)).all()
         return [fix_off_block(flight) for flight in found]
@@ -111,6 +116,36 @@ class FlightStore:
     def _scalars(self, query: Select) -> list[Any]:
         with self._session() as db:
             return list(db.scalars(query))
+
+    def checked_landings(self, flight_ids: list[int]) -> dict[int, LandingRecording]:
+        """Flight id -> its last approach's replay with its gates and checks,
+        but not its samples"""
+        last = (
+            select(
+                LandingRecording.flight_id,
+                func.max(LandingRecording.approach).label("approach"),
+            )
+            .where(LandingRecording.flight_id.in_(flight_ids))
+            .group_by(LandingRecording.flight_id)
+            .subquery()
+        )
+        query = (
+            select(LandingRecording)
+            .join(
+                last,
+                and_(
+                    LandingRecording.flight_id == last.c.flight_id,
+                    LandingRecording.approach == last.c.approach,
+                ),
+            )
+            .options(
+                joinedload(LandingRecording.gates),
+                selectinload(LandingRecording.checks),
+                raiseload(LandingRecording.samples),
+            )
+        )
+        with self._session() as db:
+            return {r.flight_id: r for r in db.scalars(query).unique()}
 
     def count(self, find: ListFilter | None = None) -> int:
         """Flights, or those find matches"""

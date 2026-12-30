@@ -33,6 +33,8 @@ does both.
 
 Don't import the table classes: they change later, and the migration has to keep
 working on the tables as they were. Define or reflect a `Table` in the file.
+`004_landing_checks.py` is the exception: it works out each landing's checks with the
+app's own code, which takes `Flight` and `LandingRecording` objects.
 
 Don't change or renumber a migration once it has been released: logs that ran it
 won't run it again.

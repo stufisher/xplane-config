@@ -5,6 +5,9 @@ import time
 from typing import Callable
 from typing import Iterable
 
+from nicegui import background_tasks
+from nicegui import run
+
 from ..approach.gate import stable
 from ..approach.monitor import ApproachMonitor
 from ..checklist import phase
@@ -34,6 +37,7 @@ from .store import DAY_S
 from .store import Flight
 from .store import FlightStore
 from .store import Gate
+from .store import LandingCheck
 from .store import LandingRecording
 from .store import Touchdown
 from .store import TrackPoint
@@ -88,6 +92,7 @@ class FlightRecorder(BaseFeature):
         alternate: Callable[[], str | None],
         planned_route: Callable[[], tuple[float, float] | None],
         checklist_audit: Callable[[], list[AuditItem]],
+        landing_checks: Callable[[Flight, LandingRecording], list[LandingCheck]],
         store: FlightStore | None = None,
         departed_elsewhere: Callable[[str, str], None] | None = None,
         on_gate: Callable[[int, list[Gate]], None] | None = None,
@@ -106,6 +111,8 @@ class FlightRecorder(BaseFeature):
         # (ground distance nm, mean tailwind kt) of the planned route
         self._planned_route = planned_route
         self._checklist_audit = checklist_audit
+        # The checks saved with a landing's replay
+        self._landing_checks = landing_checks
         # Called with (ICAO, runway 27L) for a takeoff roll away from the
         # plan's departure, to switch to a local flight from there
         self._departed_elsewhere = departed_elsewhere
@@ -533,14 +540,23 @@ class FlightRecorder(BaseFeature):
         last = self._last_landing
         if last and (recording.contact_at is None or last[2] >= recording.contact_at):
             flight, recording.approach, _ = last
+            # Set, as once saved an unset one can't be filled in
+            recording.checks = []
             flight.replays.append(recording)
             self.store.save(flight)
             self._replay_saved_for = last
             logger.info(
                 f"Flight log: landing replay saved, {len(recording.samples)} samples"
             )
+            background_tasks.create(self._save_checks(flight, recording))
         else:
             self._pending_replay = recording
+
+    async def _save_checks(self, flight: Flight, recording: LandingRecording):
+        """Works out the landing's checks off the UI thread, and saves them"""
+        recording.checks = await run.io_bound(self._landing_checks, flight, recording)
+        self.store.save(flight)
+        logger.info(f"Flight log: {len(recording.checks)} landing checks saved")
 
 
 class OfflineFlightRecorder(FlightRecorder, offline=True):
@@ -569,6 +585,7 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
         if other:
             replay = recording_on(end, other, end.elevation)
             replay.approach = 1
+            replay.checks = self._landing_checks(flight, replay)
             flight.replays.append(replay)
 
 

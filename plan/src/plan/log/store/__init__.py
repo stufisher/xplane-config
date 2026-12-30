@@ -13,6 +13,7 @@ from .store import FlightStore
 from .tables.flight import Flight
 from .tables.flight import fix_off_block
 from .tables.gate import Gate
+from .tables.landing_check import LandingCheck
 from .tables.landing_recording import LandingRecording
 from .tables.landing_sample import LandingSample
 from .tables.planned_route import PlannedRoute
@@ -27,6 +28,7 @@ __all__ = [
     "FlightStore",
     "Gate",
     "Landing",
+    "LandingCheck",
     "LandingRecording",
     "LandingSample",
     "ListFilter",

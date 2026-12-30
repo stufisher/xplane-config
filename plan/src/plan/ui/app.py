@@ -71,6 +71,7 @@ from ..takeoff.airframe import a20n
 from ..takeoff.dialog import TakeoffDialog
 from ..touchdown.popup import LandingScore
 from ..touchdown.replays import Replays
+from ..touchdown.replays import landing_checks
 from ..touchdown.replays import replay_frame
 from .layout import Controls
 from .layout import build_page
@@ -279,6 +280,9 @@ class UI:
             ),
             planned_route=lambda: self._fuel.route,
             checklist_audit=self._checklist.audit,
+            landing_checks=lambda flight, recording: landing_checks(
+                flight, recording, paths, self._generator
+            ),
             departed_elsewhere=self._departed_elsewhere,
             on_gate=self._landing_score.on_gate,
         )

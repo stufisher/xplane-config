@@ -23,6 +23,7 @@ from ..checklist.model import AuditItem
 from ..core.types import Board
 from ..map.route_map import RouteMap
 from ..touchdown import scoring
+from ..touchdown.debrief import Grade
 from ..touchdown.grades import share_grade
 from ..touchdown.review import LandingsReview
 from ..touchdown.score import landing_detail_html
@@ -1175,7 +1176,7 @@ def _landings_chart(landed: list[Landing], open_detail: Callable[[int], None]):
 # Landings the common faults can cover, the second shown at first
 REVIEW_COUNTS = (5, 10, 20, 50)
 # A check's grade as the replay's debrief colours it
-GRADE_COLOURS = {"warn": PART_COLOURS["fair"], "bad": PART_COLOURS["bad"]}
+GRADE_COLOURS = {Grade.WARN: PART_COLOURS["fair"], Grade.BAD: PART_COLOURS["bad"]}
 
 
 def _common_faults(found: LandingsReview, replay: OpenReplay):
