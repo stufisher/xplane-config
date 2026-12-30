@@ -22,7 +22,9 @@ window.metarDots = async (elementId, url, colours, hollowZoom, clickEvent) => {
 
   // Above the weather tiles and under the route
   if (!map.getPane("metars")) map.createPane("metars").style.zIndex = 390;
-  const renderer = (map.metarRenderer = map.metarRenderer || L.canvas({ pane: "metars" }));
+  // The small dots need a margin to be hit with a finger
+  const renderer = (map.metarRenderer =
+    map.metarRenderer || L.canvas({ pane: "metars", tolerance: 8 }));
   const hollow = L.layerGroup();
   const filled = L.layerGroup();
   for (const [lat, lon, kind, metar, icao] of dots) {
