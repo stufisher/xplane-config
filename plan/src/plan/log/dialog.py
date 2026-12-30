@@ -1739,11 +1739,18 @@ def _takeoff_and_landing(
             _metar(flight.arr_metar, heading, flight.date)
     if gates:
         last = [g for g in gates if g.approach == gates[-1].approach]
-        with _card("Approach gates").classes("w-full", remove="flex-1"):
-            with ui.row().classes("items-baseline gap-2"):
-                ui.label("Last approach").classes("text-grey-6")
-                # Built by approach_part from escaped values
-                ui.html(approach_part(last), sanitize=False)
+        with ui.card().props("flat bordered").classes("w-full gap-2 p-3"):
+            # The last approach is on the title's line for review, else under it
+            with (
+                ui.row().classes("w-full items-center justify-between")
+                if review
+                else ui.column().classes("gap-2")
+            ):
+                ui.label("Approach gates").classes("text-subtitle2")
+                with ui.row().classes("items-baseline gap-2"):
+                    ui.label("Last approach").classes("text-grey-6")
+                    # Built by approach_part from escaped values
+                    ui.html(approach_part(last), sanitize=False)
             # Built by gates_html from escaped values
             ui.html(gates_html(gates), sanitize=False)
     if review and touchdown:
