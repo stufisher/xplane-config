@@ -64,6 +64,11 @@
 /* Review pages on narrow screens: side-by-side cards stack, and the
    flight's tiles go two to a row */
 @media (max-width: 767px) {
+    /* The sections span the full width */
+    .review-header {
+        padding-left: 0;
+        padding-right: 0;
+    }
     /* Icons above small labels, so that every section fits */
     .review-header-sections > .q-btn {
         padding: 0 8px;
