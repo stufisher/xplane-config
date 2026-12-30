@@ -449,7 +449,7 @@ def flight_page(
     with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
         with ui.row().classes("w-full items-center gap-1"):
             ui.button(
-                "Flight log", icon="arrow_back", on_click=lambda: ui.navigate.to(back)
+                "Flight Log", icon="arrow_back", on_click=lambda: ui.navigate.to(back)
             ).props("flat dense no-caps")
             if open_flight:
                 # Left is earlier, as on a timeline
@@ -504,6 +504,7 @@ def flight_page(
             (lambda: replay(flight.id)) if has_replay else None,
             tab=tab,
             on_tab=on_tab,
+            review=True,
         )
 
 
@@ -757,11 +758,13 @@ def _flight_body(
     tab: str | None = None,
     on_tab: Callable[[str], None] | None = None,
     editable: bool = False,
+    review: bool = False,
 ):
     """A flight's header, tiles and tabs; replay opens its landing replay,
     None without one, and dialog, when given, gets a close button. tab, one
     of TABS, is shown first, and on_tab gets the name of each tab picked.
-    editable: the track can be cropped from its chart."""
+    editable: the track can be cropped from its chart. review: the landing's
+    score breakdown is a card in its tab, not a popup."""
     _header(flight, board, dialog)
     # Filled once the tabs the tiles turn to exist
     tiles = ui.row().classes("flight-tiles w-full no-wrap gap-2")
@@ -780,7 +783,7 @@ def _flight_body(
         with ui.tab_panel(fuel).classes("p-0"):
             _fuel_and_load(flight)
         with ui.tab_panel(takeoff_landing).classes("p-0 gap-2"):
-            _takeoff_and_landing(flight, board, runway_heading, replay)
+            _takeoff_and_landing(flight, board, runway_heading, replay, review)
         with ui.tab_panel(checklist).classes("p-0"):
             _checklist(flight.checklist)
     with tiles:
@@ -1639,13 +1642,17 @@ def _takeoff_and_landing(
     board: Board,
     runway_heading: RunwayHeading,
     replay: Callable[[], None] | None = None,
+    review: bool = False,
 ):
     """Side by side, each with its airport's METAR; the approach gates
-    under them. replay opens the landing's replay, None without one"""
+    under them, then for review the score breakdown, which is otherwise a
+    popup. replay opens the landing's replay, None without one"""
     speeds = (
         f"{flight.v1} / {flight.vr} / {flight.v2}" if flight.v1 is not None else "-"
     )
     touchdown, gates = flight.touchdown, flight.gates
+    # The breakdown card has the touchdown's figures
+    in_card = None if review else touchdown
     with ui.row().classes("w-full no-wrap gap-2 items-stretch"):
         with _card(
             f"Takeoff {_join(_place(flight.dep, board), flight.dep_runway and f'RW{flight.dep_runway}')}"
@@ -1693,26 +1700,26 @@ def _takeoff_and_landing(
                     ("Landing weight", _t(flight.landing_weight_kg)),
                     (
                         "Touchdown",
-                        scoring.point_text(touchdown)
-                        if touchdown and touchdown.runway
+                        scoring.point_text(in_card)
+                        if in_card and in_card.runway
                         else None,
                     ),
                     (
                         "Centreline",
-                        scoring.centre_text(touchdown)
-                        if touchdown and touchdown.runway
+                        scoring.centre_text(in_card)
+                        if in_card and in_card.runway
                         else None,
                     ),
                     (
                         "Crab",
-                        scoring.crab_text(touchdown)
-                        if touchdown and touchdown.crab is not None
+                        scoring.crab_text(in_card)
+                        if in_card and in_card.crab is not None
                         else None,
                     ),
-                    ("Wind", scoring.wind_text(touchdown) if touchdown else None),
+                    ("Wind", scoring.wind_text(in_card) if in_card else None),
                 ]
             )
-            if touchdown:
+            if in_card:
                 with ui.row().classes("items-baseline gap-2"):
                     ui.label("Score").classes("text-grey-6")
                     ui.label(
@@ -1732,13 +1739,32 @@ def _takeoff_and_landing(
             _metar(flight.arr_metar, heading, flight.date)
     if gates:
         last = [g for g in gates if g.approach == gates[-1].approach]
-        with _card("Approach gates").classes("w-full", remove="flex-1"):
-            with ui.row().classes("items-baseline gap-2"):
-                ui.label("Last approach").classes("text-grey-6")
-                # Built by approach_part from escaped values
-                ui.html(approach_part(last), sanitize=False)
+        with ui.card().props("flat bordered").classes("w-full gap-2 p-3"):
+            # The last approach is on the title's line for review, else under it
+            with (
+                ui.row().classes("w-full items-center justify-between")
+                if review
+                else ui.column().classes("gap-2")
+            ):
+                ui.label("Approach gates").classes("text-subtitle2")
+                with ui.row().classes("items-baseline gap-2"):
+                    ui.label("Last approach").classes("text-grey-6")
+                    # Built by approach_part from escaped values
+                    ui.html(approach_part(last), sanitize=False)
             # Built by gates_html from escaped values
             ui.html(gates_html(gates), sanitize=False)
+    if review and touchdown:
+        with ui.card().props("flat bordered").classes("w-full gap-2 p-3"):
+            with ui.row().classes("w-full items-center justify-between"):
+                ui.label("Touchdown").classes("text-subtitle2")
+                colour = PART_COLOURS.get(scoring.score_grade(touchdown), "inherit")
+                ui.label(f"{touchdown.score}/100 {scoring.rating(touchdown)}").style(
+                    f"font-size: 1.6em; font-weight: bold; color: {colour}"
+                )
+            # Built by landing_detail_html from escaped values
+            ui.html(
+                landing_detail_html(touchdown, None, headline=False), sanitize=False
+            )
 
 
 def _checklist(found: list[AuditItem] | None):

@@ -24,12 +24,16 @@ def _change_arrow(change: tuple[int, int] | None) -> str:
 
 
 def landing_detail_html(
-    touchdown: Touchdown, previous: Touchdown | None, gates: list[Gate] | None = None
+    touchdown: Touchdown,
+    previous: Touchdown | None,
+    gates: list[Gate] | None = None,
+    headline: bool = True,
 ) -> str:
     """Score breakdown for the landing popup: each part's value and points,
     with arrows for which way the value moved since the previous landing,
     green when better and red when worse; then groundspeed against Vapp,
-    and the approach gates, which aren't scored"""
+    and the approach gates, which aren't scored. headline: the score is
+    above them"""
     changes = compare(previous, touchdown) if previous else {}
     before = (
         {name: points for name, points, _ in scoring.parts(previous)}
@@ -108,7 +112,7 @@ def landing_detail_html(
     if scoring.wind_text(touchdown):
         extras.append(f"Wind {scoring.wind_text(touchdown)}")
     return (
-        f"{head}<table>{''.join(rows)}</table>"
+        f"{head if headline else ''}<table>{''.join(rows)}</table>"
         f"<div>At touchdown: {' · '.join(extras)}</div>"
         f"{approach_detail_html(gates or [])}"
     )
