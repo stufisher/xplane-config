@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.interfaces import ORMOption
 
+from ...core.xplane import XPlanePaths
 from .database import mariadb_url
 from .database import open_mariadb
 from .database import open_sqlite
@@ -38,13 +39,14 @@ class FlightStore:
     """Sessions never leave the store: what it returns is fully loaded, but
     for the track and replays, which raise unless asked for"""
 
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, paths: XPlanePaths, path: str | Path | None = None):
         """path: a SQLite log; by default PLAN_DB_URL's MariaDB, or the app's
-        own SQLite log without one"""
+        own SQLite log without one. paths: the X-Plane files a migration of
+        a SQLite log reads"""
         if path is None and mariadb_url():
             engine = open_mariadb()
         else:
-            engine = open_sqlite(path)
+            engine = open_sqlite(paths, path)
         # Objects stay readable once their session is closed
         self._session = sessionmaker(engine, expire_on_commit=False)
 

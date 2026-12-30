@@ -14,6 +14,8 @@ from sqlalchemy import insert
 from sqlalchemy import select
 from sqlalchemy import update
 
+from ....core.xplane import XPlanePaths
+
 # The first two are the replay's; the others were never filled
 DROPPED = {"flight_id", "approach", "rev1", "rev2"}
 
@@ -22,7 +24,7 @@ def _copy(column: Column) -> Column:
     return Column(column.name, column.type, nullable=column.nullable)
 
 
-def migrate(connection: Connection):
+def migrate(connection: Connection, paths: XPlanePaths):
     if connection.dialect.name == "sqlite":
         _rebuild(connection)
     else:

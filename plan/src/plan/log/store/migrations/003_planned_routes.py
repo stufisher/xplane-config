@@ -9,6 +9,8 @@ from sqlalchemy import String
 from sqlalchemy import Table
 from sqlalchemy import UniqueConstraint
 
+from ....core.xplane import XPlanePaths
+
 # SQLAlchemy reads the options of the URL's own scheme, mariadb:// or mysql://
 OPTIONS = {
     f"{scheme}_{option}": value
@@ -21,7 +23,7 @@ OPTIONS = {
 }
 
 
-def migrate(connection: Connection):
+def migrate(connection: Connection, paths: XPlanePaths):
     routes = Table(
         "planned_routes",
         MetaData(),

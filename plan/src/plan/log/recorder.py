@@ -115,7 +115,7 @@ class FlightRecorder(BaseFeature):
         self._approach = ApproachMonitor(plan, generator, arrival)
         # Whether the flight's checklist is still being followed at the stand
         self._auditing = False
-        self.store = store or FlightStore()
+        self.store = store or FlightStore(generator.paths)
         plan.add_subscriptions(SUBSCRIPTIONS)
         self._flight: Flight | None = None
         self._stage: str | None = None
@@ -547,8 +547,16 @@ class OfflineFlightRecorder(FlightRecorder, offline=True):
     """Four made-up flights in memory, so --offline neither shows nor
     changes the real log"""
 
-    def __init__(self, *args, store: FlightStore | None = None, **kwargs):
-        super().__init__(*args, store=store or FlightStore(":memory:"), **kwargs)
+    def __init__(
+        self,
+        plan: Plan,
+        generator: Generator,
+        *args,
+        store: FlightStore | None = None,
+        **kwargs,
+    ):
+        store = store or FlightStore(generator.paths, ":memory:")
+        super().__init__(plan, generator, *args, store=store, **kwargs)
         for flight in _offline_flights():
             self._add_replay(flight)
             self.store.save(flight)

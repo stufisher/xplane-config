@@ -17,10 +17,14 @@ their numbers.
 from sqlalchemy import DDL
 from sqlalchemy import Connection
 
+from ....core.xplane import XPlanePaths
 
-def migrate(connection: Connection):
+
+def migrate(connection: Connection, paths: XPlanePaths):
     connection.execute(DDL("ALTER TABLE flights ADD COLUMN fuel_price DOUBLE"))
 ```
+
+`paths` is the X-Plane folder, for a migration that reads its files.
 
 SQLAlchemy has no expression for `ALTER TABLE`, so that one is written with `DDL`.
 Changes to rows are `insert()`, `update()` and `delete()`. SQLite can't change a

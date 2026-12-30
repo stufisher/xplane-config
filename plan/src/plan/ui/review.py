@@ -70,7 +70,7 @@ class Review:
     """What every browser shares"""
 
     def __init__(self, paths: XPlanePaths):
-        self.store = FlightStore()
+        self.store = FlightStore(paths)
         self.generator = Generator(paths)
         self.replays = Replays(self.store, self.generator, paths)
         # For its ILS data, read once

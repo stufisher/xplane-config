@@ -794,7 +794,7 @@ def _main(reload: bool, show: bool):
     parser.add_argument(
         "--migrate",
         action="store_true",
-        help="Bring the flight log database's tables up to date and exit",
+        help="Bring the flight log database's tables up to date, reading the X-Plane files in --xplane-dir, and exit",
     )
     for option, text in (
         (
@@ -815,14 +815,15 @@ def _main(reload: bool, show: bool):
             help=f"Copy {text}, which has to be empty, and exit (default: {DATA_DIR / DB_FILE})",
         )
     args = parser.parse_args()
+    paths = XPlanePaths(os.path.expanduser(args.xplane_dir))
     if args.create:
         create_tables()
         return
     if args.migrate:
-        migrate_tables()
+        migrate_tables(paths)
         return
     if path := args.sqlite_to_mariadb or args.mariadb_to_sqlite:
-        copied = copy_log(bool(args.sqlite_to_mariadb), path)
+        copied = copy_log(paths, bool(args.sqlite_to_mariadb), path)
         print(f"{copied} flights copied")
         return
     if args.review:
@@ -840,13 +841,11 @@ def _main(reload: bool, show: bool):
             parser.error(
                 f"--review has no sim connection, so {', '.join(sim_options)} can't be used with it"
             )
-        run_review(
-            XPlanePaths(os.path.expanduser(args.xplane_dir)), args.listen, args.port
-        )
+        run_review(paths, args.listen, args.port)
         return
     download_missing()
     ui_inst = UI(
-        XPlanePaths(os.path.expanduser(args.xplane_dir)),
+        paths,
         host=args.host,
         rest_drefs=args.rest,
         is_offline=args.offline,

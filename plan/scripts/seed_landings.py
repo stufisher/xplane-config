@@ -19,7 +19,7 @@ PATHS = XPlanePaths(root=ROOT)
 
 def main(db=None):
     """db defaults to the app's own flights.sqlite"""
-    store = FlightStore(db)
+    store = FlightStore(PATHS, db)
     for listed in reversed(store.flights()):
         if listed.has_replay:
             continue

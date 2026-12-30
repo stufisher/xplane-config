@@ -134,7 +134,8 @@ plan-ui --create
 ```
 
 After an update that changes the tables, `plan-ui --migrate` brings them up to date;
-see [the migrations](src/plan/log/store/migrations/README.md). A SQLite log is created
+see [the migrations](src/plan/log/store/migrations/README.md). Give it the app's
+`--xplane-dir`, as a migration can read the X-Plane files. A SQLite log is created
 and migrated when the app starts, a MariaDB one only by these two commands.
 `--review` uses the same URL, and only needs a user with `SELECT` rights.
 
