@@ -5,6 +5,7 @@ import mmap
 import os
 import re
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Sequence
 
@@ -91,7 +92,10 @@ def find_airport_rows(apd: mmap.mmap, icao: bytes):
     return None
 
 
+@cache
 def parse_airport_data(apt_path: str, icao_code: str):
+    """The airport's runway ends and gates by name, read once; shared by
+    every caller, so not to be changed"""
     runways = {}
     gates = {}
     with (
@@ -341,9 +345,9 @@ def airport_positions(apt_path: str, cache_dir: str | Path) -> dict[str, SimAirp
     except OSError:
         return {}
     stamp = f"{_INDEX_VERSION}-{stat.st_size}-{int(stat.st_mtime)}"
-    cache = os.path.join(cache_dir, "apt_positions.json")
+    index = os.path.join(cache_dir, "apt_positions.json")
     try:
-        with open(cache) as f:
+        with open(index) as f:
             data = json.load(f)
         if data.get("stamp") == stamp:
             return {icao: tuple(p) for icao, p in data["airports"].items()}
@@ -351,8 +355,8 @@ def airport_positions(apt_path: str, cache_dir: str | Path) -> dict[str, SimAirp
         pass
     found = _scan_positions(apt_path)
     os.makedirs(cache_dir, exist_ok=True)
-    partial = f"{cache}.{os.getpid()}"
+    partial = f"{index}.{os.getpid()}"
     with open(partial, "w") as f:
         json.dump({"stamp": stamp, "airports": found}, f)
-    os.replace(partial, cache)
+    os.replace(partial, index)
     return found
