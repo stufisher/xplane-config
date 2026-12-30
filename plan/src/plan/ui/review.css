@@ -20,6 +20,10 @@
     font-size: 22px;
     cursor: pointer;
 }
+/* As tall as the header, so the current one's underline sits on its edge */
+.review-header-sections > .q-btn:not(.review-update) {
+    align-self: stretch;
+}
 .review-section-current {
     box-shadow: inset 0 -2px 0 var(--q-secondary);
     border-radius: 0;
@@ -73,13 +77,11 @@
     .review-header-sections > .q-btn {
         padding: 0 8px;
     }
-    /* Equal shares of the width, and as tall as the header, so the current
-       one's underline sits on its edge */
+    /* Equal shares of the width */
     .review-header-sections > .q-btn:not(.review-update) {
         flex: 1 1 0;
         min-width: 0;
         padding: 0 4px;
-        align-self: stretch;
     }
     .review-header-sections > .q-btn:not(.review-update) .q-btn__content {
         flex-flow: column nowrap;

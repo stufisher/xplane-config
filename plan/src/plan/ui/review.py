@@ -118,7 +118,7 @@ def _page_setup(title: str, section: str):
     ):
         # The same column as the pages' content, so the sections line up with it
         with ui.row().classes(
-            "review-header-sections w-full max-w-5xl h-full items-center no-wrap gap-1"
+            "review-header-sections w-full max-w-5xl h-full items-center no-wrap gap-0"
         ):
             with (
                 ui.element("button")
