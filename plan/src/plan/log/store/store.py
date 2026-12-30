@@ -13,11 +13,14 @@ from sqlalchemy import inspect
 from sqlalchemy import select
 from sqlalchemy import union
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import raiseload
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.interfaces import ORMOption
 
+from ...core.xplane import XPlanePaths
 from .database import mariadb_url
 from .database import open_mariadb
 from .database import open_sqlite
@@ -30,6 +33,7 @@ from .queries import filter_conditions
 from .queries import totals_query
 from .tables.flight import Flight
 from .tables.flight import fix_off_block
+from .tables.landing_recording import LandingRecording
 from .tables.planned_route import PlannedRoute
 from .tables.touchdown import Touchdown
 
@@ -38,13 +42,14 @@ class FlightStore:
     """Sessions never leave the store: what it returns is fully loaded, but
     for the track and replays, which raise unless asked for"""
 
-    def __init__(self, path: str | Path | None = None):
+    def __init__(self, paths: XPlanePaths, path: str | Path | None = None):
         """path: a SQLite log; by default PLAN_DB_URL's MariaDB, or the app's
-        own SQLite log without one"""
+        own SQLite log without one. paths: the X-Plane files a migration of
+        a SQLite log reads"""
         if path is None and mariadb_url():
             engine = open_mariadb()
         else:
-            engine = open_sqlite(path)
+            engine = open_sqlite(paths, path)
         # Objects stay readable once their session is closed
         self._session = sessionmaker(engine, expire_on_commit=False)
 
@@ -101,7 +106,9 @@ class FlightStore:
         if load_tracks:
             options.append(selectinload(Flight.track))
         if load_replays:
-            options.append(selectinload(Flight.replays))
+            options.append(
+                selectinload(Flight.replays).joinedload(LandingRecording.gates)
+            )
         with self._session() as db:
             found = db.scalars(query.options(*options)).all()
         return [fix_off_block(flight) for flight in found]
@@ -109,6 +116,36 @@ class FlightStore:
     def _scalars(self, query: Select) -> list[Any]:
         with self._session() as db:
             return list(db.scalars(query))
+
+    def checked_landings(self, flight_ids: list[int]) -> dict[int, LandingRecording]:
+        """Flight id -> its last approach's replay with its gates and checks,
+        but not its samples"""
+        last = (
+            select(
+                LandingRecording.flight_id,
+                func.max(LandingRecording.approach).label("approach"),
+            )
+            .where(LandingRecording.flight_id.in_(flight_ids))
+            .group_by(LandingRecording.flight_id)
+            .subquery()
+        )
+        query = (
+            select(LandingRecording)
+            .join(
+                last,
+                and_(
+                    LandingRecording.flight_id == last.c.flight_id,
+                    LandingRecording.approach == last.c.approach,
+                ),
+            )
+            .options(
+                joinedload(LandingRecording.gates),
+                selectinload(LandingRecording.checks),
+                raiseload(LandingRecording.samples),
+            )
+        )
+        with self._session() as db:
+            return {r.flight_id: r for r in db.scalars(query).unique()}
 
     def count(self, find: ListFilter | None = None) -> int:
         """Flights, or those find matches"""

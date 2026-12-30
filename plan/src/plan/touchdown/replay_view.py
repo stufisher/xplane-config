@@ -30,7 +30,6 @@ from ..log.store import LandingSample
 from .debrief import LIMITS
 from .debrief import Contact
 from .debrief import DebriefItem
-from .debrief import debrief
 from .geometry import GEAR
 from .geometry import GEAR_X_M
 from .geometry import GEAR_Y_M
@@ -152,13 +151,12 @@ class ReplayData(TypedDict):
     events: list[ReplayEvent]
     samples: list[ReplaySample]
     main_contact_t: float | None
-    ideal: ReplayIdeal
+    ideal: ReplayIdeal | None
     terrain: ReplayTerrain | None
     limits: dict[str, float]
-    # Added from debrief()
+    # Added by Replays
     debrief: NotRequired[list[DebriefItem]]
     contacts: NotRequired[list[Contact]]
-    # Added by Replays
     score: NotRequired[ReplayScore]
     start_t: NotRequired[float | None]
     others: NotRequired[list[ReplayOther]]
@@ -361,14 +359,14 @@ def replay_data(
     vapp_kt: float | None = None,
     wind: tuple[float, float | None] | None = None,
     terrain: bool = True,
+    ideal: bool = True,
     landing_conf: str | None = None,
-    ils: bool = False,
 ) -> ReplayData | None:
     """The viewer's data for a recording on a runway of the first of icaos it
     landed on; None when it touched down on none of them. wind is the
     touchdown's (headwind, crosswind from the right) in kt; terrain=False
-    leaves the terrain out. landing_conf is the planned one, 3 or FULL, and
-    ils whether an ILS was flown, so its deviations count at the gates"""
+    and ideal=False leave the terrain and the ideal landing out.
+    landing_conf is the planned one, 3 or FULL"""
     samples = recording.samples
     contact = next(
         (
@@ -578,7 +576,7 @@ def replay_data(
     gs_source = "ILS" if ils else "CIFP" if gs_deg else "est."
     if not gs_deg:
         gs_deg, tch_ft = EST_GS_DEG, CIFP_TCH_FT
-    data: ReplayData = {
+    return {
         "icao": icao,
         "runway": {
             "name": end.name,
@@ -608,14 +606,10 @@ def replay_data(
             ),
             None,
         ),
-        "ideal": _ideal(out, gs_deg, tch_ft, vapp_kt, wind),
+        "ideal": _ideal(out, gs_deg, tch_ft, vapp_kt, wind) if ideal else None,
         "terrain": grid,
         "limits": LIMITS,
     }
-    checked = debrief(data)
-    data["debrief"] = checked["items"]
-    data["contacts"] = checked["contacts"]
-    return data
 
 
 def _terrain(

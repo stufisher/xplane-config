@@ -2,6 +2,7 @@
 date with migrations/"""
 
 import logging
+import os
 import pkgutil
 from datetime import UTC
 from datetime import datetime
@@ -12,6 +13,7 @@ from sqlalchemy import inspect
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ...core.xplane import XPlanePaths
 from . import migrations
 from .base import Base
 from .tables.flight import Flight
@@ -71,8 +73,15 @@ def outstanding(engine: Engine) -> list[str]:
     return [name for name in filenames if name > latest.filename]
 
 
-def migrate(engine: Engine):
-    """Runs the outstanding migrations, logging each in schema_version"""
+def migrate(engine: Engine, paths: XPlanePaths):
+    """Runs the outstanding migrations, logging each in schema_version; paths
+    for those that read the X-Plane files"""
+    # A migration that fails halfway has to be undone by hand
+    if not os.path.exists(paths.apt):
+        raise FlightLogError(
+            f"The flight log database's update needs X-Plane's files, and {paths.apt}"
+            " isn't there: give the X-Plane folder with --xplane-dir"
+        )
     SchemaVersion.__table__.create(engine, checkfirst=True)
     for filename in outstanding(engine):
         logger.warning(f"Flight log database: running migration {filename}")
@@ -86,6 +95,6 @@ def migrate(engine: Engine):
             version.status = "running"
             db.commit()
             with engine.begin() as connection:
-                module.migrate(connection)
+                module.migrate(connection, paths)
             version.status, version.end_date = "finished", _now()
             db.commit()

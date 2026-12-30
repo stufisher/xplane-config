@@ -1,11 +1,15 @@
 from sqlalchemy import ForeignKey
 from sqlalchemy import UniqueConstraint
+from sqlalchemy import and_
 from sqlalchemy.orm import Mapped
+from sqlalchemy.orm import foreign
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 
 from ..base import TABLE_OPTIONS
 from ..base import Base
+from .gate import Gate
+from .landing_check import LandingCheck
 from .landing_sample import LandingSample
 
 
@@ -26,6 +30,28 @@ class LandingRecording(Base):
         passive_deletes=True,
         lazy="selectin",
         repr=False,
+    )
+    checks: Mapped[list[LandingCheck]] = relationship(
+        default_factory=list,
+        order_by=LandingCheck.id,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+        repr=False,
+        compare=False,
+    )
+    # The approach's gates, saved with the flight
+    gates: Mapped[list[Gate]] = relationship(
+        primaryjoin=lambda: and_(
+            LandingRecording.flight_id == foreign(Gate.flight_id),
+            LandingRecording.approach == foreign(Gate.approach),
+        ),
+        order_by=Gate.gate_ft.desc(),
+        viewonly=True,
+        lazy="raise",
+        init=False,
+        repr=False,
+        compare=False,
     )
     # Monotonic time of first contact, to match it with the touchdown logged
     contact_at: float | None = None

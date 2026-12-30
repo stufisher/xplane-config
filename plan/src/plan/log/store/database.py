@@ -18,6 +18,7 @@ from sqlalchemy.pool import ConnectionPoolEntry
 from sqlalchemy.pool import StaticPool
 
 from ...core.paths import DATA_DIR
+from ...core.xplane import XPlanePaths
 from . import schema
 from .base import Base
 from .schema import FlightLogError
@@ -90,16 +91,18 @@ def create_tables():
     schema.create(engine)
 
 
-def migrate_tables():
-    """Brings the tables of the app's log up to date"""
+def migrate_tables(paths: XPlanePaths):
+    """Brings the tables of the app's log up to date, reading the X-Plane
+    files in paths"""
     if mariadb_url():
-        schema.migrate(_mariadb_with_tables())
+        schema.migrate(_mariadb_with_tables(), paths)
     else:
-        open_sqlite()
+        open_sqlite(paths)
 
 
-def open_sqlite(path: str | Path | None = None) -> Engine:
-    """The SQLite log, first created or brought up to date"""
+def open_sqlite(paths: XPlanePaths, path: str | Path | None = None) -> Engine:
+    """The SQLite log at path, first created, or brought up to date with the
+    X-Plane files in paths"""
     engine = _sqlite(path)
     if str(path) == ":memory:":
         schema.create(engine)
@@ -118,7 +121,7 @@ def open_sqlite(path: str | Path | None = None) -> Engine:
         writable.dispose()
     elif schema.outstanding(engine):
         writable = _sqlite(path)
-        schema.migrate(writable)
+        schema.migrate(writable, paths)
         writable.dispose()
     return engine
 
@@ -144,7 +147,9 @@ def open_mariadb() -> Engine:
     return engine
 
 
-def copy_log(to_mariadb: bool, path: str | Path | None = None) -> int:
+def copy_log(
+    paths: XPlanePaths, to_mariadb: bool, path: str | Path | None = None
+) -> int:
     """Copies every flight between the SQLite log at path, the app's own by
     default, and MariaDB, keeping their ids; returns how many. The log copied
     to has to be empty."""
@@ -153,9 +158,9 @@ def copy_log(to_mariadb: bool, path: str | Path | None = None) -> int:
             raise FlightLogError(
                 f"No flight log database at {path or DATA_DIR / DB_FILE}"
             )
-        source, target = open_sqlite(path), open_mariadb()
+        source, target = open_sqlite(paths, path), open_mariadb()
     else:
-        source, target = open_mariadb(), open_sqlite(path)
+        source, target = open_mariadb(), open_sqlite(paths, path)
     count = select(func.count()).select_from(Flight.__table__)
     with source.connect() as read, target.begin() as write:
         if there := write.scalar(count):

@@ -17,10 +17,14 @@ their numbers.
 from sqlalchemy import DDL
 from sqlalchemy import Connection
 
+from ....core.xplane import XPlanePaths
 
-def migrate(connection: Connection):
+
+def migrate(connection: Connection, paths: XPlanePaths):
     connection.execute(DDL("ALTER TABLE flights ADD COLUMN fuel_price DOUBLE"))
 ```
+
+`paths` is the X-Plane folder, for a migration that reads its files.
 
 SQLAlchemy has no expression for `ALTER TABLE`, so that one is written with `DDL`.
 Changes to rows are `insert()`, `update()` and `delete()`. SQLite can't change a
@@ -29,6 +33,8 @@ does both.
 
 Don't import the table classes: they change later, and the migration has to keep
 working on the tables as they were. Define or reflect a `Table` in the file.
+`004_landing_checks.py` is the exception: it works out each landing's checks with the
+app's own code, which takes `Flight` and `LandingRecording` objects.
 
 Don't change or renumber a migration once it has been released: logs that ran it
 won't run it again.

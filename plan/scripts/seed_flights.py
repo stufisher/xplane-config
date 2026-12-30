@@ -574,7 +574,7 @@ def random_specs(count, seed=1):
 
 def main(db=None, specs=SPECS):
     """db defaults to the app's own flights.sqlite"""
-    store = FlightStore(db)
+    store = FlightStore(PATHS, db)
     for spec in specs:
         flight = build(spec)
         store.save(flight)
