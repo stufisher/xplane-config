@@ -449,7 +449,7 @@ def flight_page(
     with ui.column().classes("responsive w-full max-w-5xl mx-auto gap-3 text-sm"):
         with ui.row().classes("w-full items-center gap-1"):
             ui.button(
-                "Flight log", icon="arrow_back", on_click=lambda: ui.navigate.to(back)
+                "Flight Log", icon="arrow_back", on_click=lambda: ui.navigate.to(back)
             ).props("flat dense no-caps")
             if open_flight:
                 # Left is earlier, as on a timeline

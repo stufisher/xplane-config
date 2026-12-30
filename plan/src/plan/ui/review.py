@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 # The header's sections: (label, icon, URL)
 SECTIONS = {
-    "log": ("Flight log", "list_alt", "/"),
+    "log": ("Flight Log", "list_alt", "/"),
     "landings": ("Landings", "flight_land", "/landings"),
     "charts": ("Charts", "map", "/charts"),
     "planner": ("Planner", "route", "/planner"),
@@ -105,7 +105,7 @@ def _fill_window():
 
 def _page_setup(title: str, section: str):
     """Styles and the header, with section, a key of SECTIONS, marked"""
-    ui.page_title(title)
+    ui.page_title(f"X-Plane EFB » {title}")
     ui.dark_mode().enable()
     ui.colors(primary=PRIMARY_COLOUR, secondary=ECAM_CYAN)
     # The app's styles, which darken the map tiles
@@ -224,7 +224,7 @@ def register(review: Review):
     ):
         """The log, filtered as the URL gives, which follows each change to
         the filter so a reload or the way back from a flight keeps it"""
-        _page_setup("Flight log", "log")
+        _page_setup("Flight Log", "log")
         shown = {
             "find": _parse_find(review, route, q, replay, unstable, missed, landing)
         }
@@ -451,4 +451,11 @@ def run(paths: XPlanePaths, host: str, port: int):
     register(Review(paths))
     _updater.check()
     # No root: a URL with no page gets a 404
-    ui.run(host=host, port=port, reload=False, show=False, title="Flight log")
+    ui.run(
+        host=host,
+        port=port,
+        reload=False,
+        show=False,
+        title="Flight Log",
+        favicon=Path(__file__).parent.parent / "assets" / "icon" / "plan.png",
+    )
