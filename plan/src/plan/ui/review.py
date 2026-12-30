@@ -403,7 +403,11 @@ def register(review: Review):
             PRECIP,
             open_details,
         )
-        picker = RoutePicker(review.store, review.generator)
+        picker = RoutePicker(
+            review.store,
+            review.generator,
+            lambda dep, arr: f"/{_query(ListFilter(route=(dep, arr)))}",
+        )
         with ui.element("div").classes("relative flex flex-col no-wrap flex-1 w-full"):
             leaflet = ui.leaflet(center=PLANNER_CENTRE, zoom=PLANNER_ZOOM)
             leaflet.classes("flex-1")
