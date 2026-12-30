@@ -56,7 +56,7 @@ class RoutePicker:
             self._list_panel = (
                 ui.column()
                 .classes("gap-1 rounded p-2 no-wrap items-center")
-                .style(f"{PANEL_STYLE}; width: 300px; max-width: 100%")
+                .style(f"{PANEL_STYLE}; width: 340px; max-width: 100%")
             )
             self._list_panel.set_visibility(False)
 
@@ -73,15 +73,16 @@ class RoutePicker:
             ui.label(f"{self._dep or '----'} → {self._arr or '----'}").classes(
                 "font-bold"
             )
-            distance = self._distance()
+            distance = self._distance(self._dep, self._arr)
             if distance is not None:
                 ui.label(f"{distance:.0f} nm")
                 ui.label(hours_minutes(block_minutes(distance))).tooltip(
                     "Estimated block time"
                 )
-                ui.button("Save", icon="save", on_click=self._save).props(
-                    "flat dense no-caps color=secondary"
-                )
+                if not self._store.is_planned_route(self._dep, self._arr):
+                    ui.button("Save", icon="save", on_click=self._save).props(
+                        "flat dense no-caps color=secondary"
+                    )
             ui.button(icon="close", on_click=self._clear).props(
                 "flat dense round size=sm color=grey-4"
             ).tooltip("Clear")
@@ -97,12 +98,12 @@ class RoutePicker:
             self._dep = None if self._dep == icao else self._dep
         self._show()
 
-    def _distance(self) -> float | None:
-        """nm, None until both ends are set"""
-        ends = self._generator.positions(filter(None, (self._dep, self._arr)))
+    def _distance(self, dep: str | None, arr: str | None) -> float | None:
+        """nm, None unless both ends are set and known"""
+        ends = self._generator.positions(filter(None, (dep, arr)))
         if len(ends) < 2:
             return None
-        return nm(ends[self._dep], ends[self._arr])
+        return nm(ends[dep], ends[arr])
 
     def _show(self):
         self.bar.refresh()
@@ -142,7 +143,7 @@ class RoutePicker:
         self._show()
 
     def _save(self):
-        distance = self._distance()
+        distance = self._distance(self._dep, self._arr)
         if distance is None:
             return
         route = f"{self._dep} → {self._arr}"
@@ -206,6 +207,10 @@ class RoutePicker:
         cities = " → ".join(
             self._generator.board(icao)[1] or icao for icao in (route.dep, route.arr)
         )
+        distance = self._distance(route.dep, route.arr)
+        estimate = hours_minutes(route.block_min)
+        if distance is not None:
+            estimate = f"{distance:.0f} nm · {estimate}"
         row = ui.row().classes("w-full items-center no-wrap gap-2 px-2 py-1 rounded")
         self._rows[route.dep, route.arr] = row
         with row:
@@ -215,9 +220,7 @@ class RoutePicker:
                 .on("click", lambda: self._show_planned(route))
             ):
                 with ui.row().classes("items-center no-wrap gap-2"):
-                    ui.label(
-                        f"{route.dep} → {route.arr} · {hours_minutes(route.block_min)}"
-                    )
+                    ui.label(f"{route.dep} → {route.arr} · {estimate}")
                     if flown:
                         with ui.row().classes(
                             "items-center no-wrap gap-1 text-xs text-positive"
@@ -247,4 +250,6 @@ class RoutePicker:
 
     def _delete(self, route: PlannedRoute):
         self._store.delete_planned_route(route.id)
+        # The deleted route can be saved again
+        self.bar.refresh()
         self._fill_list()
