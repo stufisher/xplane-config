@@ -2,6 +2,7 @@
 routes planned with them."""
 
 import math
+from collections.abc import Callable
 from typing import Literal
 
 from nicegui import ui
@@ -30,9 +31,16 @@ LIST_MAX_HEIGHT = "calc(100dvh - 190px)"
 class RoutePicker:
     """One browser's route over its map, and the list of planned routes"""
 
-    def __init__(self, store: FlightStore, generator: Generator):
+    def __init__(
+        self,
+        store: FlightStore,
+        generator: Generator,
+        log_url: Callable[[str, str], str],
+    ):
+        """log_url gives the flight log's URL for a departure and arrival"""
         self._store = store
         self._generator = generator
+        self._log_url = log_url
         self._dep = None
         self._arr = None
         self._layers = []
@@ -219,18 +227,16 @@ class RoutePicker:
                 .classes("flex-1 min-w-0 gap-0 cursor-pointer")
                 .on("click", lambda: self._show_planned(route))
             ):
-                with ui.row().classes("items-center no-wrap gap-2"):
-                    ui.label(f"{route.dep} → {route.arr} · {estimate}")
-                    if flown:
-                        with ui.row().classes(
-                            "items-center no-wrap gap-1 text-xs text-positive"
-                        ):
-                            ui.icon("flight")
-                            ui.label(f"{flown}×")
-                            ui.tooltip("Times flown")
+                ui.label(f"{route.dep} → {route.arr} · {estimate}")
                 ui.label(f"{cities} · {route.created:%d %b %Y}").classes(
                     "text-xs text-grey-5 ellipsis w-full"
                 )
+            if flown:
+                # A link, so the log can open in a new tab
+                ui.button(f"{flown}×", icon="flight").props(
+                    "flat dense rounded no-caps size=sm color=positive"
+                    f' href="{self._log_url(route.dep, route.arr)}"'
+                ).tooltip("Times flown, show in the flight log")
             ui.button(icon="delete", on_click=lambda: self._delete(route)).props(
                 "flat dense round size=sm color=grey-5"
             ).tooltip("Delete")
