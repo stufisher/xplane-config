@@ -79,9 +79,10 @@ class RoutePicker:
                 ui.label(hours_minutes(block_minutes(distance))).tooltip(
                     "Estimated block time"
                 )
-                ui.button("Save", icon="save", on_click=self._save).props(
-                    "flat dense no-caps color=secondary"
-                )
+                if not self._store.is_planned_route(self._dep, self._arr):
+                    ui.button("Save", icon="save", on_click=self._save).props(
+                        "flat dense no-caps color=secondary"
+                    )
             ui.button(icon="close", on_click=self._clear).props(
                 "flat dense round size=sm color=grey-4"
             ).tooltip("Clear")
@@ -249,4 +250,6 @@ class RoutePicker:
 
     def _delete(self, route: PlannedRoute):
         self._store.delete_planned_route(route.id)
+        # The deleted route can be saved again
+        self.bar.refresh()
         self._fill_list()

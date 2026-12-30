@@ -254,6 +254,15 @@ class FlightStore:
     def planned_route_count(self) -> int:
         return self._scalars(select(func.count(PlannedRoute.id)))[0]
 
+    def is_planned_route(self, dep: str, arr: str) -> bool:
+        return bool(
+            self._scalars(
+                select(func.count(PlannedRoute.id)).where(
+                    PlannedRoute.dep == dep, PlannedRoute.arr == arr
+                )
+            )[0]
+        )
+
     def add_planned_route(self, dep: str, arr: str, block_min: int) -> bool:
         """False when the route is already planned"""
         # To the second, as MariaDB keeps it
