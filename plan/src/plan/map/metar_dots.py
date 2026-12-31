@@ -9,6 +9,7 @@ from typing import Iterable
 from fastapi import Response
 from metar.Metar import Metar
 
+from ..core.types import AirportRecord
 from ..core.types import LatLon
 from ..core.weather import WeatherSource
 from ..core.weather import metar_wind
@@ -133,7 +134,9 @@ def planner_reports(weather: WeatherSource, generator: Generator) -> list[Report
 class MetarDots:
     """Serves the dots on the map"""
 
-    def __init__(self):
+    def __init__(self, airports: dict[str, AirportRecord]):
+        # ICAO -> airports-py record, for each dot's size and service
+        self._airports = airports
         # What gives the kinds -> (version, body) of its latest dots, so browsers
         # on different layers don't push out each other's
         self._latest: dict[KindOf, tuple[str, bytes]] = {}
@@ -141,8 +144,10 @@ class MetarDots:
     def set(self, reports: Iterable[Report], kind_of: KindOf) -> str:
         """The address of the dots for [(ICAO, (lat, lon), parsed METAR)], which
         changes with them"""
-        dots = [
-            [
+        dots = []
+        for icao, (lat, lon), metar in reports:
+            info = self._airports.get(icao, {})
+            dot = [
                 round(lat, 4),
                 round(lon, 4),
                 kind_of(metar) if metar else NO_METAR,
@@ -150,9 +155,10 @@ class MetarDots:
                 if metar
                 else f"{icao}: no current METAR",
                 icao,
+                info.get("type", ""),
+                info.get("scheduled_service") == "TRUE",
             ]
-            for icao, (lat, lon), metar in reports
-        ]
+            dots.append(dot)
         body = json.dumps(dots).encode()
         version = hashlib.blake2b(body, digest_size=8).hexdigest()
         self._latest[kind_of] = version, body

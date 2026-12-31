@@ -80,7 +80,7 @@ class Review:
         self.weather = WeatherSource(paths.real_weather, _utc_now)
         self.weather.live = True
         self.weather_tiles = WeatherTiles()
-        self.metar_dots = MetarDots()
+        self.metar_dots = MetarDots(self.generator.airports)
         # Airports a route can be planned from or to
         self.plannable = frozenset(self.generator.plannable(small=True))
 
@@ -407,6 +407,7 @@ def register(review: Review):
             review.store,
             review.generator,
             lambda dep, arr: f"/{_query(ListFilter(route=(dep, arr)))}",
+            layer.filter_dots,
         )
         with ui.element("div").classes("relative flex flex-col no-wrap flex-1 w-full"):
             leaflet = ui.leaflet(center=PLANNER_CENTRE, zoom=PLANNER_ZOOM)

@@ -1,9 +1,18 @@
 // METAR dots on the Leaflet map of the NiceGUI element elementId, from the
-// JSON at url: [[lat, lon, kind, METAR, ICAO], ...]; url null removes them. Kind 0 is
-// a hollow dot and -1, for no METAR, a fainter one, both only shown from
-// hollowZoom. A click on a dot emits clickEvent
-// with its ICAO, unless null.
-window.metarDots = async (elementId, url, colours, hollowZoom, clickEvent) => {
+// JSON at url: [[lat, lon, kind, METAR, ICAO, size, scheduled], ...]; url null
+// removes them. Kind 0 is a hollow dot and -1, for no METAR, a fainter one, both
+// only shown from hollowZoom. A click on a dot emits clickEvent with its ICAO,
+// unless null. Only airports of the sizes given are drawn, any when empty, and
+// with scheduledOnly those with scheduled services.
+window.metarDots = async (
+  elementId,
+  url,
+  colours,
+  hollowZoom,
+  clickEvent,
+  sizes,
+  scheduledOnly,
+) => {
   const element = getElement(elementId);
   const map = element && element.map;
   if (!map) return;
@@ -27,7 +36,9 @@ window.metarDots = async (elementId, url, colours, hollowZoom, clickEvent) => {
     map.metarRenderer || L.canvas({ pane: "metars", tolerance: 8 }));
   const hollow = L.layerGroup();
   const filled = L.layerGroup();
-  for (const [lat, lon, kind, metar, icao] of dots) {
+  for (const [lat, lon, kind, metar, icao, size, scheduled] of dots) {
+    if (sizes.length && !sizes.includes(size)) continue;
+    if (scheduledOnly && !scheduled) continue;
     const text = document.createElement("span");
     text.textContent = metar;
     const dot = L.circleMarker([lat, lon], {

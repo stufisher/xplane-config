@@ -211,6 +211,9 @@ class WeatherLayer:
         self._layers = {}
         # Address of the METAR dots on the map, None without them
         self._dots_url = None
+        # Airport types to show dots for, any when empty
+        self._dot_sizes = []
+        self._dots_scheduled = False
 
     def _build_button(self):
         self._choice = self._start
@@ -500,6 +503,12 @@ class WeatherLayer:
             )
             self._layers[z] = (forecast.version, layer)
 
+    def filter_dots(self, sizes: list[str], scheduled_only: bool):
+        """Only show the METAR dots of airports of these airports-py types, any
+        when empty, and of those with scheduled services if asked"""
+        self._dot_sizes, self._dots_scheduled = sizes, scheduled_only
+        self._draw_dots()
+
     def _show_dots(self, url: str | None):
         if url != self._dots_url:
             self._dots_url = url
@@ -513,6 +522,8 @@ class WeatherLayer:
                 DOT_COLOURS,
                 HOLLOW_ZOOM,
                 self._dot_event,
+                self._dot_sizes,
+                self._dots_scheduled,
             ]
         )[1:-1]
         self._leaflet.client.run_javascript(f"metarDots({args})")
