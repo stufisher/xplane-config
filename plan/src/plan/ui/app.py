@@ -206,7 +206,7 @@ class UI:
         )
         # Tiles of the map's weather layer, served to the browser
         self.weather_tiles = WeatherTiles()
-        self.metar_dots = MetarDots()
+        self.metar_dots = MetarDots(self._generator.airports)
         # Map with the route and the aircraft
         self._map = MapView(
             self._plan,

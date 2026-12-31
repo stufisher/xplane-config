@@ -22,10 +22,17 @@ End = Literal["dep", "arr"]
 
 PANEL_STYLE = "background: #1d1d1dd9; color: #eee"
 FIT_PADDING_PX = 80
+# airports-py type -> its filter for the airports on the map
+DOT_SIZES = {
+    "large_airport": "Large",
+    "medium_airport": "Medium",
+    "small_airport": "Small",
+}
 # Planned routes on a page of the list
 PAGE_ROUTES = 10
-# Leaves room for the page header, the list's button and pages, and the map's credits
-LIST_MAX_HEIGHT = "calc(100dvh - 190px)"
+# Leaves room for the page header, the list's button, filters and pages, and the
+# map's credits
+LIST_MAX_HEIGHT = "calc(100dvh - 230px)"
 
 
 class RoutePicker:
@@ -36,16 +43,22 @@ class RoutePicker:
         store: FlightStore,
         generator: Generator,
         log_url: Callable[[str, str], str],
+        filter_dots: Callable[[list[str], bool], None],
     ):
-        """log_url gives the flight log's URL for a departure and arrival"""
+        """log_url gives the flight log's URL for a departure and arrival;
+        filter_dots shows only the map's airports of these types, any when
+        empty, and only those with scheduled services when True"""
         self._store = store
         self._generator = generator
         self._log_url = log_url
+        self._filter_dots = filter_dots
         self._dep = None
         self._arr = None
         self._layers = []
         self._leaflet = None
         self._list_panel = None
+        # The panel's routes, below its filters
+        self._list = None
         self._page = 1
         # (departure, arrival) -> its row on the list's page
         self._rows = {}
@@ -66,7 +79,28 @@ class RoutePicker:
                 .classes("gap-1 rounded p-2 no-wrap items-center")
                 .style(f"{PANEL_STYLE}; width: 340px; max-width: 100%")
             )
+            with self._list_panel:
+                self._build_filters()
+                ui.separator()
+                self._list = ui.column().classes("w-full gap-1 no-wrap items-center")
             self._list_panel.set_visibility(False)
+
+    def _build_filters(self):
+        """Which airports have a dot on the map; all of them with none ticked"""
+
+        def changed():
+            sizes = [size for size, box in boxes.items() if box.value]
+            self._filter_dots(sizes, scheduled.value)
+
+        with ui.row().classes("w-full items-center gap-2 px-1"):
+            boxes = {
+                size: ui.checkbox(label, on_change=changed).props("dense")
+                for size, label in DOT_SIZES.items()
+            }
+        ui.separator().classes("opacity-40")
+        with ui.row().classes("w-full items-center px-1"):
+            scheduled = ui.checkbox("Scheduled", on_change=changed).props("dense")
+            scheduled.tooltip("Only airports with scheduled airline service")
 
     @ui.refreshable_method
     def bar(self):
@@ -173,13 +207,13 @@ class RoutePicker:
         self._fill_list()
 
     def _fill_list(self):
-        self._list_panel.clear()
+        self._list.clear()
         self._rows = {}
         pages = max(1, math.ceil(self._store.planned_route_count() / PAGE_ROUTES))
         # Deleting the last page's only route leaves it empty
         self._page = min(self._page, pages)
         routes = self._store.planned_routes(PAGE_ROUTES, (self._page - 1) * PAGE_ROUTES)
-        with self._list_panel:
+        with self._list:
             if not routes:
                 ui.label("No planned routes").classes("text-grey-5")
             with (
